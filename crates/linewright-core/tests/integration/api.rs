@@ -5,6 +5,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::http::StatusCode;
 use linewright_core::api::{self, Api, ClaimError, RequestError, Sources};
+use linewright_core::drain::{Asked, Timeout};
 use linewright_core::ending::Ends;
 use linewright_core::testing::*;
 use tokio_util::sync::CancellationToken;
@@ -397,4 +398,145 @@ async fn a_rebuild_asked_while_serve_exits_is_refused_saying_so() {
         "`serve` cannot rebuild: it is exiting",
         "{body}"
     );
+}
+
+/// A local API answering on a socket in a directory of its own, whose
+/// `serve` ends as its `ends` have it.
+struct OnSocket {
+    api: Api,
+    ends: Ends,
+    since: linewright_core::domain::Timestamp,
+    dir: std::path::PathBuf,
+    _runtime_dir: tempfile::TempDir,
+    _work_dir: tempfile::TempDir,
+}
+
+impl OnSocket {
+    async fn serve() -> OnSocket {
+        let runtime_dir = tempfile::tempdir().unwrap();
+        let dir = socket_dir_in(runtime_dir.path());
+        let (work_dir, repo_work_dir) = work_dir_holding(&[]);
+        let sources = sources_before_polling(repo_work_dir).await;
+        let (ends, since) = (sources.ends.clone(), sources.serving.since);
+        OnSocket {
+            api: Api::serve(api::claim(&dir, REPO).unwrap(), sources),
+            ends,
+            since,
+            dir,
+            _runtime_dir: runtime_dir,
+            _work_dir: work_dir,
+        }
+    }
+
+    async fn drain_events(&self, asked: &Asked) -> api::Events {
+        api::Events::open(
+            &self.dir,
+            REPO,
+            hyper::Method::POST,
+            &format!("/api/drain?{}", api::query_string(asked)),
+            None,
+        )
+        .await
+        .unwrap()
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_drain_is_answered_first_with_the_drain_taken() {
+    let serve = OnSocket::serve().await;
+
+    let mut events = serve.drain_events(&Asked::default()).await;
+    let first = events.next().await.unwrap().unwrap();
+
+    assert_eq!(first.event, "taken");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&first.data).unwrap(),
+        serde_json::json!({
+            "was": "serving",
+            "serving_since": serve.since,
+            "runs": [],
+        })
+    );
+    drop(events);
+    serve.api.stop().await;
+}
+
+#[test_log::test(tokio::test)]
+async fn a_drain_that_becomes_a_stop_at_its_deadline_says_so_and_ends() {
+    use linewright_core::ending::Event;
+    let serve = OnSocket::serve().await;
+    let mut events = serve
+        .drain_events(&Asked {
+            timeout: Some(Timeout::parse("1m").unwrap()),
+        })
+        .await;
+    let taken = events.next().await.unwrap().unwrap();
+
+    let deadline = serve.ends.deadline().unwrap();
+    serve.ends.on(Event::Deadline(deadline));
+    let stop = events.next().await.unwrap().unwrap();
+    let after = events.next().await.unwrap();
+
+    assert_eq!(taken.event, "taken");
+    assert_eq!(
+        (stop.event.as_str(), stop.data.as_str()),
+        ("stop", r#""deadline""#)
+    );
+    assert_eq!(after, None);
+    serve.api.stop().await;
+}
+
+#[test_log::test(tokio::test)]
+async fn a_drain_taken_while_stopping_says_no_stop_and_ends_once_serve_stops_answering() {
+    use linewright_core::ending::{Event, Signal};
+    let serve = OnSocket::serve().await;
+    serve.ends.on(Event::Signal(Signal::Quit));
+    let mut events = serve.drain_events(&Asked::default()).await;
+    let taken = events.next().await.unwrap().unwrap();
+
+    let stopped = tokio::spawn(serve.api.stop());
+    let after = events.next().await.unwrap();
+
+    assert_eq!(taken.event, "taken");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&taken.data).unwrap()["was"],
+        "stopping"
+    );
+    assert_eq!(after, None);
+    stopped.await.unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_drain_whose_serve_stops_answering_without_a_stop_says_no_stop() {
+    let serve = OnSocket::serve().await;
+    let mut events = serve.drain_events(&Asked::default()).await;
+    let taken = events.next().await.unwrap().unwrap();
+
+    let stopped = tokio::spawn(serve.api.stop());
+    let after = events.next().await.unwrap();
+
+    assert_eq!(taken.event, "taken");
+    assert_eq!(after, None);
+    stopped.await.unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_drain_taken_reads_as_the_drain_taken_and_its_stop_as_what_began_it() {
+    use linewright_core::drain::Was;
+    use linewright_core::ending::{Event, StopBy};
+    let serve = OnSocket::serve().await;
+    let asked = Asked {
+        timeout: Some(Timeout::parse("1m").unwrap()),
+    };
+
+    let drain = api::take_drain(&serve.dir, REPO, &asked).await.unwrap();
+    serve
+        .ends
+        .on(Event::Deadline(serve.ends.deadline().unwrap()));
+    let stop = drain.stop.begun().await;
+
+    assert_eq!(drain.taken.was, Was::Serving);
+    assert_eq!(drain.taken.serving_since, serve.since);
+    assert_eq!(stop, Some(StopBy::Deadline));
+    serve.api.stop().await;
 }

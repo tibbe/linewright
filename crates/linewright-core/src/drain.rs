@@ -49,14 +49,6 @@ impl From<i64> for Timeout {
     }
 }
 
-/// The local API's answer, once a stop begins or `serve` stops answering,
-/// to what began the stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stop {
-    /// `None` if `serve` stops answering without a stop, as after a drain.
-    pub by: Option<StopBy>,
-}
-
 /// The local API's answer to a drain request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
