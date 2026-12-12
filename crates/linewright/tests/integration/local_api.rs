@@ -1310,6 +1310,7 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
         Some("stop: already under way"),
         "{shown}"
     );
+    assert!(!shown.contains("became a stop"), "{shown}");
 }
 
 #[test_log::test(tokio::test)]
@@ -1353,8 +1354,9 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
         .write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n")
         .await
         .unwrap();
-    let taken = api::post_answer(&dir, REPO, "/api/drain").await.unwrap();
-    let taken: linewright_core::drain::Taken = serde_json::from_slice(&taken).unwrap();
+    let taken = api::take_drain(&dir, REPO, &linewright_core::drain::Asked::default())
+        .await
+        .unwrap();
     let clock = std::sync::Arc::new(FakeClock::new());
     let said = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
     let mut draining = tokio::spawn({
@@ -1364,7 +1366,7 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
                 clock.as_ref(),
                 &dir,
                 REPO,
-                &taken,
+                taken,
                 linewright_core::drain::Waiting::default(),
                 |lines| said.lock().unwrap().extend_from_slice(lines),
             )
@@ -1422,6 +1424,118 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
         [linewright_core::drain::Said::Exited]
     );
     assert!(claimed.is_ok(), "{:?}", claimed.err());
+}
+
+/// What `drained` says of the drain `drain`, taken of `answering`, which
+/// another `serve`, `restarted`, replaces before `drained` first asks
+/// after it, as `before_restarting` and then `once_restarted` have them end.
+/// `restarted` begins serving an hour later, as a `serve` started after
+/// another exited does.
+async fn said_of_a_drain_across_a_restart(
+    answering: Answering,
+    drain: api::TakenDrain,
+    restarted: World,
+    before_restarting: impl FnOnce(&Ends),
+    once_restarted: impl FnOnce(&Ends),
+) -> Vec<linewright_core::drain::Said> {
+    restarted.clock.advance(chrono::TimeDelta::hours(1));
+    let dir = socket_dir_in(answering.runtime_dir.path());
+    let clock = std::sync::Arc::new(FakeClock::new());
+    let said = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let mut draining = tokio::spawn({
+        let (clock, dir, said) = (clock.clone(), dir.clone(), said.clone());
+        async move {
+            linewright_core::cli::drained(
+                clock.as_ref(),
+                &dir,
+                REPO,
+                drain,
+                linewright_core::drain::Waiting::default(),
+                |lines| said.lock().unwrap().extend_from_slice(lines),
+            )
+            .await
+        }
+    });
+    let mut asks = next_ask(&clock).await;
+    let Answering {
+        serving,
+        api,
+        ends,
+        runtime_dir,
+        _dir,
+        ..
+    } = answering;
+    before_restarting(&ends);
+    serving.finished().await;
+    api.stop().await;
+    let claimed = api::claim(&dir, REPO).unwrap();
+    let restarted = Answering::start_claimed(restarted, runtime_dir, claimed).await;
+    once_restarted(&restarted.ends);
+    let drained = loop {
+        clock.advance(asks);
+        asks = tokio::select! {
+            next = next_ask(&clock) => next,
+            drained = &mut draining => break drained.unwrap(),
+        };
+    };
+    restarted.stop().await;
+    assert_eq!(drained, Ok(()));
+
+    said.lock().unwrap().clone()
+}
+
+#[test_log::test(tokio::test)]
+async fn drain_says_its_serve_became_a_stop_though_another_started_before_it_asked_again() {
+    let answering = Answering::start(World::new().await).await;
+    let dir = socket_dir_in(answering.runtime_dir.path());
+    let asked = linewright_core::drain::Asked {
+        timeout: Some(linewright_core::drain::Timeout::parse("1h").unwrap()),
+    };
+    let drain = api::take_drain(&dir, REPO, &asked).await.unwrap();
+
+    let said = said_of_a_drain_across_a_restart(
+        answering,
+        drain,
+        World::new().await,
+        |ends| {
+            ends.on(Event::Deadline(ends.deadline().unwrap()));
+        },
+        |_| {},
+    )
+    .await;
+
+    assert_eq!(
+        said,
+        [
+            linewright_core::drain::Said::BecameAStop,
+            linewright_core::drain::Said::Exited
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn drain_never_says_a_stop_that_another_serve_began() {
+    let answering = Answering::start(World::new().await).await;
+    let dir = socket_dir_in(answering.runtime_dir.path());
+    let drain = api::take_drain(&dir, REPO, &linewright_core::drain::Asked::default())
+        .await
+        .unwrap();
+
+    let said = said_of_a_drain_across_a_restart(
+        answering,
+        drain,
+        World::new().await,
+        |_| {},
+        |ends| {
+            ends.on(Event::Drain {
+                deadline: Some(chrono::DateTime::UNIX_EPOCH),
+            });
+            ends.on(Event::Deadline(chrono::DateTime::UNIX_EPOCH));
+        },
+    )
+    .await;
+
+    assert_eq!(said, [linewright_core::drain::Said::Exited]);
 }
 
 /// How far `clock` is to be moved for the next wait on it still to end to

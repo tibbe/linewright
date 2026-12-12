@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use clap::{CommandFactory as _, FromArgMatches as _};
 use tracing::{error, info};
 
-use crate::api::{self, EventId, RequestError, Unanswered};
+use crate::api::{self, EventId, RequestError, TakenDrain, Unanswered};
 use crate::benchmarks::{
     self, Benchmark, BenchmarkAnswer, BenchmarkId, BenchmarkRunAnswer, BenchmarkRunId,
     BenchmarkRunRecord, BenchmarkRunState, BenchmarkRuns, Benchmarks, BenchmarksAnswer,
@@ -21,8 +21,8 @@ use crate::config::{
 };
 use crate::database::Database;
 use crate::domain::{Number, Repo, Timestamp};
-use crate::drain::{self, Asked, Exiting, Said, Stop, Taken, Timeout, Waiting, Was};
-use crate::ending::{Ends, StopBy};
+use crate::drain::{self, Asked, Exiting, Said, Timeout, Waiting};
+use crate::ending::Ends;
 use crate::environment::shown::{self, Followed, FollowingBuild};
 use crate::environment::{self, BuildEnded, BuildId, RebuildSaid, RebuildTaken};
 use crate::export::{self, ExportError};
@@ -278,29 +278,28 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
         Err(e) => return print_answer(Err(failed(&e))),
     };
     let dir = socket_dir();
-    let resource = format!("/api/drain?{}", api::query_string(&Asked { timeout }));
-    let taken = match api::post_answer(&dir, &repo, &resource).await {
-        Ok(body) => match read_as::<Taken>(&body, "a drain taken") {
-            Ok(taken) => taken,
-            Err(e) => return print_answer(Err(e)),
-        },
+    let drain = match api::take_drain(&dir, &repo, &Asked { timeout }).await {
+        Ok(drain) => drain,
         Err(e) => return print_answer(Err(refused(&e))),
     };
     let mut waiting = Waiting::default();
-    say(&[Said::Taken { was: taken.was }]);
-    say(&waiting.seen(&taken.runs));
+    say(&[Said::Taken {
+        was: drain.taken.was,
+    }]);
+    say(&waiting.seen(&drain.taken.runs));
     if no_wait {
         return SUCCESS;
     }
-    match drained(&SystemClock, &dir, &repo, &taken, waiting, say).await {
+    match drained(&SystemClock, &dir, &repo, drain, waiting, say).await {
         Ok(()) => SUCCESS,
         Err(e) => print_answer(Err(e)),
     }
 }
 
-/// Once the `serve` in `dir` that took the drain `taken` has exited, asking
-/// it every `DRAIN_ASKS_EVERY` by `clock` what it waits for and saying
-/// each change of that, as `waiting` saw it so far, to `say`.
+/// Once the `serve` in `dir` that took `drain` has exited, asking it every
+/// `DRAIN_ASKS_EVERY` by `clock` what it waits for and saying each change of
+/// that, as `waiting` saw it so far, to `say`, along with the stop that
+/// `serve` began after taking the drain, if any.
 ///
 /// # Errors
 ///
@@ -310,26 +309,19 @@ pub async fn drained(
     clock: &dyn Clock,
     dir: &Path,
     repo: &str,
-    taken: &Taken,
+    drain: TakenDrain,
     mut waiting: Waiting,
     say: impl Fn(&[Said]),
 ) -> Result<(), (u8, String)> {
-    let mut stop = (taken.was != Was::Stopping).then(|| {
-        let (dir, repo) = (dir.to_path_buf(), repo.to_string());
-        tokio::spawn(async move {
-            let body = api::get_answer_once(&dir, &repo, "/api/stop").await.ok()?;
-            read_as::<Stop>(&body, "a stop").ok()?.by
-        })
-    });
-    let stop_begun =
-        |by: Result<Option<StopBy>, tokio::task::JoinError>| drain::stop_begun(by.ok().flatten());
+    let TakenDrain { taken, stop } = drain;
+    let mut stop = Some(Box::pin(stop.begun()));
     loop {
         if let Some(answering) = &mut stop {
             tokio::select! {
                 () = clock.sleep(DRAIN_ASKS_EVERY) => {}
-                answered = answering => {
+                by = answering => {
                     stop = None;
-                    say(&stop_begun(answered));
+                    say(&drain::stop_begun(by));
                     continue;
                 }
             }
@@ -357,7 +349,7 @@ pub async fn drained(
             }
             None => {
                 if let Some(answering) = stop.take() {
-                    say(&stop_begun(answering.await));
+                    say(&drain::stop_begun(answering.await));
                 }
                 say(&waiting.exited());
                 return Ok(());

@@ -25,8 +25,8 @@ use crate::benchmark_runs::runner::BenchmarkRunsShown;
 use crate::benchmarks::{BenchmarkRunId, BenchmarkRuns, Shown};
 use crate::clock::Clock;
 use crate::domain::Number;
-use crate::drain::{Asked, Exiting, Stop, Taken, Was};
-use crate::ending::{self, Ends};
+use crate::drain::{Asked, Exiting, Taken, Was};
+use crate::ending::{self, Ends, StopBy};
 use crate::environment::shown::{self as environment_shown, Followed, FollowingBuild};
 use crate::environment::{self, BuildId, BuildTally, RebuildTaken, Tallied};
 use crate::explain;
@@ -584,8 +584,7 @@ pub fn router(sources: Sources, stopping: CancellationToken) -> Router {
         .route("/environment/rebuild", post(take_rebuild))
         .route("/environment/rebuild/{build}", get(answer_rebuild))
         .route("/benchmark-runs/{id}", get(answer_benchmark_run))
-        .route("/drain", post(take_drain))
-        .route("/stop", get(answer_stop))
+        .route("/drain", post(answer_drain))
         .route("/exiting", get(answer_exiting))
         .merge(acting::routes());
     Router::new()
@@ -835,9 +834,7 @@ async fn follow_environment(
                     .event(OUTPUT_EVENT)
                     .id(OutputAt { build, offset: to }.to_string())
                     .data(serde_json::to_string(&text).expect("a string serializes")),
-                Ok(Some(Followed::Ended(shown))) => Event::default()
-                    .event(END_EVENT)
-                    .data(serde_json::to_string(&shown).expect("the answers serialize")),
+                Ok(Some(Followed::Ended(shown))) => json_event(END_EVENT, &shown),
                 Ok(None) => return None,
                 Err(e) => {
                     let e = format!("{e:#}");
@@ -929,7 +926,15 @@ fn no_such_benchmark_run_answer(id: &impl std::fmt::Display) -> Response {
     error_response(StatusCode::NOT_FOUND, &no_such_benchmark_run(id))
 }
 
-async fn take_drain(State(sources): State<Sources>, Query(asked): Query<Asked>) -> Response {
+/// Takes a drain and answers with a [`TAKEN_EVENT`] whose data is the
+/// [`Taken`]. If `serve` was not stopping yet, a [`STOP_EVENT`] follows once
+/// a stop begins, whose data is what began it, and ends the answer. The
+/// answer otherwise ends once `serve` stops answering.
+async fn answer_drain(
+    State(sources): State<Sources>,
+    Extension(stopping): Extension<CancellationToken>,
+    Query(asked): Query<Asked>,
+) -> Response {
     let deadline = match asked.timeout {
         None => None,
         Some(timeout) => {
@@ -951,7 +956,35 @@ async fn take_drain(State(sources): State<Sources>, Query(asked): Query<Asked>) 
         serving_since: sources.serving.since,
         runs: vec![],
     };
-    json_response(StatusCode::OK, &taken)
+    let taken = json_event(TAKEN_EVENT, &taken);
+    let ends = sources.ends.clone();
+    let stop = async move {
+        let stop_to_come = async {
+            match was {
+                Was::Serving | Was::Draining => ends.stop_begun().await,
+                Was::Stopping => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            by = stop_to_come => by,
+            () = stopping.cancelled() => None,
+        }
+    };
+    let stop = futures_util::stream::once(stop).filter_map(|by: Option<StopBy>| {
+        std::future::ready(by.map(|by| json_event(STOP_EVENT, &by)))
+    });
+    let events = futures_util::stream::once(std::future::ready(taken))
+        .chain(stop)
+        .map(Ok::<_, std::convert::Infallible>);
+    crate::event_stream::respond(sources.clock.clone(), events)
+}
+
+/// An event named `name` whose data is `answer` as JSON.
+fn json_event(name: &str, answer: &impl serde::Serialize) -> Event {
+    Event::default()
+        .event(name)
+        .data(serde_json::to_string(answer).expect("the answers serialize"))
 }
 
 async fn answer_exiting(State(sources): State<Sources>) -> Response {
@@ -960,18 +993,6 @@ async fn answer_exiting(State(sources): State<Sources>) -> Response {
         waits: sources.exiting.borrow().clone(),
     };
     json_response(StatusCode::OK, &exiting)
-}
-
-/// Answers once a stop begins, or once `serve` stops answering.
-async fn answer_stop(
-    State(sources): State<Sources>,
-    Extension(stopping): Extension<CancellationToken>,
-) -> Response {
-    let by = tokio::select! {
-        by = sources.ends.stop_begun() => by,
-        () = stopping.cancelled() => None,
-    };
-    json_response(StatusCode::OK, &Stop { by })
 }
 
 async fn answer_runs(State(sources): State<Sources>, Query(query): Query<runs::Query>) -> Response {
@@ -985,6 +1006,8 @@ async fn answer_logs(State(sources): State<Sources>, Query(which): Query<logs::W
 pub const LINE_EVENT: &str = "line";
 pub const END_EVENT: &str = "end";
 pub const ERROR_EVENT: &str = "error";
+pub const TAKEN_EVENT: &str = "taken";
+pub const STOP_EVENT: &str = "stop";
 const LAST_EVENT_ID: &str = "last-event-id";
 
 async fn follow_logs(
@@ -1326,14 +1349,57 @@ pub async fn act_answer(
     answer_of(response).await
 }
 
-/// Not asked again on a hang-up, unlike [`get_answer`], for an answer that
-/// waits until `serve` stops answering.
-pub async fn get_answer_once(
-    dir: &Path,
-    repo: &str,
-    resource: &str,
-) -> Result<Bytes, RequestError> {
-    ask(dir, repo, hyper::Method::GET, resource).await
+/// A drain `serve` took, and the stop it may become.
+pub struct TakenDrain {
+    pub taken: Taken,
+    pub stop: StopToCome,
+}
+
+/// The rest of the answer of the `serve` that took a drain, on that
+/// `serve`'s own connection, so that no other `serve` answers it.
+pub struct StopToCome(Events);
+
+impl StopToCome {
+    /// What began the stop that the drained `serve` began after taking the
+    /// drain. `None` once that `serve` stops answering without one or hangs
+    /// up, and when its answer cannot be read.
+    pub async fn begun(mut self) -> Option<StopBy> {
+        loop {
+            match self.0.next().await {
+                Ok(Some(event)) if event.event == STOP_EVENT => {
+                    return serde_json::from_str(&event.data).ok();
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    }
+}
+
+/// Asks `serve` to drain as `asked`, and gives what it said on taking the
+/// drain with the rest of its answer. Not asked again on a hang-up, unlike
+/// [`get_answer`]: the drain may have been taken, its answer lost.
+///
+/// Fails as [`Events::open`] and [`Events::next`] do, and when `serve`'s
+/// answer does not begin with the drain taken.
+pub async fn take_drain(dir: &Path, repo: &str, asked: &Asked) -> Result<TakenDrain, RequestError> {
+    let resource = format!("/api/drain?{}", query_string(asked));
+    let mut events = Events::open(dir, repo, hyper::Method::POST, &resource, None).await?;
+    let taken = match events.next().await? {
+        Some(event) if event.event == TAKEN_EVENT => serde_json::from_str::<Taken>(&event.data)
+            .context("reading `serve`'s answer as a drain taken")?,
+        Some(event) => Err(anyhow::anyhow!(
+            "`serve` answered the drain with {:?} before taking it",
+            event.event
+        ))?,
+        None => Err(anyhow::anyhow!(
+            "`serve` ended its answer before taking the drain"
+        ))?,
+    };
+    Ok(TakenDrain {
+        taken,
+        stop: StopToCome(events),
+    })
 }
 
 /// The answer to a GET of `resource`, asked again on a hang-up, up to
