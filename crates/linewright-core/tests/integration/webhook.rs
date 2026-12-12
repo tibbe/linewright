@@ -1,9 +1,17 @@
-use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
-use linewright_core::domain::{Item, Number, Pull, PullState, Snapshot};
-use linewright_core::store::changes::Watched;
+use chrono::TimeDelta;
+use linewright_core::domain::{Login, Number, Timestamp};
+use linewright_core::store::changes::{Changes, Cursor, StatusRead, SuiteRead};
+use linewright_core::store::events::{self, Observed, Observing, OptionalEvent, Read, Sight, Used};
+use linewright_core::store::json::StatusState;
 use linewright_core::testing::*;
-use linewright_core::webhook::{self, Listener, Pending, Received, Subject};
+use linewright_core::webhook::{
+    self, Ci, Delivered, Delivery, Headers, Listener, Pending, Received, Secret,
+};
+use linewright_core::workflow_run::{
+    AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
+};
 
 async fn listen() -> Listener {
     Listener::bind(
@@ -86,6 +94,24 @@ async fn a_delivery_with_a_missing_or_wrong_signature_is_refused_and_logged() {
     }
 }
 
+// The payloads under `fixtures/webhooks` are GitHub's documented examples, as
+// octokit/webhooks keeps them
+// (<https://github.com/octokit/webhooks/tree/main/payload-examples/api.github.com>),
+// but for `check-suite-completed-fork.json`. No documented example is of a
+// fork's check suite, so its `check_suite` and `repository` are GitHub's REST
+// answer for a fork's commit on cli/cli
+// (<https://docs.github.com/en/rest/checks/suites#list-check-suites-for-a-git-reference>),
+// in the envelope of the documented `check_suite` example.
+
+const CHECK_SUITE_COMPLETED: &str = include_str!("fixtures/webhooks/check-suite-completed.json");
+const CHECK_SUITE_COMPLETED_FORK: &str =
+    include_str!("fixtures/webhooks/check-suite-completed-fork.json");
+const CHECK_SUITE_REQUESTED: &str = include_str!("fixtures/webhooks/check-suite-requested.json");
+const CHECK_RUN_COMPLETED: &str = include_str!("fixtures/webhooks/check-run-completed.json");
+const STATUS: &str = include_str!("fixtures/webhooks/status.json");
+const WORKFLOW_RUN_COMPLETED: &str = include_str!("fixtures/webhooks/workflow-run-completed.json");
+const WORKFLOW_RUN_REQUESTED: &str = include_str!("fixtures/webhooks/workflow-run-requested.json");
+
 const DELIVERIES: [(&str, &str, &str); 10] = [
     (
         "issues",
@@ -124,8 +150,8 @@ const DELIVERIES: [(&str, &str, &str); 10] = [
     ),
     (
         "status",
-        r#"{"sha":"6dcb09b","branches":[{"name":"linewright/7"}]}"#,
-        "commit 6dcb09b",
+        STATUS,
+        "status default of commit 6113728f27ae82c7b1a177c8d03f9e96e0adf246",
     ),
     (
         "push",
@@ -134,8 +160,8 @@ const DELIVERIES: [(&str, &str, &str); 10] = [
     ),
     (
         "workflow_run",
-        r#"{"action":"completed","workflow_run":{"id":18000000001,"run_attempt":2}}"#,
-        "the workflow runs",
+        WORKFLOW_RUN_REQUESTED,
+        "commit 3484a3fb816e0859fd6e1cea078d76385ff50625",
     ),
 ];
 
@@ -418,78 +444,6 @@ async fn a_stopped_listener_takes_no_more_deliveries() {
     assert!(refused.is_err(), "still listening on {address}");
 }
 
-/// Linewright's pull request #`number`, open or not, whose head is `head`.
-fn linewrights_pull(number: u64, head: &str, open: bool) -> Pull {
-    let pull = open_pull(number, LINEWRIGHT, &[], &[]);
-    Pull {
-        head_sha: head.into(),
-        state: if open {
-            pull.state
-        } else {
-            PullState::Closed {
-                at: at("2026-10-01T11:00:00Z"),
-            }
-        },
-        ..pull
-    }
-}
-
-#[test_log::test]
-fn a_delivery_names_its_item_the_open_pull_request_whose_head_its_commit_is_or_on_a_push_to_the_default_branch_every_open_one()
- {
-    let snapshot = Snapshot {
-        default_branch: "main".into(),
-        pulls: vec![
-            linewrights_pull(50, "9b2c4f1", true),
-            linewrights_pull(51, "7e8e2de", true),
-            linewrights_pull(52, "6dcb09b", false),
-        ],
-        ..Snapshot::default()
-    };
-    let cases = [
-        (
-            "an issue",
-            Subject::Item(Item::Issue(Number(7))),
-            vec![Item::Issue(Number(7))],
-        ),
-        (
-            "a pull request",
-            Subject::Item(Item::Pull(Number(9))),
-            vec![Item::Pull(Number(9))],
-        ),
-        (
-            "the head of an open pull request",
-            Subject::Commit("7e8e2de".into()),
-            vec![Item::Pull(Number(51))],
-        ),
-        (
-            "the head of a closed pull request",
-            Subject::Commit("6dcb09b".into()),
-            vec![],
-        ),
-        (
-            "the head of no pull request",
-            Subject::Commit("0123456".into()),
-            vec![],
-        ),
-        (
-            "a push to the default branch",
-            Subject::Push("main".into()),
-            vec![Item::Pull(Number(50)), Item::Pull(Number(51))],
-        ),
-        (
-            "a push to a pull request's branch",
-            Subject::Push("50-pull".into()),
-            vec![],
-        ),
-        ("the workflow runs", Subject::WorkflowRuns, vec![]),
-    ];
-
-    for (case, subject, items) in cases {
-        assert_eq!(subject.items(&snapshot), items, "{case}");
-    }
-}
-
 /// A delivery refused is a hold until a delivery is accepted.
 #[test_log::test]
 fn a_refused_delivery_holds_until_a_later_one_is_accepted() {
@@ -527,40 +481,220 @@ fn a_refused_delivery_holds_until_a_later_one_is_accepted() {
     }
 }
 
-#[test_log::test]
-fn a_delivered_commit_or_push_has_what_changed_read_with_the_commits_checks_or_every_open_pull_request()
- {
-    let watch = |subjects: &[Subject]| {
-        let mut watched = Watched::default();
-        let mut commits = BTreeSet::new();
-        let names_changes = webhook::watch(
-            &subjects.iter().cloned().collect(),
-            "main",
-            &mut watched,
-            &mut commits,
-        );
-        (names_changes, commits, watched.open_pulls)
+/// What `webhook::receive` makes of `body`, a delivery of `event` signed
+/// with the secret.
+fn received(event: &str, body: &str) -> Delivered {
+    let secret = Secret::new(SECRET.into()).unwrap();
+    let signature = signature(body);
+    let headers = Headers {
+        event: Some(event),
+        content_type: Some("application/json"),
+        signature: Some(&signature),
     };
-    let commits = |list: &[&str]| list.iter().map(ToString::to_string).collect();
+    match webhook::receive(&secret, headers, body.as_bytes()).unwrap() {
+        Delivery::Accepted(delivered) => *delivered,
+        Delivery::Ignored => panic!("{event} ignored"),
+    }
+}
 
+#[test_log::test]
+fn a_completed_check_suite_delivered_is_its_suite_with_its_branch_and_the_repositorys_pull_requests()
+ {
     assert_eq!(
-        watch(&[Subject::Item(Item::Issue(Number(7))), Subject::WorkflowRuns]),
-        (false, commits(&[]), false),
-        "an item and the workflow runs are read alone"
+        received("check_suite", CHECK_SUITE_COMPLETED),
+        Delivered::Ci(Ci::Suite(SuiteRead {
+            id: 118_578_147,
+            commit: "ec26c3e57ca3a959ca5aad62de7213c562f8c821".into(),
+            branch: Some("changes".into()),
+            conclusion: AttemptConclusion::Known(Conclusion::Success),
+            completed_at: at("2019-05-15T15:21:14Z"),
+            by: Some(Login::new("Codertocat")),
+            pulls: vec![Number(2)],
+        }))
     );
+}
+
+#[test_log::test]
+fn a_forks_completed_check_suite_delivered_has_no_branch() {
     assert_eq!(
-        watch(&[Subject::Commit("7e8e2de".into())]),
-        (true, commits(&["7e8e2de"]), false)
+        received("check_suite", CHECK_SUITE_COMPLETED_FORK),
+        Delivered::Ci(Ci::Suite(SuiteRead {
+            id: 132_150_212_977,
+            commit: "9551184a5ade1fb72ee3e77439ecbaff608cb636".into(),
+            branch: None,
+            conclusion: AttemptConclusion::Known(Conclusion::Success),
+            completed_at: at("2026-12-11T21:47:41Z"),
+            by: Some(Login::new("Codertocat")),
+            pulls: vec![],
+        }))
     );
+}
+
+#[test_log::test]
+fn a_status_delivered_is_the_commits_status_of_its_name() {
     assert_eq!(
-        watch(&[Subject::Push("50-pull".into())]),
-        (true, commits(&[]), false)
+        received("status", STATUS),
+        Delivered::Ci(Ci::Status(StatusRead {
+            commit: "6113728f27ae82c7b1a177c8d03f9e96e0adf246".into(),
+            context: "default".into(),
+            state: StatusState::Success,
+            at: at("2019-05-15T15:20:55Z"),
+            by: Some(Login::new("Codertocat")),
+        }))
     );
+}
+
+#[test_log::test]
+fn a_completed_workflow_run_delivered_is_its_attempt() {
     assert_eq!(
-        watch(&[
-            Subject::Push("main".into()),
-            Subject::Commit("6dcb09b".into())
-        ]),
-        (true, commits(&["6dcb09b"]), true)
+        received("workflow_run", WORKFLOW_RUN_COMPLETED),
+        Delivered::Ci(Ci::Attempt(CompletedAttempt {
+            id: AttemptId {
+                run: WorkflowRunId(289_782_451),
+                attempt: NonZeroU32::MIN,
+            },
+            workflow: String::new(),
+            run_created_at: at("2020-10-05T16:33:24Z"),
+            completed_at: at("2020-10-05T16:33:49Z"),
+            conclusion: AttemptConclusion::Known(Conclusion::Success),
+            branch: Some("master".into()),
+            commit: "3484a3fb816e0859fd6e1cea078d76385ff50625".into(),
+            link: "https://github.com/octo-org/octo-repo/actions/runs/289782451/attempts/1".into(),
+            actor: Login::new("Codertocat"),
+            pulls: vec![],
+        }))
+    );
+}
+
+#[test_log::test]
+fn a_check_run_or_a_suite_or_workflow_run_that_has_not_completed_delivered_names_its_commit_alone()
+{
+    let cases = [
+        (
+            "check_run",
+            CHECK_RUN_COMPLETED,
+            "ec26c3e57ca3a959ca5aad62de7213c562f8c821",
+        ),
+        (
+            "check_suite",
+            CHECK_SUITE_REQUESTED,
+            "f95f852bd8fca8fcc58a9a2d6c842781e32a215e",
+        ),
+        (
+            "workflow_run",
+            WORKFLOW_RUN_REQUESTED,
+            "3484a3fb816e0859fd6e1cea078d76385ff50625",
+        ),
+    ];
+
+    for (event, body, commit) in cases {
+        assert_eq!(
+            received(event, body),
+            Delivered::Ci(Ci::Commit(commit.into())),
+            "{event}"
+        );
+    }
+}
+
+/// The events that Linewright, which first saw the repository a day before
+/// `arrived_at`, derives from `delivered`, delivered at `arrived_at`, with
+/// every optional event used.
+fn events_of(delivered: Delivered, arrived_at: Timestamp) -> Vec<serde_json::Value> {
+    let first_sight = arrived_at - TimeDelta::days(1);
+    let used = Used::of(OptionalEvent::ALL.map(OptionalEvent::event));
+    let seen = Observed {
+        sight: Some(Sight {
+            first_sight,
+            cursor: Cursor(first_sight),
+        }),
+        heeded: OptionalEvent::ALL
+            .into_iter()
+            .map(|event| (event, first_sight))
+            .collect(),
+        ..Observed::default()
+    };
+    let mut read = Changes::default();
+    match delivered {
+        Delivered::Ci(Ci::Suite(suite)) => read.suites.push(suite),
+        Delivered::Ci(Ci::Status(status)) => read.statuses.push(status),
+        Delivered::Ci(Ci::Attempt(attempt)) => read.attempts.push(attempt),
+        other @ (Delivered::Ci(Ci::Commit(_)) | Delivered::Item(_) | Delivered::Push(_)) => {
+            panic!("no change: {other:?}")
+        }
+    }
+    let linewright = Login::new(LINEWRIGHT);
+    let (_, events) = events::observe(
+        &seen,
+        read,
+        Observing {
+            linewright: &linewright,
+            now: arrived_at,
+            read: Read::Delivered { arrived_at },
+            used: &used,
+        },
+    );
+    events
+        .iter()
+        .map(|event| serde_json::to_value(&event.json).unwrap())
+        .collect()
+}
+
+#[test_log::test]
+fn each_ci_delivery_that_shows_a_change_is_its_event() {
+    let cases = [
+        (
+            "check_suite",
+            CHECK_SUITE_COMPLETED,
+            "2019-05-15T15:22:00Z",
+            serde_json::json!({
+                "event": "check_suite_completed",
+                "conclusion": "success",
+                "commit": "ec26c3e57ca3a959ca5aad62de7213c562f8c821",
+                "branch": "changes",
+                "actor": "Codertocat",
+            }),
+        ),
+        (
+            "check_suite",
+            CHECK_SUITE_COMPLETED_FORK,
+            "2026-12-11T21:48:00Z",
+            serde_json::json!({
+                "event": "check_suite_completed",
+                "conclusion": "success",
+                "commit": "9551184a5ade1fb72ee3e77439ecbaff608cb636",
+                "actor": "Codertocat",
+            }),
+        ),
+        (
+            "status",
+            STATUS,
+            "2019-05-15T15:21:00Z",
+            serde_json::json!({
+                "event": "commit_status",
+                "state": "success",
+                "context": "default",
+                "commit": "6113728f27ae82c7b1a177c8d03f9e96e0adf246",
+                "actor": "Codertocat",
+            }),
+        ),
+    ];
+
+    for (event, body, arrived_at, json) in cases {
+        assert_eq!(
+            events_of(received(event, body), at(arrived_at)),
+            [json],
+            "{event}"
+        );
+    }
+    let [attempt] = &events_of(
+        received("workflow_run", WORKFLOW_RUN_COMPLETED),
+        at("2020-10-05T16:34:00Z"),
+    )[..] else {
+        panic!("one event");
+    };
+    assert_eq!(attempt["event"], "workflow_run_completed");
+    assert_eq!(
+        attempt["url"],
+        "https://github.com/octo-org/octo-repo/actions/runs/289782451/attempts/1"
     );
 }

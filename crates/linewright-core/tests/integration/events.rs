@@ -9,7 +9,7 @@ use linewright_core::store::json::{EventJson, StatusState};
 use linewright_core::store::local::ReadCounts;
 use linewright_core::store::schemas;
 use linewright_core::testing::*;
-use linewright_core::webhook::Subject;
+use linewright_core::webhook::{Ci, Delivered, Pending};
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
 };
@@ -68,6 +68,12 @@ async fn watching() -> World {
     let world = World::new().await;
     add_pipeline(&world, &pipeline_of(OPTIONAL_ENTRIES)).await;
     world
+}
+
+/// Has `world`'s factory take in `delivered` as arrived now.
+async fn deliver(world: &mut World, delivered: Delivered) {
+    let now = world.clock.now();
+    world.factory.refresh(vec![(delivered, now)]).await.unwrap();
 }
 
 fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
@@ -144,11 +150,7 @@ async fn a_delivery_has_the_item_it_names_read_at_once_and_no_other() {
         .open_issue("alice", "Named", "", &["needs-triage"]);
     let before = world.store.items_read();
 
-    world
-        .factory
-        .refresh([Subject::Item(Item::Issue(named))].into())
-        .await
-        .unwrap();
+    deliver(&mut world, Delivered::Item(Item::Issue(named))).await;
 
     assert_eq!(
         seen(&world),
@@ -351,17 +353,9 @@ async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() 
         .await
         .unwrap();
 
-    world
-        .factory
-        .refresh([Subject::Push("feature".into())].into())
-        .await
-        .unwrap();
+    deliver(&mut world, Delivered::Push("feature".into())).await;
     let elsewhere = seen(&world);
-    world
-        .factory
-        .refresh([Subject::Push("main".into())].into())
-        .await
-        .unwrap();
+    deliver(&mut world, Delivered::Push("main".into())).await;
 
     assert_eq!(elsewhere, [(EventName::Push, None)]);
     assert_eq!(
@@ -483,7 +477,7 @@ async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_ev
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let earlier = seen(&world).len();
-    world.store.complete_check_suite(
+    let suite = world.store.complete_check_suite(
         &commit,
         Some("stream"),
         AttemptConclusion::Known(Conclusion::Failure),
@@ -492,18 +486,82 @@ async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_ev
     );
     world.poll().await;
     let polled = seen_after(&world, earlier);
+    let (items_read, ci_read) = (world.store.items_read(), world.store.ci_read().len());
 
-    world
-        .factory
-        .refresh([Subject::Commit(commit.clone())].into())
-        .await
-        .unwrap();
+    deliver(&mut world, Delivered::Ci(Ci::Suite(suite))).await;
 
     assert_eq!(polled, [], "the commit was pushed over a day ago");
     assert_eq!(
         seen_after(&world, earlier),
         [(EventName::CheckSuiteCompleted, None)]
     );
+    assert_eq!(
+        (world.store.items_read(), world.store.ci_read().len()),
+        (items_read, ci_read),
+        "the event comes from the delivery alone"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_ci_delivery_that_is_no_event_sends_no_request() {
+    let mut world = watching().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let commit = world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    let suite = world.store.complete_check_suite(
+        &commit,
+        Some("stream"),
+        AttemptConclusion::Known(Conclusion::Success),
+        "alice",
+        &[],
+    );
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let earlier = seen(&world).len();
+    let requests = world.store.requests();
+
+    let check_run = Delivered::Ci(Ci::Commit(commit.clone()));
+    let polled_before = Delivered::Ci(Ci::Suite(suite));
+    deliver(&mut world, check_run).await;
+    deliver(&mut world, polled_before.clone()).await;
+    deliver(&mut world, polled_before).await;
+
+    assert_eq!(seen_after(&world, earlier), []);
+    assert_eq!(world.store.requests() - requests, 0);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_ci_change_delivered_as_a_poll_falls_due_is_an_event_after_the_poll() {
+    let (log, _guard) = Log::capture();
+    let mut world = watching().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let suite = world.store.complete_check_suite(
+        "0123456789abcdef0123456789abcdef01234567",
+        None,
+        AttemptConclusion::Known(Conclusion::Failure),
+        "alice",
+        &[],
+    );
+    let pending = Pending::default();
+    pending.add(Delivered::Ci(Ci::Suite(suite)), world.clock.now());
+    let World {
+        factory,
+        store: _store,
+        harness: _harness,
+        dir: _dir,
+        ..
+    } = world;
+
+    let serving = Serving::start(factory, std::time::Duration::ZERO, pending);
+
+    log.until(|logged| logged.contains("event=check_suite_completed"))
+        .await;
+    serving.stop().await;
 }
 
 /// Pushes the commits `running`, whose CI runs, and `settled`, each on its
@@ -560,10 +618,10 @@ async fn a_running_commit_has_its_ci_read_every_poll_and_a_settled_one_again_onl
     );
 }
 
-/// Has a workflow run attempt complete on `commit` now.
-fn complete_attempt_on(world: &World, commit: &str) {
+/// Has a workflow run attempt complete on `commit` now. Returns it.
+fn complete_attempt_on(world: &World, commit: &str) -> CompletedAttempt {
     let now = world.clock.now();
-    world.store.complete_attempt(CompletedAttempt {
+    let attempt = CompletedAttempt {
         id: AttemptId {
             run: WorkflowRunId(7),
             attempt: std::num::NonZeroU32::MIN,
@@ -577,7 +635,9 @@ fn complete_attempt_on(world: &World, commit: &str) {
         link: "https://github.com/acme/widgets/actions/runs/7/attempts/1".into(),
         actor: Login::new("alice"),
         pulls: vec![],
-    });
+    };
+    world.store.complete_attempt(attempt.clone());
+    attempt
 }
 
 #[test_log::test(tokio::test)]
@@ -603,12 +663,8 @@ async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_
     world.clock.advance(TimeDelta::minutes(11));
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
-    complete_attempt_on(&world, &settled);
-    world
-        .factory
-        .refresh([Subject::WorkflowRuns].into())
-        .await
-        .unwrap();
+    let attempt = complete_attempt_on(&world, &settled);
+    deliver(&mut world, Delivered::Ci(Ci::Attempt(attempt))).await;
     world.clock.advance(TimeDelta::minutes(1));
 
     assert_eq!(
