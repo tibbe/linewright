@@ -4,6 +4,7 @@
 )]
 
 mod api;
+mod api_events;
 mod attachments;
 mod benchmark_run_plan;
 mod benchmark_run_runs;
