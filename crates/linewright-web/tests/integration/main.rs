@@ -622,7 +622,11 @@ async fn answer_with_cookie<W: Routed>(
     let request = axum::http::Request::builder()
         .uri(path)
         .header("Host", UI_HOST)
-        .header("Cookie", format!("{}; {cookie}", web.cookie()))
+        // A browser sends a cookie's non-ASCII characters as raw UTF-8
+        // bytes. A header value built from bytes keeps them, and one built
+        // from a string refuses them
+        // (<https://docs.rs/http/1.6.0/http/header/struct.HeaderValue.html#method.from_str>).
+        .header("Cookie", format!("{}; {cookie}", web.cookie()).into_bytes())
         .body(Body::empty())
         .unwrap_or_else(|e| panic!("building the request: {e}"));
     let router = web.router().clone();
