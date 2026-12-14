@@ -69,14 +69,15 @@ impl IntoIterator for Mapping {
 
 /// `text`, the YAML that starts after the `lines_before` lines of the
 /// file that holds it, as a `T`. YAML 1.2's booleans and numbers are read,
-/// so `on`, `yes`, `1_000` and `007` are text; a tag YAML does not define
-/// and a key given twice are refused.
+/// so `on`, `yes`, `1_000`, `007` and `0X1F` are text; a tag YAML does not
+/// define and a key given twice are refused.
 /// The error is one line, giving the line and column in the file where the
 /// parser gives them.
 pub fn from_str<T: DeserializeOwned>(text: &str, lines_before: u64) -> Result<T> {
     let options = serde_saphyr::options! {
         strict_booleans: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         leading_zero_numbers_as_strings: true,
         reject_unsupported_tags: true,
         duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
@@ -307,6 +308,39 @@ mod tests {
 
         assert_eq!(file.get("model"), Some(&scalar("007")));
         assert_eq!(file.get("mode"), Some(&scalar("0755")));
+    }
+
+    #[test_log::test]
+    fn a_number_with_an_uppercase_radix_prefix_reads_as_its_text() {
+        let file = parse("a: 0X1F\nb: 0O17\nc: 0B101\n").unwrap();
+
+        assert_eq!(file.get("a"), Some(&scalar("0X1F")));
+        assert_eq!(file.get("b"), Some(&scalar("0O17")));
+        assert_eq!(file.get("c"), Some(&scalar("0B101")));
+    }
+
+    #[test_log::test]
+    fn an_integer_beyond_64_bits_reads_as_its_text() {
+        let file = parse("a: 12345678901234567890123\n").unwrap();
+
+        assert_eq!(file.get("a"), Some(&scalar("12345678901234567890123")));
+    }
+
+    #[test_log::test]
+    fn a_local_tag_is_refused() {
+        for text in ["a: !str opus\n", "a: !seq [x]\n"] {
+            let error = format!("{:#}", parse(text).unwrap_err());
+
+            assert!(error.contains("unsupported tag"), "{text}: {error}");
+            assert!(error.contains("line 1, column"), "{text}: {error}");
+        }
+    }
+
+    #[test_log::test]
+    fn a_null_tag_on_a_value_that_is_not_null_is_refused() {
+        let error = format!("{:#}", parse("a: !!null x\n").unwrap_err());
+
+        assert!(error.contains("line 1, column"), "{error}");
     }
 
     #[test_log::test]

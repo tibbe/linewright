@@ -189,11 +189,13 @@ impl Yaml {
 
 /// `text` as YAML, read as the earlier releases read a pipeline file:
 /// YAML 1.2's booleans and numbers, a key given once; `None` where it does
-/// not read.
+/// not read. A local tag, such as `!str`, which some of those releases
+/// took, does not read.
 fn read(text: &str) -> Option<Yaml> {
     let options = serde_saphyr::options! {
         strict_booleans: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         leading_zero_numbers_as_strings: true,
         reject_unsupported_tags: true,
         duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
