@@ -61,6 +61,7 @@ contracts![
     an_update_that_closes_an_issue_gives_it_a_completed_status,
     a_reopened_issue_has_a_backlog_status,
     an_open_status_set_on_an_open_issue_reads_back,
+    the_draft_status_set_on_an_open_issue_reads_back,
     an_open_status_set_on_a_closed_issue_reads_back_and_reopens_it,
     a_closing_status_set_on_an_open_issue_reads_back_and_closes_it_for_its_reason,
     a_sub_issue_and_its_parent_name_each_other_with_who_added_it,
@@ -476,22 +477,43 @@ async fn status_of(sandbox: &Sandbox, category: StatusCategory) -> Result<IssueS
         .ok_or_else(|| anyhow!("the repository has no status of category {category:?}"))
 }
 
-/// The category of the issue #`number`'s status, found by its name in the
-/// repository's statuses: `None` where it has none.
-async fn status_category(sandbox: &Sandbox, number: Number) -> Result<Option<StatusCategory>> {
+/// The repository's status with the ID `id`.
+async fn status_by_id(sandbox: &Sandbox, id: u64) -> Result<IssueStatus> {
+    sandbox
+        .store()
+        .issue_statuses()
+        .await?
+        .into_iter()
+        .find(|status| status.id == id)
+        .ok_or_else(|| anyhow!("the repository has no status with the ID {id}"))
+}
+
+/// The issue #`number`'s status, found by its name in the repository's
+/// statuses: `None` where it has none.
+async fn issue_status(sandbox: &Sandbox, number: Number) -> Result<Option<IssueStatus>> {
     let Some(name) = sandbox.store().issue_details(number).await?.status else {
         return Ok(None);
     };
     let statuses = sandbox.store().issue_statuses().await?;
     match statuses.iter().find(|status| status.name == name) {
-        Some(status) => Ok(Some(status.category)),
+        Some(status) => Ok(Some(status.clone())),
         None => bail!("the status `{name}` is not among the repository's: {statuses:?}"),
     }
 }
 
-/// GitHub's statuses are fixed
-/// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>),
-/// as `GET /repos/{owner}/{repo}/planning-statuses` gave them on 2026-12-04.
+/// The ID of the status Backlog, which GitHub gives new and reopened
+/// issues
+/// (<https://docs.github.com/en/rest/issues/issues#create-an-issue>,
+/// <https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>).
+const BACKLOG_ID: u64 = 2;
+
+/// The ID of the status Draft, an open issue's, of the category backlog
+/// (<https://docs.github.com/en/rest/issues/issues#update-an-issue>).
+const DRAFT_ID: u64 = 0;
+
+/// The statuses as `GET /repos/{owner}/{repo}/planning-statuses` gave them
+/// on 2026-12-15. They are in public preview, and GitHub may add more
+/// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>).
 async fn the_issue_statuses_are_githubs_by_id_and_category_in_its_order(
     sandbox: Sandbox,
 ) -> Result<()> {
@@ -505,7 +527,8 @@ async fn the_issue_statuses_are_githubs_by_id_and_category_in_its_order(
         "the statuses",
         &listed,
         &vec![
-            (2, StatusCategory::Backlog),
+            (DRAFT_ID, StatusCategory::Backlog),
+            (BACKLOG_ID, StatusCategory::Backlog),
             (3, StatusCategory::Planned),
             (4, StatusCategory::Started),
             (8, StatusCategory::Started),
@@ -526,8 +549,23 @@ pub(crate) async fn has_status_of(
         .eventually(async || {
             equal(
                 "the status's category",
-                &status_category(sandbox, number).await?,
+                &issue_status(sandbox, number)
+                    .await?
+                    .map(|status| status.category),
                 &Some(category),
+            )
+        })
+        .await
+}
+
+/// Waits until the issue #`number`'s status has the ID `id`.
+async fn has_status(sandbox: &Sandbox, number: Number, id: u64) -> Result<()> {
+    sandbox
+        .eventually(async || {
+            equal(
+                "the status's ID",
+                &issue_status(sandbox, number).await?.map(|status| status.id),
+                &Some(id),
             )
         })
         .await
@@ -625,7 +663,7 @@ async fn a_reopened_issue_has_a_backlog_status(sandbox: Sandbox) -> Result<()> {
         )
         .await?;
 
-    has_status_of(&sandbox, number, StatusCategory::Backlog).await
+    has_status(&sandbox, number, BACKLOG_ID).await
 }
 
 /// Waits until the issue #`number` reads back with `status`, and open, or
@@ -664,6 +702,20 @@ async fn an_open_status_set_on_an_open_issue_reads_back(sandbox: Sandbox) -> Res
         .await?;
 
     reads_back_with(&sandbox, number, &planned, None).await
+}
+
+/// GitHub accepts the status Draft, which keeps an issue open
+/// (<https://docs.github.com/en/rest/issues/issues#update-an-issue>).
+async fn the_draft_status_set_on_an_open_issue_reads_back(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "a draft status").await?;
+    let draft = status_by_id(&sandbox, DRAFT_ID).await?;
+
+    sandbox
+        .store()
+        .set_issue_status(number, &draft.name, None)
+        .await?;
+
+    reads_back_with(&sandbox, number, &draft, None).await
 }
 
 async fn an_open_status_set_on_a_closed_issue_reads_back_and_reopens_it(
@@ -1185,7 +1237,7 @@ async fn a_new_issue_has_a_backlog_status_and_no_milestone_type_duplicate_or_hid
 ) -> Result<()> {
     let number = open(&sandbox, "no details").await?;
 
-    has_status_of(&sandbox, number, StatusCategory::Backlog).await?;
+    has_status(&sandbox, number, BACKLOG_ID).await?;
     let details = sandbox.store().issue_details(number).await?;
     equal(
         "the details but the status",

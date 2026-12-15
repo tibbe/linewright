@@ -1,7 +1,8 @@
-//! GitHub's issue statuses, as the local store models them: a catalog that
-//! GitHub fixes, the same on every repository, in which each reason an
-//! issue is closed for has exactly one status
+//! GitHub's issue statuses, as the local store models them: the catalog as
+//! `GET /repos/{owner}/{repo}/planning-statuses` lists it on 2026-12-15, in
+//! which each reason an issue is closed for has exactly one status
 //! (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>).
+//! The statuses are in public preview, and GitHub may add more.
 
 use serde::Serialize;
 
@@ -9,9 +10,11 @@ use crate::domain::IssueCloseReason;
 use crate::store::{IssueStatus, StatusCategory};
 
 /// One of the statuses an open issue can have, and nothing else. A new
-/// or reopened issue has the default, Backlog.
+/// or reopened issue has the default, Backlog, as GitHub gives it
+/// (<https://docs.github.com/en/rest/issues/issues#create-an-issue>).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) enum OpenStatus {
+    Draft,
     #[default]
     Backlog,
     Todo,
@@ -28,7 +31,8 @@ pub(super) enum Named {
 }
 
 /// Every status, in GitHub's order.
-const CATALOG: [Named; 7] = [
+const CATALOG: [Named; 8] = [
+    Named::Open(OpenStatus::Draft),
     Named::Open(OpenStatus::Backlog),
     Named::Open(OpenStatus::Todo),
     Named::Open(OpenStatus::InProgress),
@@ -42,6 +46,7 @@ impl Named {
     /// The status, with GitHub's ID, name and category.
     fn status(self) -> IssueStatus {
         let (id, name, category) = match self {
+            Named::Open(OpenStatus::Draft) => (0, "Draft", StatusCategory::Backlog),
             Named::Open(OpenStatus::Backlog) => (2, "Backlog", StatusCategory::Backlog),
             Named::Open(OpenStatus::Todo) => (3, "Todo", StatusCategory::Planned),
             Named::Open(OpenStatus::InProgress) => (4, "In progress", StatusCategory::Started),
