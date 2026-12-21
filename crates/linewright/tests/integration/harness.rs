@@ -2205,3 +2205,33 @@ async fn a_resumed_or_forked_turn_goes_on_whichever_account_started_the_session(
         );
     }
 }
+
+/// Claude Code's stream-json line that keeps a quiet stream open, as Claude
+/// Code 2.1.352 streams it.
+fn keep_alive() -> Value {
+    json!({"type": "keep_alive"})
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turns_keep_alive_lines_are_not_kept_or_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_streaming(
+        dir.path(),
+        &[keep_alive(), saying("Done."), keep_alive(), done()],
+    );
+
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.message, "Done.");
+    let output = std::fs::read_to_string(dir.path().join(transcript::OUTPUT)).unwrap();
+    assert!(!output.contains("keep_alive"), "{output}");
+    let session = transcript_of(dir.path());
+    let [kept] = &session.turns[..] else {
+        panic!("expected one turn, got {:?}", session.turns);
+    };
+    let shown: Vec<&What> = kept.entries.iter().map(|entry| &entry.what).collect();
+    assert_eq!(
+        shown,
+        [&What::Message("Done.".into()), &What::Event(done())]
+    );
+}

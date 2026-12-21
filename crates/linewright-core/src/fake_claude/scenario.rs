@@ -84,8 +84,9 @@ pub enum Step {
     /// Waits for the usage limit in its turn, as a prototype of Claude Code
     /// 2.1.323 with its retry watchdog was seen to (#1765): streams a
     /// `rate_limit_event` that says the limit refused the request, and resets
-    /// at `resets_at` or at a time not stated, then a `system/api_retry`
-    /// at once and then every `retry_every_millis`, its `retry_delay_ms`
+    /// at `resets_at` or at a time not stated, then a `keep_alive` and a
+    /// `system/api_retry` at once and then every `retry_every_millis`, the
+    /// retry's `retry_delay_ms`
     /// counting down to the reset, until the
     /// [`Turnstile`](crate::testing::Turnstile) at `lifts` lets it through.
     /// The steps after it are the reply.

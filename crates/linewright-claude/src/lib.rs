@@ -523,6 +523,11 @@ impl WaitEvent {
     }
 }
 
+/// The `type` of the stream-json event that only keeps a quiet stream open,
+/// from Claude Code 2.1.333:
+/// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
+const KEEP_ALIVE: &str = "keep_alive";
+
 /// The `error` of an `api_retry` or an `assistant` message that the usage
 /// limit refused.
 const RATE_LIMIT: &str = "rate_limit";
@@ -883,6 +888,12 @@ impl ClaudeCode {
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = self.0.redaction.apply(&line);
                 let event = serde_json::from_str::<serde_json::Value>(&line).ok();
+                if event
+                    .as_ref()
+                    .is_some_and(|event| event["type"] == KEEP_ALIVE)
+                {
+                    continue;
+                }
                 let followed = event.as_ref().map_or_else(Followed::default, |event| {
                     let wait_event = WaitEvent::of(event);
                     if let WaitEvent::Refused(Some(resets_at)) = wait_event {
