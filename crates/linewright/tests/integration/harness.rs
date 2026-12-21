@@ -440,6 +440,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
             "ANTHROPIC_MODEL",
             "CARGO_HOME",
             "CARGO_TARGET_DIR",
+            "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG",
             "CLAUDE_CODE_EFFORT_LEVEL",
             "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
             "CLAUDE_CODE_RETRY_WATCHDOG",
@@ -612,6 +613,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
             ("CLAUDE_CODE_RETRY_WATCHDOG", "1"),
             ("CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS", "60000"),
             ("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0"),
+            ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1"),
         ]
     );
     let env = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
@@ -637,6 +639,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
         "CLAUDE_CODE_RETRY_WATCHDOG=1".to_string(),
         "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS=60000".to_string(),
         "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0".to_string(),
+        "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1".to_string(),
     ];
     expected.sort_unstable();
     assert_eq!(spawned, expected);
@@ -2173,4 +2176,32 @@ async fn a_turn_goes_on_from_a_copied_record_in_a_session_of_the_specs_own_id() 
         "{\"type\":\"user\"}\n",
         "the copy left as it was"
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_resumed_or_forked_turn_goes_on_whichever_account_started_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let copied = dir.path().join("copied.jsonl");
+    std::fs::write(&copied, "{\"type\":\"user\"}\n").unwrap();
+    let harness = harness_done(dir.path());
+    let spec = scorer_session(dir.path());
+
+    harness
+        .resume(&spec, &SessionRef::Id(SESSION.into()), "Again.")
+        .await
+        .unwrap();
+    let resumed = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
+    harness
+        .resume(&spec, &SessionRef::Record(copied), "Again.")
+        .await
+        .unwrap();
+    let forked = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
+
+    for env in [resumed, forked] {
+        assert_eq!(
+            session_variable(&env, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"),
+            Some("1"),
+            "{env}"
+        );
+    }
 }
