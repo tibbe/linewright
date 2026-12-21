@@ -805,14 +805,20 @@ impl Log {
             .map(str::to_string)
     }
 
+    /// The agent's last lines, then standard error's, each at most
+    /// `TAIL_LINES`.
     fn tail(&self) -> String {
-        let errors = self.errors.trim();
-        if errors.is_empty() {
-            self.said.iter().cloned().collect::<Vec<_>>().join("\n")
-        } else {
-            let lines: Vec<&str> = errors.lines().collect();
-            lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
-        }
+        let errors: Vec<&str> = self.errors.trim().lines().collect();
+        self.said
+            .iter()
+            .map(String::as_str)
+            .chain(
+                errors[errors.len().saturating_sub(TAIL_LINES)..]
+                    .iter()
+                    .copied(),
+            )
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 

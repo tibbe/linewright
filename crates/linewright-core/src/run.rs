@@ -1246,7 +1246,7 @@ impl Run<'_> {
                     let log = session::scrub(&turn.message, &spec.dir);
                     break Err(Ended {
                         end,
-                        log_tail: LogTail::session(&session::tail(&log)),
+                        log_tail: LogTail::session(&log),
                     }
                     .into());
                 }

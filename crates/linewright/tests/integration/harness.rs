@@ -1475,7 +1475,7 @@ async fn a_secret_that_holds_another_is_redacted_whole() {
     let SessionError::NoResult { log_tail, .. } = error else {
         panic!("expected no result, got {error:?}");
     };
-    assert_eq!(log_tail, "GH_TOKEN=[redacted]");
+    assert_eq!(log_tail, "GH_TOKEN=[redacted]\nGH_TOKEN=[redacted]");
 }
 
 /// The SIGINT a terminal sends `serve`'s process group on Ctrl-C, which
@@ -2233,5 +2233,34 @@ async fn a_turns_keep_alive_lines_are_not_kept_or_logged() {
     assert_eq!(
         shown,
         [&What::Message("Done.".into()), &What::Event(done())]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_turns_log_tail_has_what_the_agent_said_then_the_harnesss_notices() {
+    let dir = tempfile::tempdir().unwrap();
+    let notice = "Warning: stdout has not been read for 30s; output may be delayed";
+    let harness = harness_running(
+        dir.path(),
+        vec![
+            Step::Stream(vec![
+                saying("Reading the spec."),
+                saying("Writing the test."),
+            ]),
+            Step::Stderr(format!("{notice}\n")),
+        ],
+    );
+
+    let error = harness
+        .start(&scorer_session(dir.path()))
+        .await
+        .unwrap_err();
+
+    let SessionError::NoResult { log_tail, .. } = error else {
+        panic!("expected no result, got {error:?}");
+    };
+    assert_eq!(
+        log_tail,
+        format!("Reading the spec.\nWriting the test.\n{notice}")
     );
 }
