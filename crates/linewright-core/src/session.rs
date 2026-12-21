@@ -98,9 +98,9 @@ pub enum Logged {
 }
 
 impl LogTail {
-    /// The end of the session's log `text`, unless it holds nothing.
+    /// The last lines of the session's log `text`, unless it holds nothing.
     pub fn session(text: &str) -> Option<LogTail> {
-        LogTail::new(Logged::Session, text)
+        LogTail::new(Logged::Session, &tail(text))
     }
 
     /// The last lines of the maintenance command's `output`, unless it holds
@@ -495,7 +495,7 @@ async fn conversation<T>(
                 let session_log = scrub(&turn.message, &spec.dir);
                 return Err(Ended {
                     end,
-                    log_tail: LogTail::session(&tail(&session_log)),
+                    log_tail: LogTail::session(&session_log),
                 }
                 .into());
             }
@@ -1123,6 +1123,15 @@ mod tests {
             first.to_string(),
             rest.iter().map(ToString::to_string).collect(),
         )
+    }
+
+    #[test_log::test]
+    fn a_sessions_log_tail_is_its_last_40_lines() {
+        let log: Vec<String> = (1..=60).map(|line| format!("line {line}")).collect();
+
+        let tail = LogTail::session(&log.join("\n")).unwrap();
+
+        assert_eq!(tail.text(), log[20..].join("\n"));
     }
 
     #[test_log::test]
