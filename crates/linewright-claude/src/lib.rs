@@ -497,9 +497,25 @@ enum WaitEvent {
     /// The `assistant` message by which the harness ends the turn for the
     /// usage limit instead of waiting.
     EndsTheTurn,
-    /// Any other event: the turn goes on.
+    /// Any other event of a type the stream is known to carry: the turn
+    /// goes on.
     Other,
+    /// An event of a type the stream is not known to carry, which says
+    /// nothing of the wait.
+    Unknown,
 }
+
+/// The `type`s of the events Claude Code's stream-json is known to carry:
+/// <https://code.claude.com/docs/en/agent-sdk/typescript>.
+const KNOWN_EVENT_TYPES: [&str; 7] = [
+    "assistant",
+    "user",
+    "result",
+    "system",
+    "rate_limit_event",
+    "stream_event",
+    "tool_progress",
+];
 
 impl WaitEvent {
     fn of(event: &serde_json::Value) -> WaitEvent {
@@ -518,7 +534,8 @@ impl WaitEvent {
                 WaitEvent::Retried
             }
             Some("assistant") if event["error"] == RATE_LIMIT => WaitEvent::EndsTheTurn,
-            _ => WaitEvent::Other,
+            Some(kind) if KNOWN_EVENT_TYPES.contains(&kind) => WaitEvent::Other,
+            _ => WaitEvent::Unknown,
         }
     }
 }
@@ -576,6 +593,7 @@ impl InTurnWait {
     /// is needed.
     fn follow(&mut self, event: &WaitEvent, waits: &Waits, clock: &dyn Clock) -> Followed {
         let (wait, followed) = match (std::mem::take(self), event) {
+            (wait, WaitEvent::Unknown) => (wait, Followed::default()),
             (InTurnWait::NotWaiting, WaitEvent::Refused(until)) => {
                 let at = clock.now();
                 let (waiting, _) = waits.begin(at, *until);
@@ -1451,6 +1469,31 @@ mod tests {
 
             assert_eq!(WaitEvent::of(&event), WaitEvent::Other, "{reply}");
         }
+    }
+
+    #[test_log::test]
+    fn an_event_of_a_type_the_stream_is_not_known_to_carry_leaves_a_wait_as_it_was() {
+        let waits = linewright_core::usage_limit::UsageLimitWaits::default();
+        let clock = std::sync::Arc::new(linewright_core::testing::FakeClock::new());
+        let session = waits.session(clock.clone(), std::time::Duration::from_hours(1));
+        let mut wait = InTurnWait::NotWaiting;
+        let refused = serde_json::json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {"status": "rejected", "resetsAt": 1_791_877_800},
+        });
+        let retried = serde_json::json!({
+            "type": "system", "subtype": "api_retry", "error": "rate_limit",
+        });
+        let unknown = serde_json::json!({"type": "a_type_yet_unknown"});
+
+        let mut went_on = Vec::new();
+        for event in [&refused, &unknown, &retried, &unknown] {
+            let followed = wait.follow(&WaitEvent::of(event), &session, &*clock);
+            went_on.push(followed.went_on);
+        }
+
+        assert_eq!(went_on, [false; 4]);
+        assert!(matches!(wait, InTurnWait::Retrying(_)));
     }
 
     #[test_log::test]
