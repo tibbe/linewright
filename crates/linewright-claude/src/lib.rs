@@ -55,7 +55,9 @@ const USAGE_LIMIT_RECHECK: &str = "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHEC
 const USAGE_LIMIT_RECHECK_MILLIS: &str = "60000";
 /// How long a headless turn waits, idle, for background work such as
 /// sub-agents and those they wait for, before it stops waiting for them;
-/// `0` waits indefinitely: <https://code.claude.com/docs/en/env-vars>,
+/// `0` waits indefinitely, and from Claude Code 2.1.333 also keeps
+/// background commands, monitors and wakeups going once the host is gone:
+/// <https://code.claude.com/docs/en/env-vars>,
 /// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
 const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
 /// The variables Claude Code reads a credential from, of those in the
@@ -1338,6 +1340,46 @@ mod tests {
         assert_eq!(reason, "the harness kept no transcript of the session");
     }
 
+    /// The warning on standard error with which Claude Code 2.1.340 and later
+    /// end a turn whose transcript they could not save: its words as 2.1.352
+    /// has them, under a directory of ours.
+    const TRANSCRIPT_NOT_SAVED: &str = "Warning: Claude Code couldn't save this session's \
+        transcript under /home/linewright/.claude/projects/-repo";
+
+    #[test_log::test]
+    fn a_turn_whose_transcript_could_not_be_saved_says_what_the_harness_warned() {
+        let reason = infrastructure(TurnEnd {
+            transcript: Kept::Absent,
+            stderr_last_line: Some(TRANSCRIPT_NOT_SAVED.into()),
+            ..ended(Some(finished()))
+        });
+
+        assert_eq!(
+            reason,
+            format!("the harness kept no transcript of the session: {TRANSCRIPT_NOT_SAVED}")
+        );
+    }
+
+    #[test_log::test]
+    fn an_error_result_with_text_is_the_turns_error_saying_it() {
+        let said = "Skill `brief` could not build its prompt: `!git log` exited 1";
+        let event = serde_json::json!({
+            "type": "result", "subtype": "success", "is_error": true, "result": said,
+        });
+
+        let error = classified(TurnEnd {
+            status: Ok(exited(1)),
+            ..ended(Some(Said::from(ResultEvent::deserialize(&event).unwrap())))
+        })
+        .unwrap_err();
+
+        let SessionError::Errored { kind, result, .. } = error else {
+            panic!("expected the turn's error, got {error:?}");
+        };
+        assert_eq!(kind, "success");
+        assert_eq!(result.as_deref(), Some(said));
+    }
+
     #[test_log::test]
     fn a_failure_of_the_harnesss_api_is_an_infrastructure_failure() {
         let reason = infrastructure(TurnEnd {
@@ -1468,6 +1510,17 @@ mod tests {
         assert_eq!(
             configuration_dir(&environment, Path::new("/clone")),
             Some(PathBuf::from("/clone/.claude-config"))
+        );
+    }
+
+    #[test_log::test]
+    fn a_claude_config_dir_starting_with_a_tilde_is_a_directory_named_tilde_where_the_turn_runs() {
+        let environment =
+            environment(&[("CLAUDE_CONFIG_DIR", "~/x"), ("HOME", "/home/linewright")]);
+
+        assert_eq!(
+            configuration_dir(&environment, Path::new("/clone")),
+            Some(PathBuf::from("/clone/~/x"))
         );
     }
 
