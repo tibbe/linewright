@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 
 /// The address the front listens on and its certificate names.
@@ -25,12 +26,16 @@ impl Front {
     ///
     /// # Errors
     ///
-    /// When the certificate cannot be made or no port can be bound.
+    /// When the certificate cannot be made, the crypto provider supports none
+    /// of the safe default TLS versions, or no port can be bound.
     pub async fn bind() -> Result<Front> {
         let certified = rcgen::generate_simple_self_signed([HOST.to_string()])
             .context("generating serve-fake's certificate")?;
         let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-        let config = ServerConfig::builder()
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .context("choosing serve-fake's TLS versions")?
             .with_no_client_auth()
             .with_single_cert(vec![certified.cert.der().clone()], key.into())
             .context("serving serve-fake's certificate")?;
