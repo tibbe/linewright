@@ -60,6 +60,12 @@ const USAGE_LIMIT_RECHECK_MILLIS: &str = "60000";
 /// <https://code.claude.com/docs/en/env-vars>,
 /// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
 const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+/// Has Claude Code go on with a session another account or API key started,
+/// where from 2.1.341 it stops before resuming it. Older versions ignore it,
+/// where they reject `--allow-account-switch`. Told only in the changelog
+/// (2.1.339, 2.1.341):
+/// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
+const ACCOUNT_DIALOG: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 /// The variables Claude Code reads a credential from, of those in the
 /// namespaces the table of sessions' variables passes. Docs:
 /// <https://code.claude.com/docs/en/env-vars>.
@@ -91,12 +97,13 @@ enum Own {
     RetryWatchdog,
     UsageLimitRecheck,
     BackgroundWaitCeiling,
+    AccountDialog,
     GhConfigDir,
 }
 
 impl Own {
     /// Those `session-env` may not set.
-    const NOT_SET_BY_OPERATOR: [Own; 10] = [
+    const NOT_SET_BY_OPERATOR: [Own; 11] = [
         Own::TemporaryDirectory,
         Own::Shell,
         Own::NoUpdates,
@@ -107,6 +114,7 @@ impl Own {
         Own::RetryWatchdog,
         Own::UsageLimitRecheck,
         Own::BackgroundWaitCeiling,
+        Own::AccountDialog,
     ];
 
     const ALL: [Own; Own::NOT_SET_BY_OPERATOR.len() + 1] = {
@@ -131,13 +139,14 @@ impl Own {
             Own::RetryWatchdog => RETRY_WATCHDOG,
             Own::UsageLimitRecheck => USAGE_LIMIT_RECHECK,
             Own::BackgroundWaitCeiling => BACKGROUND_WAIT_CEILING,
+            Own::AccountDialog => ACCOUNT_DIALOG,
             Own::GhConfigDir => GH_CONFIG_DIR,
         }
     }
 }
 
 /// Claude Code's settings that Linewright sets for a session itself.
-const SETTINGS: [&str; 7] = [
+const SETTINGS: [&str; 8] = [
     SHELL,
     NO_UPDATES,
     EFFORT,
@@ -145,6 +154,7 @@ const SETTINGS: [&str; 7] = [
     RETRY_WATCHDOG,
     USAGE_LIMIT_RECHECK,
     BACKGROUND_WAIT_CEILING,
+    ACCOUNT_DIALOG,
 ];
 
 /// Claude Code's program.
@@ -174,9 +184,10 @@ fn set_for_session<'a>(
             let value = match own {
                 Own::TemporaryDirectory => Some(scratch.as_os_str()),
                 Own::Shell => Some(bash.as_os_str()),
-                Own::NoUpdates | Own::StartupFailureResults | Own::RetryWatchdog => {
-                    Some(OsStr::new("1"))
-                }
+                Own::NoUpdates
+                | Own::StartupFailureResults
+                | Own::RetryWatchdog
+                | Own::AccountDialog => Some(OsStr::new("1")),
                 Own::UsageLimitRecheck => Some(OsStr::new(USAGE_LIMIT_RECHECK_MILLIS)),
                 Own::BackgroundWaitCeiling => Some(OsStr::new("0")),
                 Own::Effort => effort.map(|effort| OsStr::new(effort.name())),
