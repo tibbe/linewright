@@ -50,6 +50,7 @@ use linewright_core::clock::{Clock, RunningFrom, SystemClock};
 use linewright_core::config::{Config, Settings};
 use linewright_core::database::UpgradeSettings;
 use linewright_core::factory::{Factory, SessionToken};
+use linewright_core::harness::{Harness, Harnesses, Program, Programs};
 use linewright_core::serving::{self, Starting};
 use linewright_core::store::local::LocalStore;
 use linewright_core::winding_up::WindingUp;
@@ -79,7 +80,7 @@ async fn serve() -> Result<()> {
         .to_path_buf();
     let clock: Arc<dyn Clock> =
         Arc::new(RunningFrom::new(Arc::new(SystemClock), seed::started_at()));
-    let agent = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?;
+    let agent: &'static str = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?.leak();
     let front = tls::Front::bind().await?;
     let url = front.url()?;
     let google = FakeGoogle::serve(seed::google_accounts(), clock.clone()).await?;
@@ -148,12 +149,19 @@ async fn serve() -> Result<()> {
         |ends, database, ui_address| async move {
             let ui_address = ui_address.context("serve-fake serves the web UI")?;
             tokio::spawn(front.forward(ui_address));
-            let starting = Starting::new(config, &agent, &PROGRAM.variables, COMMIT, || {
+            let programs = Programs::new(|_| Program {
+                name: agent,
+                ..PROGRAM
+            });
+            let starting = Starting::new(config, programs, COMMIT, || {
                 Ok(SessionToken::Separate("serve-fake".into()))
             })
             .await?;
             seed::people(&database).await?;
-            let harness = ClaudeCode(starting.harness(beside.join("lw"), clock.clone()));
+            let harnesses = Harnesses::new(|kind| {
+                let settings = starting.harness(kind, beside.join("lw"), clock.clone());
+                Arc::new(ClaudeCode(settings)) as Arc<dyn Harness>
+            });
             let factory_config = starting.factory_config(
                 config,
                 config.work_dir.join(seed::REPO),
@@ -162,8 +170,7 @@ async fn serve() -> Result<()> {
                 winding_up.clone(),
                 upgrade.clone(),
             );
-            let factory =
-                Factory::start(store, Arc::new(harness), clock.clone(), factory_config).await?;
+            let factory = Factory::start(store, harnesses, clock.clone(), factory_config).await?;
             println!("{url}");
             println!("{}", browser_clock(clock.as_ref()));
             Ok(factory)
@@ -252,7 +259,7 @@ fn config(dir: &Path, url: &str) -> Result<Config> {
          public-url: \"{url}\"\ngoogle-client-id: serve-fake\n\
          google-signup-domains: [\"{domain}\"]\ngithub-client-id: serve-fake\n\
          github-signup-orgs: [\"{organization}\"]\n\
-         poll-interval: 1s\nmodel: claude-opus-5-5\n",
+         poll-interval: 1s\nmodel: claude/claude-opus-5-5\n",
         repo = seed::REPO,
         work = serde_json::Value::from(work.display().to_string()),
         domain = seed::SIGNUP_DOMAIN,
@@ -275,6 +282,6 @@ fn config(dir: &Path, url: &str) -> Result<Config> {
             .contains(&name)
             .then(|| "serve-fake".to_string())
     };
-    Config::resolve(&settings, dir, &env, false, &PROGRAM.variables)
+    Config::resolve(&settings, dir, &env, false, &Programs::new(|_| PROGRAM))
         .map_err(|e| anyhow::anyhow!("{e}"))
 }

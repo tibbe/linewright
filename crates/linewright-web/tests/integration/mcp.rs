@@ -807,7 +807,7 @@ async fn a_contributor_launches_a_benchmark_run_with_configurations_and_repetiti
             "run_benchmark",
             json!({
                 "benchmark_id": 1,
-                "configurations": [{ "name": "short", "model": "claude-haiku-5-5" }],
+                "configurations": [{ "name": "short", "model": "claude/claude-haiku-5-5" }],
                 "repetitions": 2,
             }),
         )

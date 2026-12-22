@@ -37,7 +37,7 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
         record: dir.to_path_buf(),
         attachments: dir.join("attachments"),
         prompt: format!("Do the {stage}."),
-        model: model("opus"),
+        model: model("claude/opus"),
         effort: Effort::High,
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,

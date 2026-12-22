@@ -144,7 +144,7 @@ fn scorer_session(dir: &Path) -> SessionSpec {
         record: dir.to_path_buf(),
         attachments: dir.join("attachments"),
         prompt: "Triage #1.".into(),
-        model: model("sonnet"),
+        model: model("claude/sonnet"),
         effort: Effort::Medium,
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
@@ -427,6 +427,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
             .split(
                 linewrights.map(|(name, value)| (name.into(), value.into())),
                 &[],
+                &linewright_claude::PROGRAM.variables,
             )
             .given,
     );
@@ -487,7 +488,7 @@ async fn a_session_is_given_the_values_session_env_sets_over_passed_ones_and_bel
                 ("EMPTY", ""),
             ]
             .map(|(name, value)| (name.to_string(), value.to_string())),
-            &linewright_claude::PROGRAM.variables,
+            &claude_code_programs(),
         )
         .unwrap(),
     );
@@ -498,6 +499,7 @@ async fn a_session_is_given_the_values_session_env_sets_over_passed_ones_and_bel
             .split(
                 linewrights.map(|(name, value)| (name.into(), value.into())),
                 &[],
+                &linewright_claude::PROGRAM.variables,
             )
             .given,
     );
@@ -521,11 +523,15 @@ fn given_etc_gh() -> Arc<Given> {
         PassEnv::default(),
         SetEnv::new(
             [("GH_CONFIG_DIR".to_string(), "/etc/gh".to_string())],
-            &linewright_claude::PROGRAM.variables,
+            &claude_code_programs(),
         )
         .unwrap(),
     );
-    Arc::new(session_env.split([], &[]).given)
+    Arc::new(
+        session_env
+            .split([], &[], &linewright_claude::PROGRAM.variables)
+            .given,
+    )
 }
 
 #[test_log::test(tokio::test)]
@@ -580,6 +586,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
                 ]
                 .map(|(name, value)| (name.into(), value.into())),
                 &[],
+                &linewright_claude::PROGRAM.variables,
             )
             .given,
     );
@@ -736,6 +743,7 @@ fn session_choosing_in_its_environment(dir: &Path) -> SessionSpec {
                 ]
                 .map(|(name, value)| (name.into(), value.into())),
                 &[],
+                &linewright_claude::PROGRAM.variables,
             )
             .given,
     );
@@ -751,7 +759,7 @@ fn session_variable<'a>(env: &'a str, name: &str) -> Option<&'a str> {
 async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_settings() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session_choosing_in_its_environment(dir.path());
-    session.model = model("opus");
+    session.model = model("claude/opus");
     session.effort = Effort::High;
     let harness = harness_done(dir.path());
 
@@ -1141,12 +1149,12 @@ fn session_configured_in(dir: &Path, config: &Path) -> SessionSpec {
             "CLAUDE_CONFIG_DIR".to_string(),
             config.to_str().unwrap().to_string(),
         )],
-        &linewright_claude::PROGRAM.variables,
+        &claude_code_programs(),
     )
     .unwrap();
     session.environment = Arc::new(
         SessionEnv::new(PassEnv::new([]).unwrap(), set)
-            .split([], &[])
+            .split([], &[], &linewright_claude::PROGRAM.variables)
             .given,
     );
     session
@@ -2090,12 +2098,12 @@ fn stage_session(dir: &Path, config: &Path, stage: &str) -> SessionSpec {
             (scenario::STAGE_VARIABLE, stage),
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
-        &linewright_claude::PROGRAM.variables,
+        &claude_code_programs(),
     )
     .unwrap();
     session.environment = Arc::new(
         SessionEnv::new(PassEnv::new([]).unwrap(), set)
-            .split([], &[])
+            .split([], &[], &linewright_claude::PROGRAM.variables)
             .given,
     );
     session
@@ -2271,4 +2279,9 @@ async fn a_failed_turns_log_tail_has_what_the_agent_said_then_the_harnesss_notic
         log_tail,
         format!("Reading the spec.\nWriting the test.\n{notice}")
     );
+}
+
+/// Claude Code's program, as every harness's.
+fn claude_code_programs() -> linewright_core::harness::Programs {
+    linewright_core::harness::Programs::new(|_| linewright_claude::PROGRAM)
 }

@@ -16,7 +16,7 @@ use crate::benchmarks::{
 };
 use crate::clock::Clock;
 use crate::factory::FactoryConfig;
-use crate::harness::Harness;
+use crate::harness::Harnesses;
 use crate::pipeline::FilesRead;
 use crate::repo_files::RepoLayer;
 use crate::runs::{Ending, OutcomeName};
@@ -55,7 +55,7 @@ struct StepContext {
     benchmark_runs: BenchmarkRuns,
     repository: RepositoryFiles,
     clock: Arc<dyn Clock>,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: FactoryConfig,
     usage_limit: UsageLimitWaits,
 }
@@ -99,7 +99,7 @@ pub struct BenchmarkRunsRunner {
 }
 
 impl BenchmarkRunsRunner {
-    /// Runs the steps of `benchmark_runs` with `harness` and `config`, a
+    /// Runs the steps of `benchmark_runs` with `harnesses` and `config`, a
     /// trial's, at most `max_trials` at once, their sessions' waits for the
     /// usage limit holding runs in `usage_limit`, and records when
     /// each change happens by `clock`.
@@ -107,7 +107,7 @@ impl BenchmarkRunsRunner {
         benchmark_runs: BenchmarkRuns,
         repository: RepositoryFiles,
         clock: Arc<dyn Clock>,
-        harness: Arc<dyn Harness>,
+        harnesses: Harnesses,
         config: FactoryConfig,
         max_trials: usize,
         usage_limit: UsageLimitWaits,
@@ -117,7 +117,7 @@ impl BenchmarkRunsRunner {
                 benchmark_runs,
                 repository,
                 clock,
-                harness,
+                harnesses,
                 config,
                 usage_limit,
             },
@@ -458,7 +458,7 @@ impl StepContext {
         trial::run(
             &task,
             out,
-            self.harness.clone(),
+            self.harnesses.clone(),
             self.config.clone(),
             &pipeline,
             configuration.as_ref(),
@@ -526,7 +526,7 @@ impl StepContext {
             &task,
             &scoreable,
             record,
-            self.harness.clone(),
+            self.harnesses.clone(),
             self.config.clone(),
             under,
         )

@@ -13,7 +13,7 @@ async fn serve_ends_every_trial_on_a_pipeline_linewright_cannot_use_with_no_scor
     let (world, work_dir) = with_benchmark(2).await;
     let repo = work_dir.path().join(REPO);
     let short = tempfile::tempdir().unwrap();
-    std::fs::write(short.path().join("config.yaml"), "model: haiku\n").unwrap();
+    std::fs::write(short.path().join("config.yaml"), "model: claude/haiku\n").unwrap();
     let configuration = Configuration::read(short.path()).unwrap();
     let (benchmark_runs, id) =
         launch(&repo, vec![("short".parse().unwrap(), configuration)], 2).await;

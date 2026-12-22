@@ -19,7 +19,7 @@ use linewright_core::work_settings::{SetupCommand, SetupSettings};
 async fn environment_of(world: &World, dir: &Path) -> Environment {
     let builder = Builder {
         store: world.store.clone(),
-        harness: world.harness.clone(),
+        github_token: "session-token".into(),
         bash: bash(),
         clock: world.clock.clone(),
         redaction: Redaction::default(),

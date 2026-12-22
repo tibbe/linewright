@@ -11,19 +11,36 @@ use crate::cost::TurnSpend;
 use crate::domain::Timestamp;
 pub use crate::fake_claude::scenario::{LoggedTurn, Scenario, Step};
 
-/// The variables of the scripted harness's program, in the namespaces the
-/// table of sessions' variables passes.
+/// The variables of the scripted harness's program.
 pub const VARIABLES: Variables = Variables {
+    pass: &["CLAUDE_SCRIPTED_*"],
     credentials: &["CLAUDE_SCRIPTED_TOKEN"],
     headers: &["CLAUDE_SCRIPTED_HEADERS"],
     settings: &["CLAUDE_SCRIPTED_SHELL"],
 };
 use crate::harness::{
-    GhReach, Harness, Purpose, Reported, SessionError, SessionRef, SessionSpec, Turn, UsageLimit,
-    Variables,
+    GhReach, Harness, Harnesses, Program, Programs, Purpose, Reported, SessionError, SessionRef,
+    SessionSpec, Turn, UsageLimit, Variables,
 };
 use crate::session_env::Given;
 use crate::work_settings::Effort;
+
+/// The scripted harness's program.
+pub const PROGRAM: Program = Program {
+    name: "scripted",
+    variables: VARIABLES,
+    translator: || Box::new(crate::transcript::Records),
+};
+
+/// The scripted harness's program, as every harness's.
+pub fn programs() -> Programs {
+    Programs::new(|_| PROGRAM)
+}
+
+/// `harness`, running the sessions of every harness.
+pub fn every_harness(harness: &Arc<ScriptedHarness>) -> Harnesses {
+    Harnesses::new(|_| harness.clone())
+}
 
 pub struct Call<'a> {
     pub spec: &'a SessionSpec,

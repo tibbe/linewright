@@ -230,7 +230,7 @@ stages:
 /// `claude-sonnet-5-5`, effort medium, and a session timeout of 6 hours.
 fn pipeline_settings() -> linewright_core::work_settings::Partial {
     linewright_core::work_settings::Partial {
-        model: Some(model("claude-sonnet-5-5")),
+        model: Some(model("claude/claude-sonnet-5-5")),
         effort: Some(linewright_core::work_settings::Effort::Medium),
         session_timeout: Some(std::time::Duration::from_hours(6)),
     }

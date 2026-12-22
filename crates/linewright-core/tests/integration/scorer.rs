@@ -52,7 +52,7 @@ pub(crate) async fn scoring(
         &task,
         &scoreable,
         record,
-        harness,
+        every_harness(&harness),
         config,
         &trial_runs::under_unread(),
     )
@@ -73,7 +73,7 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
     let scorer_settings = |config: &mut FactoryConfig| {
         edit_work(config, |work| {
-            work.file.model = Some(model("judge-model"));
+            work.file.model = Some(model("claude/judge-model"));
             work.file.effort = Some(Effort::High);
         });
     };
@@ -100,7 +100,7 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
         "{record}"
     );
     assert!(out.join(&record).join("brief.md").is_file(), "{record}");
-    assert_eq!(kept["session"]["model"], json!("judge-model"));
+    assert_eq!(kept["session"]["model"], json!("claude/judge-model"));
     assert_eq!(kept["session"]["effort"], json!("high"));
     assert_eq!(kept["session"]["reported_model"], json!("claude-judge-1"));
     assert_eq!(
@@ -361,7 +361,7 @@ async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made(
         &task,
         &scoreable,
         record,
-        harness,
+        every_harness(&harness),
         config,
         &trial_runs::under_unread(),
     )
@@ -414,7 +414,14 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
     let (runner_under, held) = trial_runs::under_reporting(clock.clone());
 
     let (scored, ()) = tokio::join!(
-        scorer::run(&task, &scoreable, record, harness, config, &runner_under),
+        scorer::run(
+            &task,
+            &scoreable,
+            record,
+            every_harness(&harness),
+            config,
+            &runner_under
+        ),
         async {
             held.until(|values| values.last().is_some_and(Option::is_some))
                 .await;

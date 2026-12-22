@@ -15,7 +15,7 @@ use crate::domain::Timestamp;
 use crate::environment;
 use crate::git;
 use crate::harness::{
-    GhReach, Harness, NextTurn, Purpose, Reporter, SessionError, SessionRef, SessionSpec, Turn,
+    GhReach, Harnesses, NextTurn, Purpose, Reporter, SessionError, SessionRef, SessionSpec, Turn,
 };
 use crate::prompts;
 use crate::redaction::Redaction;
@@ -32,7 +32,7 @@ use crate::work_settings::{Maintenance, MaintenanceCommand, SessionSettings};
 pub(crate) struct Sessions {
     /// Fetched from and cloned.
     pub store: Arc<dyn Store>,
-    pub harness: Arc<dyn Harness>,
+    pub harnesses: Harnesses,
     /// The `bash` that runs the maintenance command.
     pub bash: PathBuf,
     pub clock: Arc<dyn Clock>,
@@ -536,19 +536,20 @@ pub(crate) async fn take_turn(
         }
         .into()
     };
+    let harness = sessions.harnesses.get(spec.model.harness()).clone();
     loop {
         let turn = match &next {
             NextTurn::Start => {
                 record_prompt(spec, transcript::BRIEF);
-                cancellable(ctx, sessions.harness.start(spec)).await?
+                cancellable(ctx, harness.start(spec)).await?
             }
             NextTurn::Prompt { session } => {
                 record_prompt(spec, &followup_name(&spec.record));
-                cancellable(ctx, sessions.harness.resume(spec, session, &spec.prompt)).await?
+                cancellable(ctx, harness.resume(spec, session, &spec.prompt)).await?
             }
             NextTurn::Resume { session, prompt } => {
                 record(spec, &followup_name(&spec.record), prompt);
-                cancellable(ctx, sessions.harness.resume(spec, session, prompt)).await?
+                cancellable(ctx, harness.resume(spec, session, prompt)).await?
             }
         };
         let (limit, session) = match turn {
@@ -959,12 +960,15 @@ async fn run_maintenance(
     let request = bash_command::Request {
         command: command.as_str(),
         dir: &ws.dir,
-        environment: sessions.harness.environment(
-            &settings.environment,
-            &ws.scratch,
-            Some(settings.effort.value),
-            &sessions.gh,
-        ),
+        environment: sessions
+            .harnesses
+            .get(settings.model.value.harness())
+            .environment(
+                &settings.environment,
+                &ws.scratch,
+                Some(settings.effort.value),
+                &sessions.gh,
+            ),
         deadline: Box::pin(deadline.reached()),
         clock: sessions.clock.as_ref(),
         log: &record.join(transcript::MAINTENANCE_OUTPUT),

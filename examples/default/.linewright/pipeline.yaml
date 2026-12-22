@@ -4,10 +4,10 @@ workers:
     effort: high
   implement: {}
   land:
-    model: claude-sonnet-5-5
+    model: claude/claude-sonnet-5-5
     effort: low
   close-parents:
-    model: claude-sonnet-5-5
+    model: claude/claude-sonnet-5-5
     effort: low
 
 on:

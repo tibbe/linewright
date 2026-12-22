@@ -11,7 +11,7 @@
 //! # `world`: worlds and servers
 //!
 //! - `LINEWRIGHT`: the login Linewright works as.
-//! - `MODEL`: the model the operator's file sets; `model`: a model by name.
+//! - `MODEL`: the model the operator's file sets; `model`: a model as `HARNESS/MODEL`.
 //! - `COMMIT`: the commit a `World`'s Linewright says it is built from.
 //! - `REQUIRED`: the label a factory requires when set to require one.
 //! - `secrets_of`: the secrets of an environment holding some variables.
@@ -66,6 +66,9 @@
 //! # `harness`: the scripted agent
 //!
 //! - `VARIABLES`: the variables of the scripted harness's program.
+//! - `PROGRAM`: the scripted harness's program; `programs`: it as every
+//!   harness's program.
+//! - `every_harness`: a scripted harness as the harness of every kind.
 //! - `Call`: what a script is called with: the session spec, session and follow-up.
 //! - `Answer`: how a scripted turn ends: its last message, the result's JSON
 //!   text where it is made from a value.

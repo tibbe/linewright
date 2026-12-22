@@ -183,7 +183,7 @@ fn started_by_default() -> serde_json::Value {
 /// model and effort.
 fn ran_default() -> serde_json::Value {
     serde_json::json!({
-        "model": "claude-opus-5-5",
+        "model": "claude/claude-opus-5-5",
         "effort": "high",
         "layers": {
             "settings": {"model": "operator", "effort": "operator"},

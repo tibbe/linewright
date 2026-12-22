@@ -2922,7 +2922,7 @@ async fn an_upgrade_by_serve_gives_a_run_kept_without_the_operators_settings_tho
         config_dir.path(),
         &|_| None,
         false,
-        &crate::testing::VARIABLES,
+        &crate::testing::programs(),
     )
     .unwrap();
 
@@ -3065,7 +3065,7 @@ async fn a_database_whose_runs_are_whole_opens_with_each_of_them_and_gives_no_ru
     let done = runs.get(RunId::new(4).unwrap()).await.unwrap().unwrap();
     assert_eq!(done.outcome(), crate::runs::Outcome::Done);
     assert_eq!(done.sessions[0].worker, "builder");
-    assert_eq!(done.sessions[0].ran.model, "claude-opus-5-5");
+    assert_eq!(done.sessions[0].ran.model, "claude/claude-opus-5-5");
     let waiting = runs.get(RunId::new(5).unwrap()).await.unwrap().unwrap();
     assert_eq!(waiting.outcome(), crate::runs::Outcome::Waiting);
     let last: i64 = sqlx::query_scalar("SELECT seq FROM sqlite_sequence WHERE name = 'runs'")
@@ -4374,4 +4374,168 @@ async fn a_trials_sessions_of_0_28_are_kept_from_its_output() {
         .await
         .unwrap();
     assert_eq!(left, 0, "a trial's sessions go with it");
+}
+
+/// A pipeline file of 0.30's whose workers set models in each form a model
+/// takes in a block mapping, beside a worker that sets none.
+const PIPELINE_OF_0_30: &str = "workers:
+  design:
+    model: opus # the big one
+    effort: high
+  implement:
+    model: \"claude-sonnet-5-5\"
+  review: {}
+on: []
+";
+
+/// The models of `PIPELINE_OF_0_30`, each naming Claude Code as its
+/// harness, and the rest of the file as it was.
+const PIPELINE_WITH_HARNESSES: &str = "workers:
+  design:
+    model: claude/opus # the big one
+    effort: high
+  implement:
+    model: \"claude/claude-sonnet-5-5\"
+  review: {}
+on: []
+";
+
+/// What 0.30 kept of a session that ran on `model`, reported as
+/// `claude-opus-5-5`.
+fn ran_of_0_30(model: &str) -> serde_json::Value {
+    json!({
+        "model": model,
+        "reported_model": "claude-opus-5-5",
+        "effort": "medium",
+        "layers": {"settings": {"model": "operator"}, "briefs": {}},
+    })
+}
+
+fn write_file(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_30_names_claude_code_as_the_harness_of_every_model_kept() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let work = work_dir.path();
+    Database::make_of_0_30(work).await;
+    let mut session = ran_of_0_30("opus");
+    session["dir"] = json!("sessions/issue-1/20261201T090000Z-design");
+    session["worker"] = json!("design");
+    crate::testing::keep_record(
+        work,
+        &json!({
+            "id": 1,
+            "started_at": "2026-12-01T09:00:00Z",
+            "ended_at": "2026-12-01T09:30:00Z",
+            "files": {
+                "config.yaml": "model: claude-opus-5-5\neffort: high\n",
+                "pipeline.yaml": PIPELINE_OF_0_30,
+            },
+            "sessions": [session],
+        }),
+    )
+    .await;
+    let benchmark_run = work.join("benchmark-runs/1");
+    let kept = benchmark_run.join(".kept");
+    write_file(&kept.join("pipeline/pipeline.yaml"), PIPELINE_OF_0_30);
+    write_file(&kept.join("pipeline/config.yaml"), "model: sonnet\n");
+    write_file(
+        &kept.join("configurations/2/config.yaml"),
+        "model: haiku\neffort: low\n",
+    );
+    write_file(
+        &kept.join("configurations/3/config.yaml"),
+        "{model: haiku}\n",
+    );
+    let output = benchmark_run.join("2/1/1");
+    write_file(
+        &output.join("configuration/config.yaml"),
+        "model: haiku\neffort: low\n",
+    );
+    write_file(
+        &output.join("configuration/pipeline.yaml"),
+        PIPELINE_OF_0_30,
+    );
+    let mut trial_session = ran_of_0_30("haiku");
+    trial_session["dir"] = json!("sessions/issue-1/20261201T090000Z-design");
+    trial_session["worker"] = json!("design");
+    trial_session["cost"] = json!({});
+    write_file(
+        &output.join("runs/1.json"),
+        &json!({"id": 1, "sessions": [trial_session]}).to_string(),
+    );
+    let mut scorer_session = ran_of_0_30("opus");
+    scorer_session["record"] = json!("scorer/20261201T100000Z-scorer");
+    write_file(
+        &output.join("score.json"),
+        &json!({"correctness": "pass", "session": scorer_session}).to_string(),
+    );
+
+    let db = Database::upgrade(work, &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let run = crate::runs::Runs::new(db.clone())
+        .get(RunId::new(1).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.sessions[0].ran.model, "claude/opus");
+    assert_eq!(
+        run.sessions[0].ran.reported_model.as_deref(),
+        Some("claude-opus-5-5"),
+        "the model the harness reported stays as it reported it"
+    );
+    let files: String = sqlx::query_scalar(
+        "SELECT run_files.files FROM runs JOIN run_files ON run_files.id = runs.files
+            WHERE runs.id = 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let files: std::collections::BTreeMap<String, String> = serde_json::from_str(&files).unwrap();
+    assert_eq!(
+        files["config.yaml"],
+        "model: claude/claude-opus-5-5\neffort: high\n"
+    );
+    assert_eq!(files["pipeline.yaml"], PIPELINE_WITH_HARNESSES);
+    let read = |path: &str| std::fs::read_to_string(benchmark_run.join(path)).unwrap();
+    assert_eq!(
+        read(".kept/pipeline/pipeline.yaml"),
+        PIPELINE_WITH_HARNESSES
+    );
+    assert_eq!(read(".kept/pipeline/config.yaml"), "model: claude/sonnet\n");
+    assert_eq!(
+        read(".kept/configurations/2/config.yaml"),
+        "model: claude/haiku\neffort: low\n"
+    );
+    assert_eq!(
+        read(".kept/configurations/3/config.yaml"),
+        "{model: haiku}\n",
+        "a file whose model the upgrade cannot edit in place is left as it is"
+    );
+    assert_eq!(
+        read("2/1/1/configuration/config.yaml"),
+        "model: claude/haiku\neffort: low\n"
+    );
+    assert_eq!(
+        read("2/1/1/configuration/pipeline.yaml"),
+        PIPELINE_WITH_HARNESSES
+    );
+    let trial_run = read_json(&output.join("runs/1.json"));
+    assert_eq!(trial_run["sessions"][0]["model"], "claude/haiku");
+    assert_eq!(
+        trial_run["sessions"][0]["reported_model"],
+        "claude-opus-5-5"
+    );
+    let score = read_json(&output.join("score.json"));
+    assert_eq!(score["session"]["model"], "claude/opus");
+    assert_eq!(score["correctness"], "pass");
 }

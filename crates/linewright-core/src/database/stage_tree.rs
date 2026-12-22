@@ -431,7 +431,7 @@ pub(super) fn subdirs(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 /// The JSON files in `dir`, none where there is no `dir`.
-fn records_in(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(super) fn records_in(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     entries(dir, |path, is_dir| {
         !is_dir
             && path

@@ -58,7 +58,7 @@ In a trial, a configuration's settings override every layer.
 | `max-runs` | `4` | how many runs work at once; a run that waits does not count |
 | `max-trials` | `1` | how many trials and scorers of benchmark runs are in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | where Linewright keeps its database, clones, transcripts, the environment and tasks |
-| `model` | required, for `serve` | a session setting: the model of every session |
+| `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus`; the harness is `claude` |
 | `effort` | `medium` | a session setting: `low`, `medium`, `high`, `xhigh` or `max` |
 | `session-timeout` | `6h` | a session setting: how long a session may work, summed over every stage of its worker in the run; waits between stages do not count |
 | `session-env` | none | a session setting: a mapping of variables' values, set in every session |
@@ -128,9 +128,9 @@ in
   and the workers' `session-env` and `session-pass-env`.
 
 ```yaml
-model: sonnet
+model: claude/sonnet
 scorer:
-  model: opus
+  model: claude/opus
   effort: high
 ```
 

@@ -96,6 +96,22 @@ fn without_bash_on_the_path_startup_is_an_error_naming_bash() {
 }
 
 #[test_log::test]
+fn without_the_program_of_the_operators_harness_on_the_path_startup_is_an_error_naming_it() {
+    let bin = tempfile::tempdir().unwrap();
+    link_from_path(bin.path(), "git");
+    link_from_path(bin.path(), "bash");
+
+    let (succeeded, error) = lw(
+        bin.path(),
+        &["--repo", "owner/name", "serve"],
+        &[("GH_TOKEN", "token")],
+    );
+
+    assert!(!succeeded, "{error}");
+    assert!(error.contains("`claude` is not on the path"), "{error}");
+}
+
+#[test_log::test]
 fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_given() {
     let bin = tempfile::tempdir().unwrap();
     fake_claude(bin.path(), "Done.");
@@ -110,6 +126,7 @@ fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_g
             ("MY_SECRET", "hunter2"),
             ("LC_ALL", "C"),
             ("DISABLE_UPDATES", "0"),
+            ("CLAUDE_CONFIG_DIR", "/claude"),
             GITHUB_UNREACHABLE,
         ],
     );
@@ -124,6 +141,10 @@ fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_g
     assert!(!withheld.contains(&"LC_ALL"), "{log}");
     assert!(!withheld.contains(&"DISABLE_UPDATES"), "{log}");
     assert!(!withheld.contains(&"GH_TOKEN"), "{log}");
+    assert!(
+        !withheld.contains(&"CLAUDE_CONFIG_DIR"),
+        "Claude Code's sessions are given it: {log}"
+    );
     assert!(!log.contains("hunter2"), "{log}");
 }
 

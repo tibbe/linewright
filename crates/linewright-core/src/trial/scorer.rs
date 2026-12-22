@@ -18,7 +18,7 @@ use crate::cost::SessionCost;
 use crate::domain::Timestamp;
 use crate::factory::FactoryConfig;
 use crate::git;
-use crate::harness::{Harness, NextTurn, Purpose, Reporter};
+use crate::harness::{Harnesses, NextTurn, Purpose, Reporter};
 use crate::logs::{Followed, FollowedSession, SessionOf};
 use crate::prompts::{self, Facts};
 use crate::results::{self, Correctness, Leak, ParseError, ScorerResult};
@@ -601,7 +601,7 @@ impl From<Failure> for Unscored {
 }
 
 /// Runs a scorer of `scoreable`, the output of a trial of `task`, with
-/// `config` and `harness`, in the setting a trial of `task` has, its
+/// `config` and `harnesses`, in the setting a trial of `task` has, its
 /// session recorded in `record`. Its clone has the branch the trial
 /// pushed last checked out, from the output's commits, or the task's
 /// default branch when it pushed none. A session that fails on its
@@ -617,7 +617,7 @@ pub async fn run(
     task: &Task,
     scoreable: &ScoreableTrial,
     record: ScorerRecord,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: FactoryConfig,
     under: &Under,
 ) -> Result<Score, Unscored> {
@@ -625,7 +625,7 @@ pub async fn run(
     let version = version_and_commit(config.commit);
     let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
     let scored = in_own_dir(&work_dir, winding_up, "scorer", async |own| {
-        scorer_in(task, scoreable, &record, harness, &config, under, own).await
+        scorer_in(task, scoreable, &record, harnesses, &config, under, own).await
     })
     .await
     .map_err(Unscored::Unexpected)
@@ -662,7 +662,7 @@ async fn scorer_in(
     task: &Task,
     scoreable: &ScoreableTrial,
     record: &ScorerRecord,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: &FactoryConfig,
     under: &Under,
     own: OwnDir<'_>,
@@ -673,7 +673,6 @@ async fn scorer_in(
         task,
         config,
         &under.clock,
-        harness.clone(),
         &own.path.join("store"),
         &repository,
         |build| {
@@ -722,7 +721,7 @@ async fn scorer_in(
     let sessions = setting.sessions(
         task,
         setting.store.clone(),
-        harness,
+        harnesses,
         config,
         own.clones(),
         &under.usage_limit,
@@ -731,7 +730,9 @@ async fn scorer_in(
         config
             .work
             .for_scorer(&config.scorer, &setting.repo.settings, &config.operator_env);
-    let given = config.linewright_env.given(&resolved.session_env);
+    let given = config
+        .linewright_env
+        .given(&resolved.session_env, resolved.model.value.harness());
     let settings = resolved.settings(given);
     let mut retries = 0;
     let result = loop {

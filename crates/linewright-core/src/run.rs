@@ -23,7 +23,9 @@ use crate::engine::{
     advance,
 };
 use crate::git::CommitId;
-use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
+use crate::harness::{
+    ByHarness, HarnessKind, NextTurn, Purpose, Reported, Reporter, SessionRef, Variables,
+};
 use crate::input;
 use crate::outputs::{
     self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
@@ -105,14 +107,21 @@ pub struct LinewrightEnv {
     pub variables: Arc<Vec<(OsString, OsString)>>,
     /// The variables that Linewright sets in a session itself.
     pub set_by_linewright: Vec<&'static str>,
+    /// The variables of each harness's program.
+    pub harnesses: ByHarness<Variables>,
 }
 
 impl LinewrightEnv {
-    /// What a session whose settings give `session_env` is given.
-    pub(crate) fn given(&self, session_env: &SessionEnv) -> Arc<Given> {
+    /// What a session of the harness `harness` whose settings give
+    /// `session_env` is given.
+    pub(crate) fn given(&self, session_env: &SessionEnv, harness: HarnessKind) -> Arc<Given> {
         Arc::new(
             session_env
-                .split(self.variables.iter().cloned(), &self.set_by_linewright)
+                .split(
+                    self.variables.iter().cloned(),
+                    &self.set_by_linewright,
+                    self.harnesses.get(harness),
+                )
                 .given,
         )
     }
@@ -949,7 +958,10 @@ impl Run<'_> {
                     .and_then(|trial| trial.configuration.as_ref()),
             )
             .map_err(|problem| anyhow!(problem))?;
-        let given = self.shell.linewright_env.given(&resolved.session_env);
+        let given = self
+            .shell
+            .linewright_env
+            .given(&resolved.session_env, resolved.model.value.harness());
         let settings = resolved.settings(given);
         let had = self.shell.runs.session(self.id(), worker).await?;
         let copied = self.copy_of(stage.worker()).is_some();

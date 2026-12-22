@@ -1071,7 +1071,7 @@ mod tests {
         let refusals = refused(&[
             ("repetitions", "1"),
             ("c1.name", "short"),
-            ("c1.model", "haiku"),
+            ("c1.model", "claude/haiku"),
             ("c1.effort", "lots"),
             ("c1.session-timeout", "soon"),
         ]);
@@ -1293,7 +1293,7 @@ mod tests {
     fn a_setting_left_as_it_started_or_emptied_is_not_part_of_the_configuration() {
         let polled_since = Starting {
             settings: SettingTexts {
-                model: "claude-sonnet-5-5".into(),
+                model: "claude/claude-sonnet-5-5".into(),
                 effort: "low".into(),
                 session_timeout: "2h".into(),
             },
@@ -1305,22 +1305,22 @@ mod tests {
                 &[
                     ("repetitions", "1"),
                     ("c1.name", "as-started"),
-                    ("c1.model", "claude-opus-5-5"),
-                    ("c1.started-model", "claude-opus-5-5"),
+                    ("c1.model", "claude/claude-opus-5-5"),
+                    ("c1.started-model", "claude/claude-opus-5-5"),
                     ("c1.effort", "high"),
                     ("c1.started-effort", "high"),
                     ("c1.session-timeout", " 6h "),
                     ("c1.started-session-timeout", "6h"),
                     ("c2.name", "emptied"),
                     ("c2.model", " "),
-                    ("c2.started-model", "claude-opus-5-5"),
+                    ("c2.started-model", "claude/claude-opus-5-5"),
                     ("c2.effort", ""),
                     ("c2.started-effort", "high"),
                     ("c2.session-timeout", ""),
                     ("c2.started-session-timeout", "6h"),
                     ("c3.name", "changed"),
-                    ("c3.model", "claude-haiku-5-5"),
-                    ("c3.started-model", "claude-opus-5-5"),
+                    ("c3.model", "claude/claude-haiku-5-5"),
+                    ("c3.started-model", "claude/claude-opus-5-5"),
                     ("c3.effort", "high"),
                     ("c3.started-effort", ""),
                     ("c3.session-timeout", "6h"),
@@ -1331,7 +1331,7 @@ mod tests {
             [
                 None,
                 None,
-                Some("model: claude-haiku-5-5\neffort: high\n".to_string())
+                Some("model: claude/claude-haiku-5-5\neffort: high\n".to_string())
             ]
         );
     }
@@ -1342,7 +1342,7 @@ mod tests {
             &[
                 ("repetitions", "1"),
                 ("c1.name", "odd"),
-                ("c1.model", "on"),
+                ("c1.model", "claude/on"),
                 ("c1.session-timeout", "30m"),
             ],
             &Starting::default(),
@@ -1352,7 +1352,7 @@ mod tests {
             panic!("{kept:?}");
         };
         let read = config::configuration_settings(file).unwrap();
-        assert_eq!(read.model, Some(Model::new("on".into()).unwrap()), "{file}");
+        assert_eq!(read.model, Some(Model::new("claude/on").unwrap()), "{file}");
         assert_eq!(
             read.session_timeout,
             Some(std::time::Duration::from_mins(30)),
@@ -1366,7 +1366,7 @@ mod tests {
     fn a_setting_sent_without_its_start_is_compared_with_the_stages() {
         let starting = Starting {
             settings: SettingTexts {
-                model: "claude-opus-5-5".into(),
+                model: "claude/claude-opus-5-5".into(),
                 effort: String::new(),
                 session_timeout: "6h".into(),
             },
@@ -1378,7 +1378,7 @@ mod tests {
                 &[
                     ("repetitions", "1"),
                     ("c1.name", "short"),
-                    ("c1.model", "claude-opus-5-5"),
+                    ("c1.model", "claude/claude-opus-5-5"),
                     ("c1.effort", ""),
                     ("c1.session-timeout", "30m"),
                 ],

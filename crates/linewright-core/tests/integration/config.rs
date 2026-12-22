@@ -4,10 +4,11 @@ use std::time::Duration;
 use clap::{CommandFactory, Parser};
 use linewright_core::access::providers::Providers;
 use linewright_core::config::{Cli, Config, LogFormat, ResolveError};
+use linewright_core::harness::HarnessKind;
 use linewright_core::layer::{Layer, Sourced};
 use linewright_core::pipeline::{WorkerSettings, check_pipeline};
 use linewright_core::session_env::{OperatorEnv, PassEnv, SessionEnv, SetEnv};
-use linewright_core::testing::{VARIABLES, model};
+use linewright_core::testing::{VARIABLES, model, programs};
 use linewright_core::variable_names::VariableNames;
 use linewright_core::work_settings::{
     Effort, Environments, Maintenance, Partial, RepoSettings, Resolved, SessionSettings,
@@ -42,7 +43,7 @@ fn resolve_blaming(
         dir.path(),
         &|key| env.get(key).cloned(),
         false,
-        &VARIABLES,
+        &programs(),
     )
 }
 
@@ -51,7 +52,7 @@ fn resolve_blaming(
 fn sessions(config: &Config) -> SessionWork {
     let mut work = config.work.clone();
     if work.flags_and_env.model.is_none() {
-        work.file.model.get_or_insert_with(|| model("opus"));
+        work.file.model.get_or_insert_with(|| model("claude/opus"));
     }
     work.for_sessions()
         .expect("the operator's layers set a model")
@@ -65,13 +66,13 @@ fn session(config: &Config) -> SessionSettings {
 #[test_log::test]
 fn a_configuration_replaces_what_it_sets_and_leaves_the_rest() {
     let config = resolve(
-        &["--model", "sonnet", "--effort", "high"],
+        &["--model", "claude/sonnet", "--effort", "high"],
         &[],
-        Some("model: haiku\nsession-timeout: 5m\n"),
+        Some("model: claude/haiku\nsession-timeout: 5m\n"),
     )
     .unwrap();
     let by = Partial {
-        model: Some(model("opus")),
+        model: Some(model("claude/opus")),
         effort: None,
         session_timeout: Some(Duration::from_hours(2)),
     };
@@ -80,7 +81,7 @@ fn a_configuration_replaces_what_it_sets_and_leaves_the_rest() {
 
     assert_eq!(
         overridden.model,
-        Sourced::new(model("opus"), Layer::Configuration)
+        Sourced::new(model("claude/opus"), Layer::Configuration)
     );
     assert_eq!(
         overridden.effort,
@@ -99,13 +100,13 @@ fn a_configuration_replaces_what_it_sets_and_leaves_the_rest() {
 
 #[test_log::test]
 fn a_configuration_that_sets_nothing_changes_nothing() {
-    let config = resolve(&[], &[], Some("model: haiku\nsession-timeout: 5m\n")).unwrap();
+    let config = resolve(&[], &[], Some("model: claude/haiku\nsession-timeout: 5m\n")).unwrap();
 
     let overridden = session(&config).overridden(&Partial::default());
 
     assert_eq!(
         overridden.model,
-        Sourced::new(model("haiku"), Layer::Operator)
+        Sourced::new(model("claude/haiku"), Layer::Operator)
     );
     assert_eq!(
         overridden.effort,
@@ -129,7 +130,7 @@ fn resolve_in_cwd(args: &[&str], in_cwd: Option<&str>) -> (Config, tempfile::Tem
     argv.extend(args);
     argv.push("status");
     let cli = Cli::try_parse_from(argv).unwrap();
-    let config = Config::resolve(&cli.settings, cwd.path(), &|_| None, false, &VARIABLES)
+    let config = Config::resolve(&cli.settings, cwd.path(), &|_| None, false, &programs())
         .map_err(|e| e.to_string())
         .unwrap();
     (config, cwd)
@@ -183,24 +184,24 @@ fn the_operators_model_is_a_flag_a_variable_or_a_key() {
     let model_of = |args: &[&str], env: &[(&str, &str)], file| {
         session(&resolve(args, env, file).unwrap()).model
     };
-    let file = Some("model: haiku\n");
+    let file = Some("model: claude/haiku\n");
 
     assert_eq!(
         model_of(&[], &[], file),
-        Sourced::new(model("haiku"), Layer::Operator)
+        Sourced::new(model("claude/haiku"), Layer::Operator)
     );
     assert_eq!(
-        model_of(&[], &[("LINEWRIGHT_MODEL", "sonnet")], file).value,
-        model("sonnet")
+        model_of(&[], &[("LINEWRIGHT_MODEL", "claude/sonnet")], file).value,
+        model("claude/sonnet")
     );
     assert_eq!(
         model_of(
-            &["--model", "opus"],
-            &[("LINEWRIGHT_MODEL", "sonnet")],
+            &["--model", "claude/opus"],
+            &[("LINEWRIGHT_MODEL", "claude/sonnet")],
             file
         )
         .value,
-        model("opus")
+        model("claude/opus")
     );
 }
 
@@ -217,14 +218,81 @@ fn an_empty_model_is_an_error_naming_the_setting_and_where_it_was_given() {
         in_file,
         in_repo,
     ] {
-        assert!(error.contains("the setting `model` is empty"), "{error}");
+        assert!(
+            error.contains("the setting `model` is empty: specify `HARNESS/MODEL`"),
+            "{error}"
+        );
+    }
+}
+
+#[test_log::test]
+fn a_model_names_a_harness_and_its_model_split_at_the_first_slash() {
+    let given = resolve(&["--model", "claude/us.anthropic/opus"], &[], None).unwrap();
+    let model = session(&given).model.value;
+
+    assert_eq!(model.harness(), HarnessKind::Claude);
+    assert_eq!(model.name().as_str(), "us.anthropic/opus");
+    assert_eq!(model.to_string(), "claude/us.anthropic/opus");
+}
+
+#[test_log::test]
+fn a_model_without_a_harness_and_a_model_name_is_an_error_saying_how_to_give_one() {
+    for (text, expected) in [
+        (
+            "opus",
+            r#"the setting `model` is "opus": specify `HARNESS/MODEL`, such as `claude/opus`"#,
+        ),
+        (
+            "claude/",
+            r#"the setting `model` is "claude/": specify `HARNESS/MODEL`, such as `claude/opus`"#,
+        ),
+        (
+            "/opus",
+            r#"the setting `model` is "/opus": specify `HARNESS/MODEL`, such as `claude/opus`"#,
+        ),
+    ] {
+        let in_file = resolve(&[], &[], Some(&format!("model: \"{text}\"\n"))).unwrap_err();
+        let in_repo = RepoSettings::parse(&format!("model: \"{text}\"\n"))
+            .unwrap_err()
+            .join("; ");
+
+        assert!(in_file.contains("linewright.yaml"), "{in_file}");
+        for error in [
+            resolve(&["--model", text], &[], None).unwrap_err(),
+            resolve(&[], &[("LINEWRIGHT_MODEL", text)], None).unwrap_err(),
+            in_file,
+            in_repo,
+        ] {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+}
+
+#[test_log::test]
+fn a_model_of_an_unknown_harness_is_an_error_listing_the_harnesses() {
+    let expected = "the setting `model` specifies the harness `codex`, which is not a harness: \
+                    the harnesses are `claude`";
+    let in_repo = RepoSettings::parse("model: codex/gpt\n")
+        .unwrap_err()
+        .join("; ");
+
+    for error in [
+        resolve(&["--model", "codex/gpt"], &[], None).unwrap_err(),
+        resolve(&[], &[], Some("model: codex/gpt\n")).unwrap_err(),
+        in_repo,
+    ] {
+        assert!(error.contains(expected), "{error}");
     }
 }
 
 #[test_log::test]
 fn effort_is_a_flag_a_variable_or_a_key_and_unset_is_linewrights_medium() {
     let effort = |args: &[&str], env: &[(&str, &str)], file| {
-        let args: Vec<&str> = ["--model", "opus"].iter().chain(args).copied().collect();
+        let args: Vec<&str> = ["--model", "claude/opus"]
+            .iter()
+            .chain(args)
+            .copied()
+            .collect();
         session(&resolve(&args, env, file).unwrap()).effort
     };
     let file = Some("effort: low\n");
@@ -281,18 +349,21 @@ fn repo_session(config: &Config, repo: &str) -> SessionSettings {
 #[test_log::test]
 fn the_repositorys_file_ranks_below_the_operators_flags_and_variables_and_above_the_operators_file()
 {
-    let repo = "model: sonnet\n\
+    let repo = "model: claude/sonnet\n\
                 effort: high\n\
                 session-timeout: 20m\n";
     let config = resolve(
-        &["--model", "opus"],
+        &["--model", "claude/opus"],
         &[],
         Some("effort: max\nsession-timeout: 10m\n"),
     )
     .unwrap();
 
     let triage = repo_session(&config, repo);
-    assert_eq!(triage.model, Sourced::new(model("opus"), Layer::Operator));
+    assert_eq!(
+        triage.model,
+        Sourced::new(model("claude/opus"), Layer::Operator)
+    );
     assert_eq!(triage.effort, Sourced::new(Effort::High, Layer::Repository));
     assert_eq!(
         triage.session_timeout,
@@ -315,7 +386,7 @@ fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_o
 fn a_mistake_in_the_repositorys_file_is_an_error_naming_the_key() {
     for (file, named) in [
         ("colour: blue\n", "`colour`"),
-        ("stages:\n  design:\n    model: opus\n", "`stages`"),
+        ("stages:\n  design:\n    model: claude/opus\n", "`stages`"),
         ("effort: huge\n", "`effort`"),
         ("session-timeout: long\n", "`session-timeout`"),
         ("model: [opus]\n", "`model`"),
@@ -364,23 +435,31 @@ fn the_earlier_names_of_the_benchmarking_commands_and_flags_are_unknown() {
 #[test_log::test]
 fn a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewright_for_a_default()
 {
-    let from_flag = resolve(&["--model", "opus"], &[], Some("session-timeout: 10m\n")).unwrap();
+    let from_flag = resolve(
+        &["--model", "claude/opus"],
+        &[],
+        Some("session-timeout: 10m\n"),
+    )
+    .unwrap();
     let from_variable = resolve(
-        &["--model", "opus"],
+        &["--model", "claude/opus"],
         &[("LINEWRIGHT_SESSION_PASS_ENV", "CARGO_HOME")],
         None,
     )
     .unwrap();
     let set_in_file = resolve(
-        &["--model", "opus"],
+        &["--model", "claude/opus"],
         &[],
         Some("session-env: {CI: \"true\"}\n"),
     )
     .unwrap();
-    let defaults = resolve(&["--model", "opus"], &[], None).unwrap();
+    let defaults = resolve(&["--model", "claude/opus"], &[], None).unwrap();
 
     let flagged = session(&from_flag);
-    assert_eq!(flagged.model, Sourced::new(model("opus"), Layer::Operator));
+    assert_eq!(
+        flagged.model,
+        Sourced::new(model("claude/opus"), Layer::Operator)
+    );
     assert_eq!(
         flagged.session_timeout,
         Sourced::new(Duration::from_mins(10), Layer::Operator)
@@ -501,7 +580,12 @@ fn defaults_follow_the_spec() {
         config.work.clone().for_sessions().is_err(),
         "model has none"
     );
-    let with_model = resolve(&["--repo", "acme/widgets", "--model", "opus"], &[], None).unwrap();
+    let with_model = resolve(
+        &["--repo", "acme/widgets", "--model", "claude/opus"],
+        &[],
+        None,
+    )
+    .unwrap();
     assert_eq!(
         session(&with_model).session_timeout,
         Sourced::new(Duration::from_hours(6), Layer::Linewright)
@@ -569,18 +653,18 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
 #[test_log::test]
 fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("linewright.yaml"), "model: haiku\n").unwrap();
+    std::fs::write(dir.path().join("linewright.yaml"), "model: claude/haiku\n").unwrap();
     std::fs::write(dir.path().join("linewright.toml"), "model = \"opus\"\n").unwrap();
     let cli = Cli::try_parse_from(["lw", "status"]).unwrap();
 
-    let config = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES).unwrap();
+    let config = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &programs()).unwrap();
 
-    assert_eq!(session(&config).model.value, model("haiku"));
+    assert_eq!(session(&config).model.value, model("claude/haiku"));
 }
 
 #[test_log::test]
 fn a_file_that_does_not_parse_is_an_error_naming_it_with_the_line_and_column() {
-    for file in ["model: opus\nsecrets: [A\n"] {
+    for file in ["model: claude/opus\nsecrets: [A\n"] {
         let operators = resolve(&[], &[], Some(file)).unwrap_err();
         let repositorys = RepoSettings::parse(file).unwrap_err().join("; ");
 
@@ -597,7 +681,7 @@ fn a_config_file_the_command_line_names_that_cannot_be_read_is_blamed_on_it() {
     let missing = dir.path().join("missing.yaml");
     let cli = Cli::try_parse_from(["lw", "--config", missing.to_str().unwrap(), "status"]).unwrap();
 
-    let resolved = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES);
+    let resolved = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &programs());
 
     assert!(matches!(resolved, Err(ResolveError::CommandLine(_))));
 }
@@ -755,7 +839,7 @@ fn set_env(values: &[(&str, &str)]) -> SetEnv {
         values
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string())),
-        &VARIABLES,
+        &programs(),
     )
     .unwrap()
 }
@@ -1778,7 +1862,7 @@ fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
 }
 
 /// The settings of a pipeline's worker whose mapping is `mapping`, such as
-/// `"{model: haiku}"`.
+/// `"{model: claude/haiku}"`.
 fn worker(mapping: &str) -> WorkerSettings {
     let pipeline = format!(
         "workers:\n  w: {mapping}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: \
@@ -1822,6 +1906,7 @@ fn given(env: &SessionEnv, environment: &[(&str, &str)]) -> Vec<(String, String)
             .iter()
             .map(|(name, value)| ((*name).into(), (*value).into())),
         &[],
+        &VARIABLES,
     );
     split
         .given
@@ -1836,11 +1921,51 @@ fn given(env: &SessionEnv, environment: &[(&str, &str)]) -> Vec<(String, String)
 }
 
 #[test_log::test]
+fn a_session_is_given_its_harnesss_own_variables_and_a_build_none_of_any_harnesss() {
+    let environment = [
+        ("PATH", "/bin"),
+        ("CLAUDE_SCRIPTED_MODE", "fast"),
+        ("ANTHROPIC_API_KEY", "sk-1"),
+        ("CLAUDE_CONFIG_DIR", "/claude"),
+    ];
+    let linewrights = || {
+        environment
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+    };
+
+    let session = given(&SessionEnv::default(), &environment);
+    let build = OperatorEnv::default().split(linewrights(), &[]);
+
+    assert_eq!(
+        session,
+        [
+            ("PATH".to_string(), "/bin".to_string()),
+            ("CLAUDE_SCRIPTED_MODE".to_string(), "fast".to_string()),
+        ]
+    );
+    let built: Vec<String> = build
+        .given
+        .iter()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(built, ["PATH"]);
+    assert_eq!(
+        build.withheld,
+        [
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_SCRIPTED_MODE"
+        ]
+    );
+}
+
+#[test_log::test]
 fn a_worker_without_values_of_its_own_takes_what_the_layers_give() {
     let config = resolve(
         &["--effort", "high"],
         &[],
-        Some("model: sonnet\nsession-timeout: 5m\nmaintenance: make\n"),
+        Some("model: claude/sonnet\nsession-timeout: 5m\nmaintenance: make\n"),
     )
     .unwrap();
     let repo = RepoSettings::parse("session-timeout: 30m\n").unwrap();
@@ -1851,7 +1976,7 @@ fn a_worker_without_values_of_its_own_takes_what_the_layers_give() {
 
     assert_eq!(
         resolved.model,
-        Sourced::new(model("sonnet"), Layer::Operator)
+        Sourced::new(model("claude/sonnet"), Layer::Operator)
     );
     assert_eq!(resolved.effort, Sourced::new(Effort::High, Layer::Operator));
     assert_eq!(
@@ -1874,13 +1999,13 @@ fn a_worker_without_values_of_its_own_takes_what_the_layers_give() {
 #[test_log::test]
 fn a_workers_own_values_take_the_place_of_the_layers_and_a_configurations_of_both() {
     let config = resolve(
-        &["--effort", "high", "--model", "sonnet"],
+        &["--effort", "high", "--model", "claude/sonnet"],
         &[],
         Some("session-timeout: 5m\n"),
     )
     .unwrap();
-    let repo = RepoSettings::parse("model: opus\neffort: low\n").unwrap();
-    let own = worker("{model: haiku, effort: max, session-timeout: 1h}");
+    let repo = RepoSettings::parse("model: claude/opus\neffort: low\n").unwrap();
+    let own = worker("{model: claude/haiku, effort: max, session-timeout: 1h}");
     let configuration = Partial {
         effort: Some(Effort::Xhigh),
         ..Partial::default()
@@ -1893,7 +2018,10 @@ fn a_workers_own_values_take_the_place_of_the_layers_and_a_configurations_of_bot
         .for_worker(&own, &repo, &operator_env(&config), Some(&configuration))
         .unwrap();
 
-    assert_eq!(by_worker.model, Sourced::new(model("haiku"), Layer::Worker));
+    assert_eq!(
+        by_worker.model,
+        Sourced::new(model("claude/haiku"), Layer::Worker)
+    );
     assert_eq!(by_worker.effort, Sourced::new(Effort::Max, Layer::Worker));
     assert_eq!(
         by_worker.session_timeout,
@@ -2044,7 +2172,7 @@ fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
         &["--effort", "high"],
         &[],
         Some(
-            "model: sonnet\nsession-pass-env: [CARGO_*]\nscorer:\n  model: haiku\n  \
+            "model: claude/sonnet\nsession-pass-env: [CARGO_*]\nscorer:\n  model: claude/haiku\n  \
              session-pass-env: [NPM_TOKEN]\n  session-env:\n    MODE: score\n",
         ),
     )
@@ -2058,7 +2186,7 @@ fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
 
     assert_eq!(
         resolved.model,
-        Sourced::new(model("haiku"), Layer::Operator)
+        Sourced::new(model("claude/haiku"), Layer::Operator)
     );
     assert_eq!(resolved.effort, Sourced::new(Effort::High, Layer::Operator));
     assert_eq!(
@@ -2089,7 +2217,7 @@ fn a_scorers_session_without_its_own_pass_env_is_given_only_the_tables_variables
     let config = resolve(
         &[],
         &[],
-        Some("session-pass-env: [A, B]\nscorer:\n  model: haiku\n"),
+        Some("session-pass-env: [A, B]\nscorer:\n  model: claude/haiku\n"),
     )
     .unwrap();
 

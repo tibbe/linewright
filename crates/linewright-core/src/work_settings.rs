@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::harness::HarnessKind;
 use crate::layer::{Layer, Sourced};
 use crate::pipeline::WorkerSettings;
 use crate::session_env::{Given, OperatorEnv, PassEnv, SessionEnv, SetEnv};
@@ -76,29 +77,73 @@ impl fmt::Display for Effort {
     }
 }
 
-/// The model a session runs on, never empty.
+/// A model's name, as its harness's program takes it: never empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Model(String);
+pub struct ModelName(String);
 
-impl Model {
-    /// # Errors
-    ///
-    /// When `name` is empty or only whitespace, naming the setting.
-    pub fn new(name: String) -> Result<Model, String> {
-        if name.trim().is_empty() {
-            return Err("the setting `model` is empty: specify a model".into());
-        }
-        Ok(Model(name))
-    }
-
+impl ModelName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl fmt::Display for Model {
+impl fmt::Display for ModelName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// The model a session runs on, and the harness that runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    harness: HarnessKind,
+    name: ModelName,
+}
+
+impl Model {
+    /// The model `text` gives as `HARNESS/MODEL`, split at its first `/`.
+    ///
+    /// # Errors
+    ///
+    /// Naming the setting, when `text` is empty or only whitespace, when it
+    /// has no `/` or leaves the harness or the model's name empty, and when
+    /// it names no harness, listing the harnesses.
+    pub fn new(text: &str) -> Result<Model, String> {
+        if text.trim().is_empty() {
+            return Err("the setting `model` is empty: specify `HARNESS/MODEL`".into());
+        }
+        let Some((harness, name)) = text
+            .split_once('/')
+            .filter(|(harness, name)| !harness.trim().is_empty() && !name.trim().is_empty())
+        else {
+            return Err(format!(
+                "the setting `model` is {text:?}: specify `HARNESS/MODEL`, such as `claude/opus`"
+            ));
+        };
+        let harness: HarnessKind = harness
+            .parse()
+            .map_err(|unknown| format!("the setting `model` specifies the harness {unknown}"))?;
+        Ok(Model {
+            harness,
+            name: ModelName(name.to_string()),
+        })
+    }
+
+    /// The harness that runs it.
+    pub fn harness(&self) -> HarnessKind {
+        self.harness
+    }
+
+    /// Its name, as its harness's program takes it.
+    pub fn name(&self) -> &ModelName {
+        &self.name
+    }
+}
+
+/// As `HARNESS/MODEL`.
+impl fmt::Display for Model {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.harness, self.name)
     }
 }
 

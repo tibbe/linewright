@@ -20,7 +20,7 @@ use crate::config::{Config, Ui};
 use crate::database::{Database, UpgradeSettings};
 use crate::ending::{Ends, Event, Signals, Step};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
-use crate::harness::{HarnessSettings, Variables};
+use crate::harness::{ByHarness, HarnessKind, HarnessSettings, Programs};
 use crate::listening::Listening;
 use crate::run::LinewrightEnv;
 use crate::runs::Runs;
@@ -241,7 +241,7 @@ fn end_on(mut signals: Signals, ends: Ends) {
 /// given and the secrets redacted from what they say, and their
 /// environments.
 pub struct Starting {
-    program: String,
+    programs: Programs,
     commit: &'static str,
     bash: PathBuf,
     work: SessionWork,
@@ -254,38 +254,43 @@ pub struct Starting {
 
 impl Starting {
     /// Reads them from `config` and Linewright's environment, for sessions
-    /// of Claude Code as `program` given what `token` reads, once the tools
-    /// are found.
+    /// of the harnesses whose programs are `programs`, given what `token`
+    /// reads, once the tools are found: `git`, `bash`, and the program of
+    /// each harness that the operator's `model` or `scorer` model names.
     ///
     /// # Errors
     ///
-    /// When `git`, `bash` or `program` is not on the path, `token` fails, or a secret cannot be
-    /// read.
+    /// When `git`, `bash` or such a program is not on the path, `token`
+    /// fails, or a secret cannot be read.
     pub async fn new(
         config: &Config,
-        program: &str,
-        harness: &Variables,
+        programs: Programs,
         commit: &'static str,
         token: impl FnOnce() -> Result<SessionToken>,
     ) -> Result<Starting> {
         let work = config.session_work()?;
         require_tool("git").await?;
         let bash = require_bash()?;
-        require_tool(program).await?;
-        let sessions = SessionCredentials::new(token()?, &config.secrets, harness)?;
-        let environments = environments(config, harness);
-        let trial_environments = split_environments(config, harness, true).environments;
+        for kind in config.harnesses_named() {
+            require_tool(programs.get(kind).name).await?;
+        }
+        let sessions = SessionCredentials::new(token()?, &config.secrets, &programs)?;
+        let environments = environments(config, &programs);
+        let trial_environments = split_environments(config, &programs, true).environments;
         let variables = Arc::new(std::env::vars_os().collect::<Vec<_>>());
+        let harnesses = ByHarness::new(|kind| programs.get(kind).variables);
         let linewright_env = LinewrightEnv {
             variables: variables.clone(),
-            set_by_linewright: variables_set_for_sessions(harness, false),
+            set_by_linewright: variables_set_for_sessions(&programs, false),
+            harnesses: harnesses.clone(),
         };
         let trial_linewright_env = LinewrightEnv {
             variables,
-            set_by_linewright: variables_set_for_sessions(harness, true),
+            set_by_linewright: variables_set_for_sessions(&programs, true),
+            harnesses,
         };
         Ok(Starting {
-            program: program.into(),
+            programs,
             commit,
             bash,
             work,
@@ -297,12 +302,17 @@ impl Starting {
         })
     }
 
-    /// What the harness runs its sessions with, each turn of its program
-    /// run inside `container`'s wrapper ([`child::contained`]) and told when
-    /// it started by `clock`.
-    pub fn harness(&self, container: PathBuf, clock: Arc<dyn Clock>) -> HarnessSettings {
+    /// What the harness `kind` runs its sessions with, each turn of its
+    /// program run inside `container`'s wrapper ([`child::contained`]) and
+    /// told when it started by `clock`.
+    pub fn harness(
+        &self,
+        kind: HarnessKind,
+        container: PathBuf,
+        clock: Arc<dyn Clock>,
+    ) -> HarnessSettings {
         HarnessSettings {
-            program: self.program.clone(),
+            program: self.programs.get(kind).name.into(),
             bash: self.bash.clone(),
             github_token: self.sessions.token.given().to_string(),
             redaction: self.sessions.secrets.redaction().clone(),
@@ -362,9 +372,9 @@ impl SessionCredentials {
     fn new(
         token: SessionToken,
         names: &VariableNames,
-        harness: &Variables,
+        programs: &Programs,
     ) -> Result<SessionCredentials> {
-        let secrets = Secrets::of(names, std::env::vars_os(), harness).map_err(|e| anyhow!(e))?;
+        let secrets = Secrets::of(names, std::env::vars_os(), programs).map_err(|e| anyhow!(e))?;
         for variable in secrets.short() {
             warn!(
                 variable,
@@ -384,21 +394,28 @@ impl SessionCredentials {
 
 /// What sessions are given of Linewright's environment, and what they are
 /// not, their `gh` reaching GitHub through a gate when `gh_through_gate`.
-fn split_environments(config: &Config, harness: &Variables, gh_through_gate: bool) -> Split {
+fn split_environments(config: &Config, programs: &Programs, gh_through_gate: bool) -> Split {
     config.work.environments(
         &config.operator_env,
         std::env::vars_os(),
-        &variables_set_for_sessions(harness, gh_through_gate),
+        &variables_set_for_sessions(programs, gh_through_gate),
     )
 }
 
 /// What sessions are given of Linewright's environment. Logs the names of
-/// the variables they are not given, and the names, never the values, that
-/// `session-env` sets.
-fn environments(config: &Config, harness: &Variables) -> Environments {
-    let split = split_environments(config, harness, false);
+/// the variables they are not given, which leave out those every session of
+/// a harness is given, and the names, never the values, that `session-env`
+/// sets.
+fn environments(config: &Config, programs: &Programs) -> Environments {
+    let split = split_environments(config, programs, false);
+    let withheld: Vec<&str> = split
+        .withheld
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !programs.variables().any(|variables| variables.passes(name)))
+        .collect();
     info!(
-        variables = split.withheld.join(" "),
+        variables = withheld.join(" "),
         "agent sessions are not given these variables of Linewright's environment; \
          `session-pass-env` names the ones they need"
     );

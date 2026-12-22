@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::access::providers::{
 use crate::benchmarks::{BenchmarkId, BenchmarkRunId, ConfigurationId, Repetitions, TaskId};
 use crate::domain::{Number, Repo, Timestamp};
 use crate::drain::Timeout;
-use crate::harness::Variables;
+use crate::harness::{HarnessKind, Programs};
 use crate::host::PublicUrl;
 use crate::layer::{self, Layer};
 use crate::listening::Address;
@@ -1013,6 +1013,19 @@ impl Config {
             .map_err(|e| self.missing(e))
     }
 
+    /// The harnesses that the operator's layers name, in `model` and the
+    /// `scorer` mapping's `model`.
+    pub fn harnesses_named(&self) -> BTreeSet<HarnessKind> {
+        [
+            &self.work.flags_and_env,
+            &self.work.file,
+            &self.scorer.settings,
+        ]
+        .into_iter()
+        .filter_map(|partial| Some(partial.model.as_ref()?.harness()))
+        .collect()
+    }
+
     /// The error for a required setting that is missing, `setting_error`
     /// where a config file was read, and else that followed by a sentence
     /// saying none was.
@@ -1040,21 +1053,21 @@ impl Config {
     }
 
     /// The config `settings`, the file, and the environment `env` reads
-    /// give, the file found from `cwd`, for sessions of the harness whose
-    /// variables are `harness`.
+    /// give, the file found from `cwd`, for sessions of the harnesses whose
+    /// programs are `programs`.
     pub fn resolve(
         settings: &Settings,
         cwd: &Path,
         env: &dyn Fn(&str) -> Option<String>,
         on_terminal: bool,
-        harness: &Variables,
+        programs: &Programs,
     ) -> Result<Config, ResolveError> {
         let FileSettings {
             file: config_file,
             top: file,
             tables: file_tables,
             scorer,
-        } = read_file(settings.config.as_deref(), cwd, harness)?;
+        } = read_file(settings.config.as_deref(), cwd, programs)?;
         let variable = |key: &str| env(&variable_name(key));
         if settings.setup.is_some() {
             return Err(ResolveError::CommandLine(setup_is_not_a_command(
@@ -1100,7 +1113,7 @@ impl Config {
         let table_layers = |key: &str| -> Result<Layers, ResolveError> {
             let flag = flag_tables
                 .get(key)
-                .map(|&entries| SetEnv::from_flags(entries, harness))
+                .map(|&entries| SetEnv::from_flags(entries, programs))
                 .transpose()
                 .map_err(|e| ResolveError::CommandLine(anyhow!(e)))?;
             let set = [
@@ -1373,7 +1386,7 @@ impl Config {
         };
         let values = SetEnv::new(
             entries.into_iter().map(|(name, entry)| (name, entry.value)),
-            harness,
+            programs,
         )
         .expect("each layer's values were checked as it was read, and a name is set once");
         let operator_env = OperatorEnv::new(pass, values);
@@ -1392,7 +1405,7 @@ impl Config {
                 .transpose()
         };
         let model = |set: Option<String>| {
-            set.map(|text| parse_model(text).map_err(|e| refused("model", e)))
+            set.map(|text| parse_model(&text).map_err(|e| refused("model", e)))
                 .transpose()
         };
         let operator_if = |set: bool| {
@@ -1484,7 +1497,7 @@ struct FileSettings {
 fn read_file(
     explicit: Option<&Path>,
     cwd: &Path,
-    harness: &Variables,
+    programs: &Programs,
 ) -> Result<FileSettings, ResolveError> {
     let path = explicit
         .map(Path::to_path_buf)
@@ -1509,7 +1522,7 @@ fn read_file(
             });
         }
     };
-    settings_in(&path, &text, harness).map_err(ResolveError::Elsewhere)
+    settings_in(&path, &text, programs).map_err(ResolveError::Elsewhere)
 }
 
 /// The error for `setup` given as a command, as `setup` names it where it
@@ -1554,7 +1567,7 @@ pub(crate) fn set_session(
 ) -> Result<()> {
     let text = |given| setting_value(setting.name(), Text::Value, given);
     match setting {
-        RepositorySetting::Model => settings.model = Some(parse_model(text(value)?)?),
+        RepositorySetting::Model => settings.model = Some(parse_model(&text(value)?)?),
         RepositorySetting::Effort => settings.effort = Some(effort(&text(value)?)?),
         RepositorySetting::SessionTimeout => {
             settings.session_timeout = Some(session_timeout(&text(value)?)?);
@@ -1563,7 +1576,7 @@ pub(crate) fn set_session(
     Ok(())
 }
 
-fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSettings> {
+fn settings_in(path: &Path, text: &str, programs: &Programs) -> Result<FileSettings> {
     let table =
         settings_file::parse(text).with_context(|| format!("parsing {}", path.display()))?;
     let mut settings = FileSettings {
@@ -1575,7 +1588,7 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
     for (key, value) in table {
         if key == SCORER {
             settings.scorer =
-                scorer_settings(value, harness).with_context(|| path.display().to_string())?;
+                scorer_settings(value, programs).with_context(|| path.display().to_string())?;
             continue;
         }
         if !table_keys(&key).is_empty() {
@@ -1595,7 +1608,7 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
             }
             Form::Table => {
                 let values =
-                    set_env(&key, value, harness).with_context(|| path.display().to_string())?;
+                    set_env(&key, value, programs).with_context(|| path.display().to_string())?;
                 settings.tables.insert(key, values);
             }
         }
@@ -1660,9 +1673,9 @@ impl RepoSettings {
 }
 
 /// `value`, the operator's `scorer` mapping, as the session settings it
-/// sets, `session-env`'s checked against the harness whose variables are
-/// `harness`.
-fn scorer_settings(value: Value, harness: &Variables) -> Result<ScorerSettings> {
+/// sets, `session-env`'s checked against the harnesses whose programs are
+/// `programs`.
+fn scorer_settings(value: Value, programs: &Programs) -> Result<ScorerSettings> {
     let Value::Mapping(keys) = value else {
         bail!("`{SCORER}` is {value}, not a mapping of session settings");
     };
@@ -1679,7 +1692,7 @@ fn scorer_settings(value: Value, harness: &Variables) -> Result<ScorerSettings> 
                 set_session(&mut scorer.settings, setting, given)?;
             }
             Some(SessionSetting::SessionEnv) => {
-                scorer.session_env = Some(set_env(SESSION_ENV, given, harness)?);
+                scorer.session_env = Some(set_env(SESSION_ENV, given, programs)?);
             }
             Some(SessionSetting::SessionPassEnv) => {
                 scorer.session_pass_env = Some(session_pass_env(given)?);
@@ -1705,7 +1718,7 @@ pub fn configuration_settings(file: &str) -> Result<Partial> {
     Ok(settings)
 }
 
-fn parse_model(text: String) -> Result<Model> {
+fn parse_model(text: &str) -> Result<Model> {
     Model::new(text).map_err(|e| anyhow!(e))
 }
 
@@ -1741,8 +1754,8 @@ fn setting_value(key: &str, form: Text, value: Value) -> Result<String> {
 
 /// `value`, of the table setting `key`, `session-env`, as the values it
 /// sets. The error for an array points to `session-pass-env`.
-fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
-    SetEnv::new(env_values(key, value)?, harness).map_err(|e| anyhow!(e))
+fn set_env(key: &str, value: Value, programs: &Programs) -> Result<SetEnv> {
+    SetEnv::new(env_values(key, value)?, programs).map_err(|e| anyhow!(e))
 }
 
 /// `value`, of `session-env`, as the values it sets, by name, whatever the

@@ -25,13 +25,17 @@ const MAX_AGE: TimeDelta = TimeDelta::days(1);
 fn builder(world: &World, database: &Database, greeting: &str) -> Builder {
     let given = SessionEnv::new(
         PassEnv::default(),
-        SetEnv::new([("GREETING".to_string(), greeting.to_string())], &VARIABLES).unwrap(),
+        SetEnv::new(
+            [("GREETING".to_string(), greeting.to_string())],
+            &programs(),
+        )
+        .unwrap(),
     )
-    .split([], &[])
+    .split([], &[], &VARIABLES)
     .given;
     Builder {
         store: world.store.clone(),
-        harness: world.harness.clone(),
+        github_token: "session-token".into(),
         bash: bash(),
         clock: world.clock.clone(),
         redaction: Redaction::default(),

@@ -37,7 +37,7 @@ async fn a_task_directory_is_what_a_capture_leaves() {
 }
 
 /// The files of the configuration `short`: a setting.
-const SHORT: &[(&str, &str)] = &[("config.yaml", "model: haiku\n")];
+const SHORT: &[(&str, &str)] = &[("config.yaml", "model: claude/haiku\n")];
 
 /// A work directory holding the implement benchmark `board`, 1, of the tasks
 /// `lanes`, 1, and `columns`, 2, whose directory holds facts of its run

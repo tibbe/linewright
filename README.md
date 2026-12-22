@@ -51,7 +51,7 @@ the work of each stage until a pull request is ready for you.
    ```sh
    export GH_TOKEN=...            # the token of Linewright's GitHub account
    export ANTHROPIC_API_KEY=...
-   lw --repo owner/name --model opus serve
+   lw --repo owner/name --model claude/opus serve
    ```
 
 6. Label an issue `needs-triage`. Linewright triages it, designs it and builds
