@@ -27,7 +27,8 @@ _Avoid_: bot, assistant, model, LLM, the AI, Claude
 
 **Worker**:
 A named agent defined by a pipeline. Stages that reference the same worker
-share one session within a run.
+share one session within a run, and that session continues the worker's
+earlier session on the same item.
 
 **Harness**:
 The program that runs an agent in a session, providing the loop, tools, context
@@ -101,10 +102,6 @@ _Avoid_: workflow, factory
 **Stage**:
 One step in a pipeline, such as triage.
 _Avoid_: phase
-
-**Wait**:
-A stage where a run pauses until a store condition is met, such as pull request
-checks settling. A run at a wait holds no item.
 
 **Settled**:
 The condition of a commit's checks once every check has reported and no further
@@ -199,8 +196,7 @@ Where an item currently stands, such as Working or In review.
 _Avoid_: stage, phase, column
 
 **In review**:
-An item's status while its work waits on an open pull request or in a run at a
-wait.
+An item's status while its work waits on an open pull request.
 _Avoid_: pending, in progress
 
 **Done**:

@@ -104,6 +104,7 @@ holds:
 | the last poll and next scheduled poll | always |
 | consecutive failed polls since the last successful poll, with the latest error | while there are any |
 | each active harness usage limit and its reset time ([Holds](runs.md#holds)) | while any usage limit is in force |
+| the day's cost out of `max-daily-cost` ([Limits](runs.md#limits)) | while `max-daily-cost` is set |
 | any invalid repository file and its error ([Linewright's files](repository.md#linewrights-files)) | while there is such a file |
 | an active drain, its start time, and its deadline if set | while a drain is under way |
 | the environment: its source commit and build time, any build in progress with its start time, and a failed latest build with its failure time ([Environment](sessions.md#environment)) | with a setup command |
@@ -118,13 +119,13 @@ holds:
 sections:
 
 1. Applicable [server facts](#server-facts), formatted as in the table below.
-2. In-flight runs: each run's ID, item, stage, whether it is working or waiting,
-   and elapsed duration.
+2. In-flight runs: each run's ID, item, stage and elapsed duration.
 3. Items that need a person, one line per item with the reason
    ([Board](board.md)).
 
 Each fact renders as a single line in `status`. TIME follows [Output](#output),
-and DURATION is a duration. On a terminal, problem lines render in red and hold
+and DURATION is a duration. SPENT and LIMIT are dollar amounts with two decimal
+places, such as "12.40". On a terminal, problem lines render in red and hold
 lines render in yellow.
 
 | Fact | In `status` |
@@ -133,6 +134,7 @@ lines render in yellow.
 | last and next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" |
 | failed polls | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more |
 | usage limit | "HARNESS usage limit: in force until TIME", or "HARNESS usage limit: in force" when no reset time is known; one line per held harness |
+| day's cost | "cost today: $SPENT of $LIMIT", followed by "; no run starts until TIME" while the daily cost limit holds runs, where TIME is when the next day begins |
 | invalid repository file | "repository file Linewright cannot use: FILE: PROBLEM" |
 | drain | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set |
 | environment | "environment: built from COMMIT TIME", or "environment: none yet", followed by "environment build: in progress since TIME" and "environment build: the latest failed TIME" while applicable |
@@ -182,7 +184,7 @@ work; a stop, which preserves unfinished work; and an immediate exit.
 
 | State | Event | Next | Effect |
 | --- | --- | --- | --- |
-| serving | SIGTERM, SIGINT (Ctrl-C) or `drain` | draining | `serve` holds new and waiting runs ([Holds](runs.md#holds)) and exits once no run is working |
+| serving | SIGTERM, SIGINT (Ctrl-C) or `drain` | draining | `serve` holds new and resumed runs ([Holds](runs.md#holds)) and exits once no run is working |
 | serving | SIGQUIT | stopping | `serve` ends each working run's session once its current action finishes; those runs remain in flight to continue on the next start ([Ending](runs.md#ending)), and `serve` exits once all sessions have ended |
 | draining | `drain` | draining | No additional effect |
 | draining | SIGTERM, SIGINT, SIGQUIT or the deadline | stopping | Same effect as entering stopping from serving |
@@ -244,6 +246,7 @@ repository's value is evaluated separately from the operator's value
 | `manager` (`google:EMAIL`, `github:LOGIN`) | none |
 | `done-window` | 7d |
 | `max-runs` | 4 |
+| `max-daily-cost` (US dollars: a number above 0, such as `50` or `12.50`; [Limits](runs.md#limits)) | none: no limit |
 | `max-trials` | 1 |
 | `work-dir` | `linewright/` under the user's data directory |
 | `model` (`HARNESS/MODEL`, [Harnesses](sessions.md#harnesses)) | required for `serve` |
@@ -482,6 +485,7 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
 | "Polls" | "last TIME, next TIME", using "none yet" before the first poll and "due now" instead of "next TIME" while the first poll has not ended | |
 | "Failed polls" | "1, TIME: ERROR" for one failed poll, or "N, the first TIME, the last TIME: ERROR" for more | failed |
 | "Usage limit" | "HARNESS: in force until TIME", or "HARNESS: in force" when no reset time is known; one row per held harness | paused |
+| "Cost today" | "$SPENT of $LIMIT", followed by ", no run starts until TIME" while the daily cost limit holds runs | paused while the daily cost limit holds runs |
 | "Repository file" | "FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) ([Pipeline errors](pipeline.md#pipeline-errors)); one row per unusable file | failed |
 | "Drain" | "started TIME", followed by ", deadline TIME" when a deadline is set | paused |
 | "Environment" | summary lines and kept builds, as detailed below | active state line only |

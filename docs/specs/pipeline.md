@@ -33,6 +33,11 @@ pipeline as soon as it merges.
    completes, so that recurring work happens automatically.
 8. As a maintainer, I want to group the stages that perform one unit of work,
    so that I can read and measure them as a single stage.
+9. As a maintainer, I want a worker to keep its context across runs on the same
+   item, so that a round of feedback does not start from scratch.
+10. As an operator, I want to limit how many runs an `on` entry starts on one
+    item without a person acting, so that no pull request goes back and forth
+    between Linewright and its checks without end.
 
 ## Pipeline file
 
@@ -75,15 +80,17 @@ workers:
 - **One session per run.** Within a single run, a worker uses one session. The
   first stage in the run that references the worker starts that session, and
   every later stage in the run that references the same worker continues in it.
+- **Sessions across runs.**
+  [Session continuation](runs.md#session-continuation) specifies how a worker's
+  session relates to that worker's sessions in earlier runs.
 
 ## Stages
 
-A stage is a named step in a run. Every stage has one of three kinds.
+A stage is a named step in a run. Every stage has one of two kinds.
 
 | Kind | Behavior | Keys |
 | --- | --- | --- |
 | Agent stage | Runs a turn in a worker's session using the stage's prompt and ends with a structured result | `worker`, `prompt`, `result`, `can`, `next` |
-| Wait | Pauses the run until a store condition is met | `wait`, `deadline`, `next` |
 | Group | Runs a nested set of stages as a single stage | `start`, `stages`, `loop`, `next` |
 
 - **Stage names.** A stage name consists of lowercase letters and digits in one
@@ -198,9 +205,13 @@ on:
   - event: pull_request_review_submitted
     filter:
       authors: [linewright-bot]
-      review_states: [changes_requested, commented]
       skip_bots: self
-    then: rework
+    then: shepherd
+  - event: pull_request_checks_completed
+    filter:
+      authors: [linewright-bot]
+    limit: 5
+    then: shepherd
   - event: cron_fired
     schedule:
       cron: "0 6 * * 1"
@@ -224,6 +235,9 @@ on:
   the item the new run would work on
   ([One run at a time](runs.md#one-run-at-a-time)): `queue` (default) or
   `skip`.
+- **`limit`.** `limit` sets how many runs the entry may start on one item
+  without a person acting on that item ([Entry limits](#entry-limits)), as a
+  whole number of 1 or more. An entry without `limit` has no such limit.
 - **First matching entry.** For each event occurrence, Linewright uses only the
   first entry in `on` whose `event` and `filter` match, ignoring any later
   entries.
@@ -234,18 +248,37 @@ on:
   blocks it. Instead, the event waits until the last blocking issue closes, at
   which point Linewright handles the event as if it had just occurred.
 
-## Waits
+### Entry limits
 
-A wait pauses the run until a store condition is met or the wait's deadline
-expires.
+Without a limit, an item can start runs without end. For example, a run pushes
+a commit, the commit's checks fail, and the failed checks start the next run.
+An entry's `limit` ends such a sequence and hands the item to a person.
 
-- **`wait`.** `wait` specifies the condition to wait for, which also determines
-  the wait's outcomes ([Wait conditions](store.md#wait-conditions)).
-- **`deadline`.** `deadline` is required on every wait and sets its maximum
-  duration; if the deadline expires first, the run fails
-  ([Ending](runs.md#ending)).
-- **`next`.** `next` follows the same rules as an agent stage's `next`
-  ([Stage transitions](#stage-transitions)), using the wait's outcomes.
+- **Count.** For each item, Linewright counts the runs that the entry has
+  started on the item since a person last acted on the item. A started run
+  counts whatever its outcome.
+- **Person's action.** A person is any account other than a bot account and
+  Linewright's own account. A person acts on an item by causing an issue or pull
+  request event on that item ([Events](store.md#events)). Examples are a
+  comment, a review, a label and a push to the pull request's branch. The event
+  counts as a person's action whether or not an `on` entry matches it.
+- **Reaching the limit.** Linewright checks the limit when an event is about
+  to start a run through the entry, which for a waiting event
+  ([One run at a time](runs.md#one-run-at-a-time)) is when its wait ends. If
+  the item's count has reached `limit`, Linewright starts no run. It adds
+  the `ready-for-human` label to the item and comments on the item: "Linewright
+  started RUNS on this ITEM from `EVENT`, which is the pipeline's limit. It
+  starts no more runs from `EVENT` until a person acts on the ITEM, such as by
+  commenting." `RUNS` is the entry's `limit` followed by " runs", or "1 run"
+  when the limit is 1. `ITEM` is "issue" or "pull request", and `EVENT` is the
+  entry's event.
+- **Later events.** While the count stays at the limit, Linewright starts no
+  run for any further event through the entry on that item, without commenting
+  or adding the label again.
+- **Events without an item.** A limit counts runs per item, so it never refuses
+  an event that has no item, such as a workflow run with no linked pull
+  request. `limit` is an error on `push`, `commit_status` and `cron_fired`,
+  whose runs never have an item.
 
 ## Groups
 
@@ -254,53 +287,43 @@ stages inside a group as a single stage: the group ends with one outcome, and
 `next` maps that outcome to the stage that follows.
 
 ```yaml
-  implement:
-    start: write
+  build:
+    start: implement
     stages:
-      write:
+      implement:
         worker: implement
         prompt: prompts/implement.md
         result: results/implement.schema.json
-        can:
-          create_pull_request: { draft: true }
         next:
           done:
-            then: checks
+            then: review-rounds
           gave-up: {}
-      checks:
-        wait: checks
-        deadline: 6h
-        next:
-          passed: {}
-          failed:
-            then: fix-checks
-      fix-checks:
-        loop: 2
-        start: fix-ci
+      review-rounds:
+        loop: 3
+        start: review
         stages:
-          fix-ci:
+          review:
+            worker: review
+            prompt: prompts/review.md
+            result: results/review.schema.json
+            next:
+              approved: {}
+              changes-wanted:
+                then: revise
+          revise:
             worker: implement
-            prompt: prompts/fix-ci.md
-            result: results/pull-request.schema.json
-            can:
-              push_to_pull_request_branch: {}
+            prompt: prompts/revise.md
+            result: results/implement.schema.json
             next:
               done:
-                then: checks-again
+                then: review
               gave-up: {}
-          checks-again:
-            wait: checks
-            deadline: 6h
-            next:
-              passed: {}
-              failed:
-                then: fix-ci
         next:
-          passed: {}
+          approved: {}
           gave-up: {}
     next:
-      passed:
-        then: ready
+      approved:
+        then: open
       gave-up: {}
 ```
 
@@ -315,8 +338,8 @@ stages inside a group as a single stage: the group ends with one outcome, and
   the group may reference the group itself, never a stage inside it.
 - **Group outcomes.** A group ends with the outcome of whichever stage in its
   `stages` ended it. Its allowed outcomes are all outcomes of stages in its
-  `stages` that end the group. In the example above, `fix-checks` and
-  `implement` both have the allowed outcomes `passed` and `gave-up`.
+  `stages` that end the group. In the example above, `review-rounds` and
+  `build` both have the allowed outcomes `approved` and `gave-up`.
 - **Ending the group.** At least one outcome of a stage in `stages` must end
   the group.
 - **`next`.** `next` follows the same rules as an agent stage's `next`
@@ -359,16 +382,15 @@ errors never waste a run.
     continuing to its `then` or ending the next enclosing group in the same
     way.
 
-  Linewright rejects any wait or output in a reachable stage when a run started
-  by that `on` entry lacks what the wait or output requires. Waits require the
-  run's pull request, outputs with `target: triggering` write to the run's item
-  or pull request, and `create_pull_request` writes to the run's branch. For
-  example, Linewright rejects `add_comment` (with `target: triggering`) in a
-  stage reachable from `cron_fired`, and rejects `create_pull_request` in a
-  stage reachable from `pull_request_merged`.
+  Linewright rejects any output in a reachable stage when a run started by that
+  `on` entry lacks what the output requires. Outputs with `target: triggering`
+  write to the run's item or pull request, and `create_pull_request` writes to
+  the run's branch. For example, Linewright rejects `add_comment` (with
+  `target: triggering`) in a stage reachable from `cron_fired`, and rejects
+  `create_pull_request` in a stage reachable from `pull_request_merged`.
 - **Runtime pull request presence.** Static validation does not check whether a
-  run has opened a pull request before reaching a wait or an output that needs
-  one. If a run reaches that point without a pull request, the run fails
+  run has opened a pull request before reaching an output that needs one. If a
+  run reaches that point without a pull request, the run fails
   ([Ending](runs.md#ending)).
 - **Rejected pipelines.** Linewright handles an invalid pipeline on the default
   branch as specified under
@@ -451,10 +473,9 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | --- | --- |
   | Worker | "a worker's keys are the session settings, `model`, `effort`, `session-timeout`, `session-env` and `session-pass-env`" |
   | Agent stage | "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`" |
-  | Wait | "a wait's keys are `wait`, `deadline` and `next`" |
   | Group | "a group's keys are `start`, `stages`, `loop` and `next`" |
   | Outcome entry in `next` | "what follows an outcome is `then`" |
-  | Entry of `on` | "an entry's keys are `event`, `filter`, `schedule`, `overlap` and `then`" |
+  | Entry of `on` | "an entry's keys are `event`, `filter`, `schedule`, `overlap`, `limit` and `then`" |
 
   | Stage, worker or transition condition | Error message |
   | --- | --- |
@@ -471,8 +492,6 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | Output setting given an invalid value | "the stage `NAME` sets `OUTPUT`'s `SETTING` to `VALUE`: VALUES" |
   | `allowed-base-branches` or `allowed-branches` contains an invalid glob | "the stage `NAME` sets `merge_pull_request`'s `SETTING` to `PATTERN`, which is not a glob: ERROR" |
   | `allowed-base-branches` or `allowed-branches` places `**` adjacent to another character in a segment | "the stage `NAME` sets `merge_pull_request`'s `SETTING` to `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
-  | Wait specifies a condition other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
-  | `deadline` is not a valid duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
   | `loop` is not a whole number of 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |
   | `start` is not a direct stage of the group | "the group `GROUP` starts with `STAGE`, which is not a stage of the group" |
   | No outcome ends the group | "the group `GROUP` has no outcome that ends it" |
@@ -482,13 +501,12 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | Transition path returns to a stage outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where `LIST` formats the stages along the path after the starting stage |
 
   For an agent stage, `RESULT` is "`PATH` allows", where `PATH` is the stage's
-  result schema path. For a wait, `RESULT` is "a wait for `WAIT` has". For a
-  group, `RESULT` is "ends the group". `FROM` is "the stage `NAME`'s outcome
-  `OUTCOME`" or "entry N of `on`". The two group-boundary rows do not apply to
-  entries of `on`; in those rows, a stage belongs to a group only when defined
-  directly in that group's `stages`. In the unsupported-setting row, `LIST`
-  formats the output's accepted settings. `VALUES` describes the valid values
-  for an output setting:
+  result schema path. For a group, `RESULT` is "ends the group". `FROM` is "the
+  stage `NAME`'s outcome `OUTCOME`" or "entry N of `on`". The two group-boundary
+  rows do not apply to entries of `on`; in those rows, a stage belongs to a
+  group only when defined directly in that group's `stages`. In the
+  unsupported-setting row, `LIST` formats the output's accepted settings.
+  `VALUES` describes the valid values for an output setting:
 
   | Setting | `VALUES` |
   | --- | --- |
@@ -513,6 +531,7 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | Filter key | `VALUES` |
   | --- | --- |
   | `review_states` | "a review's state is `approved`, `changes_requested` or `commented`" |
+  | `conclusions` on `pull_request_checks_completed` | "a pull request's checks conclude `success` or `failure`" |
   | `states` on `commit_status` | "a status is `success`, `failure` or `error`" |
   | `states` on any other event | "an item's state is `open` or `closed`" |
   | `pr_numbers` | "a pull request's number is a whole number" |
@@ -535,17 +554,18 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | `paths` value places `**` adjacent to another character in a segment | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
   | `skip_bots` is not `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
   | `overlap` is not `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
+  | `limit` is not a whole number of 1 or more | "entry N of `on`'s `limit` is `VALUE`, not a whole number of runs, 1 or more" |
+  | `limit` set on `push`, `commit_status` or `cron_fired` | "entry N of `on` has a `limit`, which `EVENT` does not accept: a run that `EVENT` starts has no item" |
   | `cron_fired` entry omits `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |
   | Non-`cron_fired` entry includes `schedule` | "entry N of `on` has a `schedule`, which only `cron_fired` accepts" |
   | `cron` is not a valid five-field cron expression | "entry N of `on`'s `cron` is `TEXT`, not a cron expression of five fields: ERROR" |
-  | Leads to a wait whose pull request requirement the event cannot satisfy | "the stage `NAME` waits for `WAIT`, and entry N of `on` leads there: LACK" |
   | Leads to an output whose target requirement the event cannot satisfy | "the stage `NAME` can ask for `OUTPUT`, and entry N of `on` leads there: LACK" |
 
   `ERROR` is the underlying parser or validator message. `LACK` states what the
-  wait or output requires that the run lacks, where `STARTER` is "`EVENT`", the
-  entry's event:
+  output requires that the run lacks, where `STARTER` is "`EVENT`", the entry's
+  event:
 
-  | Required by the wait or output | Run started by `STARTER` | `LACK` |
+  | Required by the output | Run started by `STARTER` | `LACK` |
   | --- | --- | --- |
   | Item | Has no item | "a run that STARTER starts has no item" |
   | Branch | Has no branch | "a run that STARTER starts has no branch" |
@@ -590,7 +610,10 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
 ## Out of scope
 
 - Pipeline stages written as custom code.
-- Wait stages that pause for a person's reply.
+- Stages that pause a run until a store condition is met or a person replies;
+  each change to an item is an event that can start a run.
+- A setting that makes a worker's session start fresh instead of continuing its
+  earlier session on the item.
 - Passing output results directly between stages without reading from the
   store.
 - Importing a group's stages from a separate file.

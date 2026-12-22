@@ -68,6 +68,9 @@
       "$ref": "#/definitions/pull_request_conflicted"
     },
     {
+      "$ref": "#/definitions/pull_request_checks_completed"
+    },
+    {
       "$ref": "#/definitions/push"
     },
     {
@@ -486,6 +489,75 @@
       },
       "required": [
         "event"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_checks_completed": {
+      "description": "The checks on a pull request's head commit settled.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_checks_completed"
+        },
+        "commit": {
+          "description": "The head commit that the checks are on.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "conclusion": {
+          "description": "`failure` when any check failed, and `success` when none did.",
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "failed_checks": {
+          "description": "The failed checks, sorted by name. Empty when the conclusion is `success`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/failed_check"
+          }
+        }
+      },
+      "required": [
+        "event",
+        "commit",
+        "conclusion",
+        "failed_checks"
+      ],
+      "additionalProperties": false
+    },
+    "failed_check": {
+      "description": "A failed check on a pull request's head commit.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The check's name.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "description": {
+          "description": "The check's own short description of its result. Left out when the check has none.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "url": {
+          "description": "The link to the check's details. Left out when the check has none.",
+          "type": "string",
+          "format": "uri"
+        },
+        "job": {
+          "description": "The ID of the store CI job that reported the check. Left out when no store CI job reported it.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "log": {
+          "description": "The excerpt of the job's log. Left out when the event has no log excerpt for the check.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": false
     },

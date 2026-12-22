@@ -38,8 +38,8 @@ runs the pipeline of agent sessions defined in that repository.
 - **Repository-defined pipeline.** One file in the repository defines the
   events that start work, the stages a run goes through and the transitions
   between stages ([Pipeline](pipeline.md)). Linewright ships with a starter
-  pipeline that takes a merged spec change or an issue to a reviewed pull
-  request with passing checks.
+  pipeline that takes a merged spec change or an issue to a pull request, and
+  then answers each event on that pull request until it merges.
 - **Agents judge, the pipeline decides, Linewright writes.** Each agent returns
   a structured result stating its conclusions and requested outputs, and the
   pipeline picks the next stage from that result. Linewright performs every
@@ -85,11 +85,17 @@ flowchart LR
     ready[An issue is labeled ready-for-agent] --> design
     design -- built as one piece --> implement
     design -- cut --> issues[Issues filed] --> implement
-    implement --> checks{checks}
-    checks -- failed --> fix-ci --> checks
-    checks -- passed --> pr[Pull request ready for review]
-    pr -- feedback --> rework --> checks
+    implement --> pr[Pull request opened]
+    pr -- its checks finish, feedback arrives or a conflict appears --> shepherd
+    shepherd -- pushed a fix --> pr
+    shepherd -- merged --> done[Pull request merged]
+    shepherd -- needs a person --> person[Handed to a person]
 ```
+
+After `implement` opens the pull request, every event on that pull request
+starts a run of the single `shepherd` stage on the `implement` worker. The
+stage's agent fixes failed checks, answers feedback, resolves conflicts and
+merges the pull request once nothing blocks the merge.
 
 ## Areas
 

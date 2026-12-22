@@ -50,8 +50,7 @@ with access to that repository.
 - **Repository CI and harness files.** Linewright uses pull request CI checks
   when the repository defines them. The harness reads its guidance files,
   skills and settings from the repository as in any session, while ignoring the
-  operator's personal harness files. Sessions retain no memory across runs;
-  context for later sessions belongs in the repository.
+  operator's personal harness files.
 
 ## Repository properties
 
@@ -105,8 +104,9 @@ meaning to Linewright regardless of the pipeline.
 | The required label, set by `require-label` | Linewright may start work on this item | A person, Linewright               |
 
 - **`ready-for-human`.** Linewright removes `ready-for-human` from an item when
-  a run starts or resumes on it. [Ending](runs.md#ending) specifies when
-  Linewright adds `ready-for-human`.
+  a run starts or resumes on it. [Ending](runs.md#ending) and
+  [Entry limits](pipeline.md#entry-limits) specify when Linewright adds
+  `ready-for-human`.
 - **Required label.** When `require-label` is set, an event starts a run on an
   item only if the item has that label. A run without an item still starts, and
   an already-started run continues even without the label. Linewright adds the
@@ -145,9 +145,11 @@ behavior, even in comments it wrote itself. Posting a comment can start a run,
 and that run's agent then reads the comment.
 
 - **Linewright's own comments.** Linewright comments in its own words only when
-  a run fails ([Ending](runs.md#ending)). Every other comment from a run is an
-  output requested and worded by an agent ([Outputs](store.md#outputs)).
-- **Comment contents.** Linewright's failure comments mention only repository
+  a run fails ([Ending](runs.md#ending)) and when an `on` entry reaches its
+  `limit` on an item ([Entry limits](pipeline.md#entry-limits)). Every other
+  comment is an output requested and worded by an agent
+  ([Outputs](store.md#outputs)).
+- **Comment contents.** Linewright's own comments mention only repository
   concepts, omitting run IDs, hostnames and links to Linewright.
 
 ## Startup
