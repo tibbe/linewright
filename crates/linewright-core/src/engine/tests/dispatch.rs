@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::domain::{ItemKind, Openness};
+use crate::domain::Openness;
 use crate::harness::HarnessKind;
 use crate::pipeline::check_pipeline;
 use crate::store::events::{Actor, EventFacts, ItemState};
@@ -10,7 +10,7 @@ use crate::workflow_run::{AttemptConclusion, Conclusion};
 
 fn issue(labels: &[&str]) -> ItemObserved {
     ItemObserved {
-        kind: ItemKind::Issue,
+        kind: ObservedKind::Issue,
         openness: Openness::Open,
         labels: labels.iter().map(ToString::to_string).collect(),
         assignees: Vec::new(),
@@ -19,10 +19,10 @@ fn issue(labels: &[&str]) -> ItemObserved {
     }
 }
 
-/// A pull request that Linewright opened.
+/// A pull request that Linewright opened, with [`commit`] its head.
 fn pull_request() -> ItemObserved {
     ItemObserved {
-        kind: ItemKind::PullRequest,
+        kind: ObservedKind::PullRequest { head: commit() },
         author: Login::new("linewright"),
         ..issue(&[])
     }
@@ -1132,4 +1132,74 @@ fn two_events_without_an_item_for_one_entry_wait_as_one_the_newer() {
         [(at(10, 5), Why::Turn(Holder::Run(id(1))))]
     );
     assert_eq!(dispatched.wait[0].entry, Some(entry(5)));
+}
+
+/// [`PIPELINE`] with a 7th entry, which reworks a conflicted pull request.
+fn on_conflicts() -> Pipeline {
+    let conflicted = "  - event: pull_request_conflicted\n    then: rework\nstages:\n";
+    check_pipeline(Some(&PIPELINE.replacen("stages:\n", conflicted, 1))).unwrap()
+}
+
+/// A conflict seen on #8 at `when`, with `head` its head commit.
+fn conflicted(head: CommitId, when: Timestamp) -> Event {
+    Event {
+        json: EventJson::PullRequestConflicted,
+        item: Some(Number(8)),
+        schedule: None,
+        at: when,
+        facts: EventFacts {
+            state: Some(ItemState::Open),
+            base: Some("main".into()),
+            head: Some(head),
+            ..EventFacts::default()
+        },
+    }
+}
+
+#[test_log::test]
+fn a_waiting_conflict_starts_its_run_once_its_item_is_free_unless_its_head_was_replaced() {
+    let mut given = Given::new();
+    given.pipeline = on_conflicts();
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+    given.observed = observed(&[(8, pull_request())]);
+    given.new = vec![conflicted(commit(), at(10, 0))];
+
+    let held = given.dispatch();
+
+    assert_eq!(whys(&held), [(at(10, 0), Why::Held(Holder::Run(id(1))))]);
+
+    given.new = vec![];
+    given.waiting = held.wait.into_iter().map(WaitedEvent::from).collect();
+    given.runs = vec![];
+
+    assert_eq!(started(&given.dispatch()), [(Some(8), 7)], "head unchanged");
+
+    given.observed = observed(&[(
+        8,
+        ItemObserved {
+            kind: ObservedKind::PullRequest {
+                head: pushed_later(),
+            },
+            ..pull_request()
+        },
+    )]);
+
+    assert_eq!(given.dispatch(), Dispatched::default(), "head replaced");
+
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+
+    assert_eq!(
+        given.dispatch(),
+        Dispatched::default(),
+        "head replaced while the item is held"
+    );
+
+    given.waiting = vec![];
+    given.new = vec![conflicted(commit(), at(10, 0))];
+
+    assert_eq!(
+        given.dispatch(),
+        Dispatched::default(),
+        "a new event about a replaced head"
+    );
 }

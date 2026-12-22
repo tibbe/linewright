@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 
 use crate::domain::{Item, Login, Number, Timestamp};
+use crate::git::CommitId;
 use crate::store::changes::{
     BranchPush, Changes, Compared, Cursor, Happened, ItemRead, PushId, PushReads, Reviewer,
     StoreIssue, StorePull, StoreReads,
@@ -319,6 +320,9 @@ pub struct EventFacts {
     pub review_state: Option<ReviewState>,
     /// The accounts and teams that the review it asks for is asked of.
     pub reviewers: Vec<Reviewer>,
+    /// The head commit of its pull request that it reports on, for an event
+    /// about one head commit, such as a conflict.
+    pub head: Option<CommitId>,
 }
 
 impl EventFacts {
@@ -451,7 +455,10 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                             observing.now,
                             None,
                             EventJson::PullRequestConflicted,
-                            EventFacts::default(),
+                            EventFacts {
+                                head: Some(CommitId::from(conflict.head.as_str())),
+                                ..EventFacts::default()
+                            },
                         ));
                     }
                     conflicts.insert(conflict);
@@ -1869,6 +1876,16 @@ mod tests {
             [json!({"event": "pull_request_conflicted"})]
         );
         assert_eq!(back, [], "a pair seen in conflict is none again");
+        let heads: Vec<_> = [&on_head, &on_base]
+            .into_iter()
+            .flatten()
+            .map(|event| event.facts.head.as_deref())
+            .collect();
+        assert_eq!(
+            heads,
+            [Some("1111111111111111111111111111111111111111"); 2],
+            "each reports on the head commit"
+        );
     }
 
     #[test_log::test]

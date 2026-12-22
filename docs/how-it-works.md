@@ -54,7 +54,9 @@ until it ends. Most runs are about an item: an issue or a pull request.
 - **One waiting event per entry.** For each `on` entry and item, at most one
   event waits to start a run, whatever it waits for. A newer event for the
   same entry and item replaces it: two comments on an item that a run holds
-  start one run once that run ends, for the newer comment.
+  start one run once that run ends, for the newer comment. A waiting
+  `pull_request_conflicted` is dropped once its pull request's head commit
+  changes.
 - **Assignment.** Linewright assigns itself to an item for as long as a run is
   on it, beside anyone else assigned. An item assigned to Linewright has a run
   working on it, or waiting, such as for checks.

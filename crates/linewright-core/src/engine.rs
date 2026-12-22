@@ -18,8 +18,8 @@ pub use advance::{
     entry_stage, next_stage, waited, waits_for,
 };
 pub use dispatch::{
-    Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Next, Ready,
-    ScheduleKey, Start, WaitedEvent, Waits, Why, dispatch, first_entry, first_hold, holder,
+    Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Next, ObservedKind,
+    Ready, ScheduleKey, Start, WaitedEvent, Waits, Why, dispatch, first_entry, first_hold, holder,
 };
 pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};

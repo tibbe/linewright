@@ -474,7 +474,8 @@ contains `"event": "<name>"` plus the fields in the final column.
   has no item and `labels` and `authors` never match. Workflow runs from forks
   omit `branch`.
 - **`pull_request_conflicted`:** Fires at most once per `(head commit, base
-  branch commit)` pair that conflicts.
+  branch commit)` pair that conflicts. An event that waits to start a run is
+  dropped once the pull request's head commit changes.
 - **A new entry:** When an entry starts using an event that no entry used
   before, only what happens after Linewright reads the entry produces that
   event.

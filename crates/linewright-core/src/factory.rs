@@ -1412,7 +1412,7 @@ impl Pipelines {
         let (observed, start) = match item {
             ItemRead::Issue(issue) => (
                 engine::ItemObserved {
-                    kind: ItemKind::Issue,
+                    kind: engine::ObservedKind::Issue,
                     openness: item.openness(),
                     labels: issue.json.labels.clone(),
                     assignees: issue.assignees.clone(),
@@ -1425,7 +1425,9 @@ impl Pipelines {
             ),
             ItemRead::Pull(pull) => (
                 engine::ItemObserved {
-                    kind: ItemKind::PullRequest,
+                    kind: engine::ObservedKind::PullRequest {
+                        head: crate::git::CommitId::from(pull.head_commit.as_str()),
+                    },
                     openness: item.openness(),
                     labels: pull.labels.clone(),
                     assignees: pull.assignees.clone(),
@@ -1475,7 +1477,7 @@ impl Pipelines {
             if self
                 .items
                 .get(&n)
-                .is_some_and(|item| item.kind == ItemKind::PullRequest)
+                .is_some_and(|item| item.kind.item_kind() == ItemKind::PullRequest)
             {
                 continue;
             }
