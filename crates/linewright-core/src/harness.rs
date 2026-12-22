@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -461,4 +462,62 @@ pub trait Harness: Send + Sync {
         from: &SessionRef,
         prompt: &str,
     ) -> Result<Turn, SessionError>;
+}
+
+/// What a turn's agent said and its program wrote to standard error, kept as
+/// the turn runs so that a turn that times out still has a log tail.
+#[derive(Debug, Default)]
+pub struct TurnLog {
+    said: VecDeque<String>,
+    errors: String,
+}
+
+impl TurnLog {
+    /// How many of the agent's last lines, and of standard error's, a tail
+    /// holds.
+    const TAIL_LINES: usize = 30;
+
+    /// Keeps the lines of `text`, which the agent said.
+    pub fn said(&mut self, text: &str) {
+        for line in text.lines() {
+            self.said.push_back(line.to_string());
+            if self.said.len() > TurnLog::TAIL_LINES {
+                self.said.pop_front();
+            }
+        }
+    }
+
+    /// Keeps `errors`, all the program wrote to standard error.
+    pub fn wrote_errors(&mut self, errors: String) {
+        self.errors = errors;
+    }
+
+    /// All the program wrote to standard error.
+    pub fn errors(&self) -> &str {
+        &self.errors
+    }
+
+    /// The last line of standard error that is not blank, if any.
+    pub fn last_error_line(&self) -> Option<String> {
+        self.errors
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The agent's last lines, then standard error's.
+    pub fn tail(&self) -> String {
+        let errors: Vec<&str> = self.errors.trim().lines().collect();
+        self.said
+            .iter()
+            .map(String::as_str)
+            .chain(
+                errors[errors.len().saturating_sub(TurnLog::TAIL_LINES)..]
+                    .iter()
+                    .copied(),
+            )
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }

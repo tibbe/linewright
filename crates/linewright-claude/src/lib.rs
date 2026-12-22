@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -11,7 +11,7 @@ use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
     GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionRef, SessionSpec,
-    Turn, UsageLimit, Variables,
+    Turn, TurnLog, UsageLimit, Variables,
 };
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
@@ -794,42 +794,6 @@ impl<'a> Session<'a> {
     }
 }
 
-const TAIL_LINES: usize = 30;
-
-/// What a session said, kept as it streams so a timed-out session still
-/// has a log tail.
-#[derive(Default)]
-struct Log {
-    said: VecDeque<String>,
-    errors: String,
-}
-
-impl Log {
-    fn last_error_line(&self) -> Option<String> {
-        self.errors
-            .lines()
-            .map(str::trim)
-            .rfind(|line| !line.is_empty())
-            .map(str::to_string)
-    }
-
-    /// The agent's last lines, then standard error's, each at most
-    /// `TAIL_LINES`.
-    fn tail(&self) -> String {
-        let errors: Vec<&str> = self.errors.trim().lines().collect();
-        self.said
-            .iter()
-            .map(String::as_str)
-            .chain(
-                errors[errors.len().saturating_sub(TAIL_LINES)..]
-                    .iter()
-                    .copied(),
-            )
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
-
 impl ClaudeCode {
     /// A turn of `session`, with all it keeps and answers redacted. The
     /// output it keeps is redacted line by line, and the turn or error it
@@ -892,7 +856,7 @@ impl ClaudeCode {
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
-        let log = Mutex::new(Log::default());
+        let log = Mutex::new(TurnLog::default());
         let spend = Mutex::new(TurnSpend::None);
         let feed = async {
             let _ = stdin.write_all(prompt.as_bytes()).await;
@@ -969,10 +933,7 @@ impl ClaudeCode {
                         }
                         let mut log = log.lock().expect("the log's lock is not poisoned");
                         for text in assistant_text(&event) {
-                            log.said.push_back(text);
-                            if log.said.len() > TAIL_LINES {
-                                log.said.pop_front();
-                            }
+                            log.said(&text);
                         }
                     }
                     _ => {}
@@ -991,8 +952,9 @@ impl ClaudeCode {
         let read_stderr = async {
             let mut errors = String::new();
             let _ = stderr.read_to_string(&mut errors).await;
-            log.lock().expect("the log's lock is not poisoned").errors =
-                self.0.redaction.apply(&errors);
+            log.lock()
+                .expect("the log's lock is not poisoned")
+                .wrote_errors(self.0.redaction.apply(&errors));
         };
         let outcome = tokio::select! {
             biased;
@@ -1017,7 +979,7 @@ impl ClaudeCode {
         )
         .await;
         let log = log.into_inner().expect("the log's lock is not poisoned");
-        let _ = tokio::fs::write(spec.record.join("stderr.log"), &log.errors).await;
+        let _ = tokio::fs::write(spec.record.join("stderr.log"), log.errors()).await;
         let spend = spend
             .into_inner()
             .expect("the spend's lock is not poisoned");
