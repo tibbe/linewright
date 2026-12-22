@@ -13,6 +13,11 @@ Linewright is written in Rust and built with Cargo. It runs on Linux and macOS,
 either directly on a host or inside a container. `deploy/` contains Linewright's
 own deployment, which runs in Docker on Linux.
 
+The deployed server reads `.linewright/` from the default branch, and it runs an
+older build than the code beside it. Write `.linewright/` for the deployed
+build: when a change alters what a pipeline file may say, leave `.linewright/`
+as it is, and update it when that change is deployed.
+
 ## Specs
 
 The specs live in `docs/specs/`. Start with `product.md`, which describes
