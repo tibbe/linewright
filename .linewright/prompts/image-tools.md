@@ -7,10 +7,11 @@ Run one of the maintainer's automations, the one below: do what its instructions
 
 ### The automation `image-tools`
 
-Check whether the `Dockerfile` pins the newest Claude Code and gh, and file an
-issue to upgrade each one it does not.
+Check whether the Dockerfiles pin the newest Claude Code and gh, and file an
+issue to upgrade each one they do not.
 
-1. Read the pins, `CLAUDE_CODE_VERSION` and `GH_VERSION`, in the `Dockerfile`.
+1. Read the pins: `CLAUDE_CODE_VERSION` in `deploy/Dockerfile`, and
+   `GH_VERSION` in the `Dockerfile`.
 
 2. Read the newest Claude Code from its `stable` apt channel, the highest
    `Version` in the index, without the Debian revision (`-1`). The channel
@@ -33,8 +34,9 @@ issue to upgrade each one it does not.
    - An issue to upgrade the tool is open, whatever version it targets.
 
 5. Otherwise file one `ready-for-agent` issue per tool, titled "Upgrade Claude
-   Code to VERSION" or "Upgrade gh to VERSION", saying to set its pin in the
-   `Dockerfile` to VERSION, along with any checksum pinned with it. Read the
+   Code to VERSION" or "Upgrade gh to VERSION", saying to set its pin (in
+   `deploy/Dockerfile` for Claude Code, in the `Dockerfile` for gh) to VERSION,
+   along with any checksum pinned with it. Read the
    changes between the pinned version and VERSION, in Claude Code's
    `CHANGELOG.md` (https://github.com/anthropics/claude-code) or gh's release
    notes, and link them. List the ones Linewright could notice, and say to

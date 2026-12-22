@@ -7,6 +7,17 @@ private addresses, so they get the public internet but not the host, the LAN,
 or other containers. Tools that ignore `https_proxy`, or use SSH, cannot
 connect.
 
+The `linewright` image starts from the base image's `runtime` stage, which
+carries no harness, and adds Claude Code at the version `deploy/Dockerfile`
+pins, along with the tools this repository's sessions need. To run its sessions
+on Antigravity too, add Antigravity CLI to the end of `deploy/Dockerfile`, as
+the [running guide](../docs/running.md#run-it-in-a-container) shows:
+
+```dockerfile
+ENV PATH=/home/linewright/.local/bin:$PATH
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash && agy --version
+```
+
 CI builds its images from each commit on `main` and pushes them to GHCR, tagged
 `main` and `sha-` with the commit's first seven characters; a host pulls them;
 `compose.build.yaml` builds them. The agents run as uid 10001 in the group
