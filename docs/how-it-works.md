@@ -125,27 +125,33 @@ the first entry whose event and filter fit starts it.
 ## Agents and their sessions
 
 A worker is an agent as the pipeline configures it, under `workers`. An agent
-stage runs in a Claude Code session of its worker. A worker has one session per
-run, so a later stage of the same worker goes on in it, with what the earlier
-stage learned.
+stage runs in a session of its worker, on the harness its `model` names:
+Claude Code for `claude/`, or Google Antigravity's `agy` for `antigravity/`. A
+worker has one session per run, so a later stage of the same worker goes on in
+it, with what the earlier stage learned.
 
 A session works in its own clone of the repository, with the run's branch
-checked out. It ignores the Claude Code setup of the user that Linewright runs
-as: its settings, skills, plugins, MCP servers, `CLAUDE.md` and claude.ai
-connectors, and any `CLAUDE.md` above the clone. It reads what Claude Code reads
-from the repository itself, such as `AGENTS.md`, `CLAUDE.md` and `.claude/`. So
-the repository decides what a session knows. Auto-memory is always off.
+checked out. On Claude Code, it ignores the Claude Code setup of the user that
+Linewright runs as: its settings, skills, plugins, MCP servers, `CLAUDE.md` and
+claude.ai connectors, and any `CLAUDE.md` above the clone. It reads what Claude
+Code reads from the repository itself, such as `AGENTS.md`, `CLAUDE.md` and
+`.claude/`. So the repository decides what a session knows. Auto-memory is
+always off. On Antigravity, a session runs `agy` headless with every tool call
+approved and never waits for a person to review a plan; it signs in as
+[Run sessions on Google Antigravity](running.md#run-sessions-on-google-antigravity)
+describes.
 
 A session gets only the environment variables that it needs: a shell's basic
-ones, Claude Code's own, and those that the
+ones, its harness's own, and those that the
 [session settings](settings.md#session-settings) let through.
 
 A session's cost is its time, its tokens for each model and what those tokens
-cost in US dollars. The dollar cost is Claude Code's own estimate. Where Claude
-Code counts a model's tokens but gives no dollar cost, Linewright estimates it
-from a pricing catalog built into Linewright, at each vendor's standard API
-rates. A model missing from the catalog has no dollar cost. Either estimate can
-differ from what you pay, such as under a subscription.
+cost in US dollars. On Claude Code, the dollar cost is Claude Code's own
+estimate. Where the harness counts a model's tokens but gives no dollar cost,
+as Antigravity never does, Linewright estimates it from a pricing catalog built
+into Linewright, at each vendor's standard API rates. A model missing from the
+catalog has no dollar cost. Either estimate can differ from what you pay, such
+as under a subscription.
 
 ## The environment
 

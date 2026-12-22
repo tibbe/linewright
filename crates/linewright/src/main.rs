@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use linewright::COMMIT;
+use linewright_antigravity::Antigravity;
 use linewright_claude::ClaudeCode;
 use linewright_core::cli::{self, Systems};
 use linewright_core::domain::Repo;
@@ -23,12 +24,14 @@ impl Systems for Real {
 
     fn program(&self, kind: HarnessKind) -> Program {
         match kind {
+            HarnessKind::Antigravity => linewright_antigravity::PROGRAM,
             HarnessKind::Claude => linewright_claude::PROGRAM,
         }
     }
 
     fn harness(&self, kind: HarnessKind, settings: HarnessSettings) -> Arc<dyn Harness> {
         match kind {
+            HarnessKind::Antigravity => Arc::new(Antigravity(settings)),
             HarnessKind::Claude => Arc::new(ClaudeCode(settings)),
         }
     }

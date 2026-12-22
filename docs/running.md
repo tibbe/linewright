@@ -8,9 +8,12 @@ variable, see [Settings](settings.md).
 
 ## Install and start Linewright
 
-1. Install `git` (2.45 or later), `bash`, [Claude Code](https://code.claude.com)
-   (`claude`), and your project's build toolchain on `PATH`. Agent sessions
-   always run commands in `bash`, regardless of your login shell.
+1. Install `git` (2.45 or later), `bash`, the harness your sessions run on
+   ([Claude Code](https://code.claude.com)'s `claude`, or Google Antigravity's
+   `agy`, see
+   [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity)),
+   and your project's build toolchain on `PATH`. Agent sessions always run
+   commands in `bash`, regardless of your login shell.
 2. Create a dedicated GitHub user account for Linewright with write access to
    your repository, and generate a personal access token for that account.
 3. Install `lw` from the
@@ -66,13 +69,59 @@ max-runs: 2
 
 - **Model selection:** `model` is required for `lw serve`, as `HARNESS/MODEL`:
   the harness that runs the session, then the model it runs, such as
-  `claude/opus`. The only harness is `claude`, Claude Code. Individual workers
+  `claude/opus`. The harnesses are `claude`, Claude Code, and `antigravity`,
+  Google Antigravity's `agy`. Individual workers
   can override `model`, `effort`, or `session-timeout` under `workers` in
   `.linewright/pipeline.yaml`.
 - **Repository defaults:** A repository can set pipeline-wide session settings,
   `setup`, and `maintenance` in `.linewright/config.yaml` on its default branch.
 - **Benchmark scorers:** Configure scorer sessions under `scorer` in
   `linewright.yaml`.
+
+## Run sessions on Google Antigravity
+
+Linewright runs a session on Google Antigravity when its model starts with
+`antigravity/`. It runs Antigravity CLI's `agy` unmodified, in headless mode,
+and never updates it.
+
+1. Install [Antigravity CLI](https://antigravity.google/docs/cli) so that `agy`
+   is on `PATH` for the user that runs `lw serve`.
+2. Give sessions one way to sign in. Linewright uses the first that a session's
+   environment makes available:
+
+   | Way | What to set where `lw serve` runs |
+   | --- | --- |
+   | Google Cloud Application Default Credentials | `AGY_ADC_AUTH=true` after `gcloud auth application-default login --project PROJECT`, and optionally `GOOGLE_CLOUD_QUOTA_PROJECT` and `GOOGLE_CLOUD_LOCATION` |
+   | The Gemini API | `GEMINI_API_KEY`, and optionally `GOOGLE_GEMINI_BASE_URL` for another Gemini-compatible endpoint |
+   | The host's Antigravity login | Neither of the above: sign in once with `agy login` as the user that runs `lw serve`, and keep its keyring reachable through `DBUS_SESSION_BUS_ADDRESS` |
+
+   Sessions receive these without `session-pass-env`. Linewright treats
+   `GEMINI_API_KEY` as a secret and redacts it.
+3. Choose the model, as a slug that `agy models` lists after `antigravity/`.
+   Set it for the whole pipeline in `linewright.yaml`, or for one worker in
+   `.linewright/pipeline.yaml`:
+
+   ```yaml
+   workers:
+     implementer:
+       model: antigravity/gemini-4-neon
+       effort: high
+   ```
+
+   Linewright passes `effort` as `--effort`, moved to the nearest level the
+   model offers. An Orchestrator model, such as
+   `antigravity/gemini-pro-orchestrator`, takes no effort, so its sessions
+   get none and record none.
+
+Linewright prices Antigravity sessions from its own price list, since `agy`
+reports tokens but no cost. When Antigravity ends a session's turn for its
+usage limit, the session waits for the reset time that Antigravity states, and
+the hold keeps back only runs whose next session runs on Antigravity. A turn
+ended for the usage limit without a reset time fails.
+
+Antigravity has no headless way to copy a conversation. A trial that continues
+a recorded Antigravity session starts a new conversation and gives it the
+recorded session's prompts and answers first.
 
 ## Run it in a container
 
@@ -129,7 +178,10 @@ fine-grained token, a session reads a failed check's log with
 
 Sessions automatically receive standard shell variables (`PATH`, `HOME`,
 locale, XDG paths), proxy and TLS certificate variables, and their harness's
-own variables: `ANTHROPIC_*` / `CLAUDE_*` for Claude Code. The setup command
+own variables: `ANTHROPIC_*` / `CLAUDE_*` for Claude Code, and `AGY_*`,
+`GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`GOOGLE_CLOUD_*` and `DBUS_SESSION_BUS_ADDRESS` for Antigravity. A session
+receives only its own harness's variables. The setup command
 belongs to no harness and receives no harness variables. To expose any other
 host variable to agent sessions:
 

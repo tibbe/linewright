@@ -798,7 +798,7 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         (
             "model: codex/gpt\n",
             "the setting `model` specifies the harness `codex`, which is not a harness: the \
-             harnesses are `claude`"
+             harnesses are `antigravity` and `claude`"
                 .to_string(),
         ),
     ] {

@@ -5,8 +5,9 @@ coding agents turn it into working software.
 
 A pipeline, one file in your repository, lists the steps that its work goes
 through. An event on GitHub, such as a label on an issue or a merged change to
-the spec, starts a run of it. [Claude Code](https://code.claude.com) agents do
-the work of each stage until a pull request is ready for you.
+the spec, starts a run of it. [Claude Code](https://code.claude.com) or
+[Google Antigravity](https://antigravity.google) agents do the work of each
+stage until a pull request is ready for you.
 
 ## How it works
 
