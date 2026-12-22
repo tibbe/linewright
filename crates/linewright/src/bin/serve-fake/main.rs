@@ -26,12 +26,14 @@
 //! that no run starts or goes on, and the seed has a failed run on a ticket
 //! of its own, so that a resume of it waits for its place, or for any hold
 //! in force that keeps a run from going on, such as the environment's of
-//! `SERVE_FAKE_TWO_NOTICES`.
+//! `SERVE_FAKE_TWO_NOTICES`. With `SERVE_FAKE_ANTIGRAVITY` set, the seed's
+//! splitter runs its sessions on Antigravity, through `fake-agy` playing the
+//! seed's scenario for it.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
 //!
-//! It runs `lw` and `fake-claude` from beside itself, as
+//! It runs `lw`, `fake-claude` and `fake-agy` from beside itself, as
 //! `cargo build --package linewright --features fake-claude` leaves them.
 
 mod seed;
@@ -43,6 +45,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use linewright::COMMIT;
+use linewright_antigravity::Antigravity;
 use linewright_claude::{ClaudeCode, PROGRAM};
 use linewright_core::access::providers::fake::{FakeGitHub, FakeGoogle};
 use linewright_core::access::providers::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
@@ -50,7 +53,7 @@ use linewright_core::clock::{Clock, RunningFrom, SystemClock};
 use linewright_core::config::{Config, Settings};
 use linewright_core::database::UpgradeSettings;
 use linewright_core::factory::{Factory, SessionToken};
-use linewright_core::harness::{Harness, Harnesses, Program, Programs};
+use linewright_core::harness::{Harness, HarnessKind, Harnesses, Program, Programs};
 use linewright_core::serving::{self, Starting};
 use linewright_core::store::local::LocalStore;
 use linewright_core::winding_up::WindingUp;
@@ -81,6 +84,7 @@ async fn serve() -> Result<()> {
     let clock: Arc<dyn Clock> =
         Arc::new(RunningFrom::new(Arc::new(SystemClock), seed::started_at()));
     let agent: &'static str = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?.leak();
+    let agy: &'static str = fake_agy(dir, &beside.join("fake-agy"))?.leak();
     let front = tls::Front::bind().await?;
     let url = front.url()?;
     let google = FakeGoogle::serve(seed::google_accounts(), clock.clone()).await?;
@@ -130,6 +134,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(RESUMED).is_some() {
         seed::failed_run(&store, &config.work_dir.join(seed::REPO)).await?;
     }
+    if std::env::var_os(ANTIGRAVITY).is_some() {
+        seed::split_on_antigravity(&store).await?;
+    }
     if std::env::var_os(COSTS).is_some() {
         seed::costed_runs(&config.work_dir.join(seed::REPO)).await?;
     }
@@ -149,9 +156,15 @@ async fn serve() -> Result<()> {
         |ends, database, ui_address| async move {
             let ui_address = ui_address.context("serve-fake serves the web UI")?;
             tokio::spawn(front.forward(ui_address));
-            let programs = Programs::new(|_| Program {
-                name: agent,
-                ..PROGRAM
+            let programs = Programs::new(|kind| match kind {
+                HarnessKind::Antigravity => Program {
+                    name: agy,
+                    ..linewright_antigravity::PROGRAM
+                },
+                HarnessKind::Claude => Program {
+                    name: agent,
+                    ..PROGRAM
+                },
             });
             let starting = Starting::new(config, programs, COMMIT, || {
                 Ok(SessionToken::Separate("serve-fake".into()))
@@ -160,7 +173,10 @@ async fn serve() -> Result<()> {
             seed::people(&database).await?;
             let harnesses = Harnesses::new(|kind| {
                 let settings = starting.harness(kind, beside.join("lw"), clock.clone());
-                Arc::new(ClaudeCode(settings)) as Arc<dyn Harness>
+                match kind {
+                    HarnessKind::Antigravity => Arc::new(Antigravity(settings)) as Arc<dyn Harness>,
+                    HarnessKind::Claude => Arc::new(ClaudeCode(settings)) as Arc<dyn Harness>,
+                }
             });
             let factory_config = starting.factory_config(
                 config,
@@ -212,6 +228,24 @@ fn fake_agent(dir: &Path, fake_claude: &Path, clock: &dyn Clock) -> Result<Strin
         .into_string()
         .map_err(|path| anyhow::anyhow!("{} is not UTF-8", PathBuf::from(path).display()))
 }
+
+/// `fake-agy` as `dir/agy`, with the seed's scenario beside it.
+fn fake_agy(dir: &Path, fake_agy: &Path) -> Result<String> {
+    let program = dir.join("agy");
+    std::os::unix::fs::symlink(fake_agy, &program)?;
+    std::fs::write(
+        dir.join("agy.json"),
+        serde_json::to_string(&seed::agy_scenario())?,
+    )?;
+    program
+        .into_os_string()
+        .into_string()
+        .map_err(|path| anyhow::anyhow!("{} is not UTF-8", PathBuf::from(path).display()))
+}
+
+/// The variable that, set, has the seed's splitter run its sessions on
+/// Antigravity, through `fake-agy`.
+const ANTIGRAVITY: &str = "SERVE_FAKE_ANTIGRAVITY";
 
 /// The variable that names the work directory to keep.
 const WORK_DIR: &str = "SERVE_FAKE_WORK_DIR";
