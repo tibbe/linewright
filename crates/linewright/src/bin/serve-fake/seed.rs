@@ -165,6 +165,158 @@ pub async fn break_settings(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// Has the seed's splitter run its sessions on Antigravity's
+/// `gemini-4-neon`, so that the seed's run has a session on each harness.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub async fn split_on_antigravity(store: &LocalStore) -> Result<()> {
+    let splitter = "    session-env: { FAKE_CLAUDE_STAGE: split }\n";
+    anyhow::ensure!(
+        PIPELINE.contains(splitter),
+        "the seed's pipeline names no splitter"
+    );
+    let pipeline = PIPELINE.replace(
+        splitter,
+        &format!("    model: antigravity/gemini-4-neon\n{splitter}"),
+    );
+    store
+        .commit(
+            MAINTAINER,
+            DEFAULT_BRANCH,
+            &[(".linewright/pipeline.yaml", &pipeline)],
+            "Split on Antigravity",
+        )
+        .await?;
+    Ok(())
+}
+
+/// What the fake `agy` does on the splitter's turns: reads, runs a command
+/// that fails and one that passes, writes a file, has a sub-agent review the
+/// pieces, then answers as `splitting` does.
+pub fn agy_scenario() -> linewright_core::fake_agy::scenario::Scenario {
+    use linewright_core::fake_agy::scenario::{CONVERSATION, Scenario, Step};
+    let step = |conversation: &str, index: u64, state: &str, rest: Value| {
+        let mut update = json!({
+            "conversation_id": conversation, "step_index": index, "state": state,
+        });
+        for (key, value) in rest.as_object().into_iter().flatten() {
+            update[key] = value.clone();
+        }
+        json!({"event": "step_update", "step_update": update})
+    };
+    let tool = |conversation: &str, index: u64, name: &str, parameters: Value, output: &str| {
+        step(
+            conversation,
+            index,
+            "DONE",
+            json!({"step_type": "tool", "tool_name": name, "tool_info": {
+                "name": name, "parameters": parameters, "output": output,
+            }}),
+        )
+    };
+    let said = |conversation: &str, index: u64, text: &str| {
+        step(
+            conversation,
+            index,
+            "DONE",
+            json!({"step_type": "agent_response", "text_delta": text, "usage": {
+                "input_tokens": 41_000, "output_tokens": 2_300, "thinking_tokens": 1_900,
+                "cache_read_tokens": 120_000, "total_tokens": 43_300,
+            }}),
+        )
+    };
+    let reviewer = json!({"subagents": [{
+        "type_name": "reviewer", "role": "Check that the pieces do not overlap",
+        "conversation_id": "review-1", "log_uri": "file:///review-1", "workspace_uris": [],
+    }]});
+    let work = vec![
+        said(CONVERSATION, 1, "Two pieces: the figure, then its place."),
+        tool(
+            CONVERSATION,
+            2,
+            "view_file",
+            json!({"AbsolutePath": "src/heading.rs"}),
+            "fn heading() {}\n",
+        ),
+        tool(
+            CONVERSATION,
+            3,
+            "grep_search",
+            json!({"Query": "duration", "SearchPath": "src"}),
+            "src/heading.rs:1",
+        ),
+        tool(
+            CONVERSATION,
+            4,
+            "run_command",
+            json!({"CommandLine": "cargo test heading"}),
+            "Command exited with code 101\nerror: no test named heading\n",
+        ),
+        tool(
+            CONVERSATION,
+            5,
+            "run_command",
+            json!({"CommandLine": "cargo test"}),
+            "running 12 tests\ntest result: ok. 12 passed\n",
+        ),
+        tool(
+            CONVERSATION,
+            6,
+            "write_to_file",
+            json!({"TargetFile": "notes/split.md", "CodeContent": "1. The figure\n2. Its place\n"}),
+            "",
+        ),
+        step(
+            CONVERSATION,
+            7,
+            "ACTIVE",
+            json!({"step_type": "tool", "tool_name": "invoke_subagent", "subagent_info": reviewer}),
+        ),
+        tool(
+            "review-1",
+            0,
+            "view_file",
+            json!({"AbsolutePath": "notes/split.md"}),
+            "1. The figure\n2. Its place\n",
+        ),
+        said("review-1", 1, "The pieces do not overlap."),
+        step(
+            CONVERSATION,
+            7,
+            "DONE",
+            json!({"step_type": "tool", "tool_name": "invoke_subagent", "duration_seconds": 4.2, "subagent_info": reviewer}),
+        ),
+        tool(
+            CONVERSATION,
+            8,
+            "read_url_content",
+            json!({"Url": "https://docs.example.com/headings"}),
+            "Headings show a session's start.",
+        ),
+    ];
+    let mut steps = vec![Step::Init];
+    for event in work {
+        steps.push(Step::Sleep(BRISK_MILLIS));
+        steps.push(Step::Stream(vec![event]));
+    }
+    steps.push(Step::Answer {
+        result: json!({
+            "outcome": "split",
+            "outputs": [
+                {"type": "create_issue", "temporary_id": "lw_figure", "title": "Work out a session's duration", "body": "From its start to its end."},
+                {"type": "create_issue", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": "lw_figure"},
+            ],
+        }),
+        usage: linewright_core::fake_agy::scenario::answered_usage(),
+    });
+    Scenario {
+        stages: std::collections::BTreeMap::from([("split".into(), steps)]),
+        ..Scenario::default()
+    }
+}
+
 /// Gives the default branch a setup command that runs until `setup.timeout`,
 /// in place of the seed's, and a pipeline file with a problem, so that the
 /// notice of the environment and that of the file show together.
