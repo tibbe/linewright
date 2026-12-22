@@ -37,7 +37,9 @@ use crate::pipeline::{
     self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor,
 };
 use crate::repo_files::{self, RepoLayer};
-use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
+use crate::run::{
+    self, Driven, Drove, EarlierSessions, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping,
+};
 use crate::runs::{
     AfterFailing, AtStart, Begin, Closing, InFlight, Query, RunId, Runs, Standing, StartedBy,
     StartedItem,
@@ -460,6 +462,7 @@ impl Factory {
             required_label: config.require_label.clone(),
             sessions_dir: config.work_dir.join(crate::runs::SESSIONS),
             records_input: true,
+            earlier: EarlierSessions::none(),
             trial: None,
         };
         let schedules = runs.schedules().await?;

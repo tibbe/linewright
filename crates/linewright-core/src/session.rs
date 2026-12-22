@@ -28,6 +28,10 @@ use crate::transcript::{self, MaintenanceStatus};
 use crate::usage_limit::{Deadline, UsageLimitWaits, Waits};
 use crate::work_settings::{Effort, Maintenance, MaintenanceCommand, SessionSettings};
 
+mod origin;
+
+pub use origin::{Earlier, EarlierFrom, FreshReason, SessionOrigin, Staleness, origin};
+
 /// The parts every session shares, whatever it is for.
 pub(crate) struct Sessions {
     /// Fetched from and cloned.
