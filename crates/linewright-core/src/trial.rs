@@ -31,7 +31,7 @@ use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harnesses};
 use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger};
 use crate::repo_files::{self, RepoLayer};
-use crate::run::{self, Driven, Shell, Stop, Stopping, Trialled};
+use crate::run::{self, Driven, EarlierSessions, Shell, Stop, Stopping, Trialled};
 use crate::runs::files::RunFiles;
 use crate::runs::{
     AtStart, Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StageVisits,
@@ -39,7 +39,7 @@ use crate::runs::{
 };
 
 use crate::domain::{Number, Timestamp};
-use crate::session::{Cancellation, Sessions};
+use crate::session::{Cancellation, Earlier, EarlierFrom, Sessions, Staleness};
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::filters::{EventName, Facts, ItemFacts};
 use crate::store::json::EventJson;
@@ -1001,12 +1001,16 @@ async fn run_in(
         .await
         .context("opening the record of the trial's run")?;
     let runs = Runs::new(database);
-    let mut sessions = BTreeMap::new();
+    let mut earlier = BTreeMap::new();
     for (worker, transcript) in task.sessions() {
         let copy = own.path.join(format!("session-{worker}.jsonl"));
         std::fs::copy(transcript, &copy)
             .with_context(|| format!("copying the task's session of {worker}"))?;
-        sessions.insert(worker.clone(), copy);
+        let recorded = Earlier {
+            from: EarlierFrom::Task,
+            record: copy,
+        };
+        earlier.insert(worker.clone(), recorded);
     }
     let shell = Arc::new(Shell {
         sessions: setting.sessions(
@@ -1025,9 +1029,12 @@ async fn run_in(
         required_label: config.require_label.clone(),
         sessions_dir: out.path().join(RUN_SESSIONS),
         records_input: false,
+        earlier: EarlierSessions {
+            by_worker: earlier,
+            staleness: Staleness::Never,
+        },
         trial: Some(Trialled {
             only: start.start.only(),
-            sessions,
             configuration: configuration.map(|c| c.settings().clone()),
         }),
     });

@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use crate::attachments;
 use crate::checks::CommitChecks;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
-use crate::domain::{Item, Number, label};
+use crate::domain::{Item, Number, Timestamp, label};
 use crate::engine::{
     self, Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState,
     advance,
@@ -39,8 +39,9 @@ use crate::runs::{
     SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
-    self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
-    infra, lock_set_whole, retries_infrastructure_failure,
+    self, Cancellation, Earlier, Ended, Failure, LogTail, RecordsSessions, SessionCtx,
+    SessionOrigin, Sessions, Staleness, Workspace, infra, lock_set_whole,
+    retries_infrastructure_failure,
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
 use crate::store::changes::{ItemRead, StorePull};
@@ -70,8 +71,35 @@ pub(crate) struct Shell {
     /// Whether each run records what it is given, at its start and as each
     /// of its agent stages starts.
     pub records_input: bool,
+    pub earlier: EarlierSessions,
     /// In a trial, what its run does beside what a run of `serve` does.
     pub trial: Option<Trialled>,
+}
+
+/// The earlier session of each worker that a session of the worker in a
+/// run may continue, where the run has no session of the worker to go on
+/// in, and how long after it last worked it may.
+#[derive(Clone, Debug)]
+pub(crate) struct EarlierSessions {
+    pub by_worker: BTreeMap<WorkerName, Earlier>,
+    pub staleness: Staleness,
+}
+
+impl EarlierSessions {
+    /// None, so that every session starts fresh.
+    pub fn none() -> EarlierSessions {
+        EarlierSessions {
+            by_worker: BTreeMap::new(),
+            staleness: Staleness::of_runs(),
+        }
+    }
+
+    /// Where a session of `worker` in a run that has none of the worker's
+    /// to go on in, on `harness` and starting at `now`, starts from.
+    fn origin(&self, worker: &WorkerName, harness: HarnessKind, now: Timestamp) -> SessionOrigin {
+        let earlier = self.by_worker.get(worker).cloned();
+        session::origin(earlier, harness, self.staleness, now)
+    }
 }
 
 /// What a trial's run does beside what a run of `serve` does.
@@ -80,9 +108,6 @@ pub(crate) struct Trialled {
     /// The one agent stage that it does, after whose result's outputs it is
     /// done, where it does one.
     pub only: Option<StageName>,
-    /// The copy of the transcript of each session that a worker goes on in,
-    /// by the worker, where the task holds one.
-    pub sessions: BTreeMap<WorkerName, PathBuf>,
     /// The settings of its configuration, over the workers'.
     pub configuration: Option<Partial>,
 }
@@ -91,12 +116,6 @@ impl Trialled {
     /// Whether `stage` is the one agent stage that the run does.
     fn only_at(&self, stage: &StageName) -> bool {
         self.only.as_ref() == Some(stage)
-    }
-
-    /// The copy of the transcript of the session that `worker` goes on in,
-    /// where the task holds one.
-    fn copy_of(&self, worker: &WorkerName) -> Option<&PathBuf> {
-        self.sessions.get(worker)
     }
 }
 
@@ -964,11 +983,14 @@ impl Run<'_> {
             .given(&resolved.session_env, resolved.model.value.harness());
         let settings = resolved.settings(given);
         let had = self.shell.runs.session(self.id(), worker).await?;
-        let copied = self.copy_of(stage.worker()).is_some();
-        let before = match (&had, copied) {
+        let origin =
+            self.shell
+                .earlier
+                .origin(stage.worker(), settings.model.value.harness(), self.now());
+        let before = match (&had, &origin) {
             (Some(had), _) => SessionBefore::GoesOn(&had.session.cost),
-            (None, true) => SessionBefore::Copy,
-            (None, false) => SessionBefore::New,
+            (None, SessionOrigin::Continues(_)) => SessionBefore::Copy,
+            (None, SessionOrigin::Fresh(_)) => SessionBefore::New,
         };
         let stage_spend = Arc::new(Mutex::new(StageSpend::new(before, kept_cost.as_ref())));
         let mut retries = 0;
@@ -993,6 +1015,7 @@ impl Run<'_> {
                         visit,
                     },
                     earlier.map(|numbered| numbered.session),
+                    &origin,
                     &records,
                 )
                 .await;
@@ -1089,13 +1112,14 @@ impl Run<'_> {
             .apply(&format!("{error:#}"))
     }
 
-    /// The worker's session at the stage `at`: started, or gone on in where
-    /// `earlier` holds it, until a result of the stage's contract is
-    /// accepted and its outputs are made, or it fails.
+    /// The worker's session at the stage `at`: gone on in where `earlier`
+    /// holds it, or else started from `origin`, until a result of the
+    /// stage's contract is accepted and its outputs are made, or it fails.
     async fn converse(
         &mut self,
         at: &StageAt<'_>,
         earlier: Option<WorkerSession>,
+        origin: &SessionOrigin,
         records: &StageRecords,
     ) -> Result<Conversed, Failure> {
         let StageAt {
@@ -1171,15 +1195,14 @@ impl Run<'_> {
                 contract.schema(),
             )
         });
-        let forked = self.copy_of(stage.worker()).cloned();
-        let mut next = match (&earlier, forked) {
+        let mut next = match (&earlier, origin) {
             (Some(_), _) => NextTurn::Prompt {
                 session: SessionRef::Id(session_id.clone()),
             },
-            (None, Some(copy)) => NextTurn::Prompt {
-                session: SessionRef::Record(copy),
+            (None, SessionOrigin::Continues(continued)) => NextTurn::Prompt {
+                session: SessionRef::Record(continued.record.clone()),
             },
-            (None, None) => NextTurn::Start,
+            (None, SessionOrigin::Fresh(_)) => NextTurn::Start,
         };
         let mut send_backs = session::SendBacks::new(sessions.result_retries);
         let conversed = loop {
@@ -1278,15 +1301,6 @@ impl Run<'_> {
             .trial
             .as_ref()
             .is_some_and(|trial| trial.only_at(stage))
-    }
-
-    /// In a trial, the copy of the transcript of the session that `worker`
-    /// goes on in, where the task holds one.
-    fn copy_of(&self, worker: &WorkerName) -> Option<&PathBuf> {
-        self.shell
-            .trial
-            .as_ref()
-            .and_then(|trial| trial.copy_of(worker))
     }
 
     /// What the run holds, as the store shows it now, with the checks on

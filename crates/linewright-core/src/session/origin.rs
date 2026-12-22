@@ -1,0 +1,328 @@
+//! Where a worker's session starts from: a copy of an earlier session, or
+//! fresh.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use chrono::TimeDelta;
+
+use crate::domain::Timestamp;
+use crate::harness::HarnessKind;
+use crate::runs::RunId;
+
+/// Where a worker's session starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionOrigin {
+    /// A copy of the earlier session, from where it ended.
+    Continues(Earlier),
+    /// No earlier context, for the reason where one is recorded.
+    Fresh(Option<FreshReason>),
+}
+
+/// A worker's earlier session that its new session may continue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    pub from: EarlierFrom,
+    /// The record of the session's transcript, as
+    /// [`SessionRef::Record`](crate::harness::SessionRef::Record) takes it.
+    pub record: PathBuf,
+}
+
+/// What holds an earlier session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EarlierFrom {
+    /// The session of an earlier run on the item.
+    Run {
+        run: RunId,
+        harness: HarnessKind,
+        last_worked: Timestamp,
+    },
+    /// A recorded session of a trial's task, whose harness and age the
+    /// task does not keep.
+    Task,
+}
+
+/// Why a session that had an earlier session started fresh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FreshReason {
+    /// The earlier session, of `run`, ran on `harness`, which is not the
+    /// new session's.
+    OtherHarness { run: RunId, harness: HarnessKind },
+    /// The earlier session, of `run`, last worked longer than `after`
+    /// before.
+    Stale { run: RunId, after: TimeDelta },
+    /// The harness could not continue the earlier session, of `run`.
+    CannotContinue { run: RunId, error: String },
+}
+
+/// The reason, in words, naming the earlier session by its run.
+impl fmt::Display for FreshReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FreshReason::OtherHarness { run, harness } => {
+                write!(f, "the session of run {run} ran on {harness}")
+            }
+            FreshReason::Stale { run, after } => write!(
+                f,
+                "the session of run {run} last worked more than {} days ago",
+                after.num_days()
+            ),
+            FreshReason::CannotContinue { run, error } => {
+                write!(
+                    f,
+                    "the session of run {run} could not be continued: {error}"
+                )
+            }
+        }
+    }
+}
+
+/// How long after it last worked an earlier session may still be continued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Staleness {
+    /// Up to this long, but not beyond.
+    After(TimeDelta),
+    /// Whatever its age.
+    Never,
+}
+
+impl Staleness {
+    /// How long a run's session continues an earlier one after that one
+    /// last worked: 14 days.
+    pub fn of_runs() -> Staleness {
+        Staleness::After(TimeDelta::days(14))
+    }
+}
+
+/// Where a session on `harness` that starts at `now` starts from, given the
+/// worker's `earlier` session, if it has one, and how long that session
+/// stays fresh enough to continue.
+///
+/// Never gives [`FreshReason::CannotContinue`]: only the harness, asked to
+/// continue, knows that.
+pub fn origin(
+    earlier: Option<Earlier>,
+    harness: HarnessKind,
+    staleness: Staleness,
+    now: Timestamp,
+) -> SessionOrigin {
+    let Some(earlier) = earlier else {
+        return SessionOrigin::Fresh(None);
+    };
+    if let EarlierFrom::Run {
+        run,
+        harness: had,
+        last_worked,
+    } = earlier.from
+    {
+        if had != harness {
+            return SessionOrigin::Fresh(Some(FreshReason::OtherHarness { run, harness: had }));
+        }
+        if let Staleness::After(after) = staleness
+            && now - last_worked > after
+        {
+            return SessionOrigin::Fresh(Some(FreshReason::Stale { run, after }));
+        }
+    }
+    SessionOrigin::Continues(earlier)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone as _, Utc};
+
+    use super::*;
+
+    fn now() -> Timestamp {
+        Utc.with_ymd_and_hms(2026, 12, 22, 12, 0, 0).unwrap()
+    }
+
+    fn run(n: u64) -> RunId {
+        RunId::new(n).unwrap()
+    }
+
+    fn of_run(n: u64, harness: HarnessKind, last_worked: Timestamp) -> Earlier {
+        Earlier {
+            from: EarlierFrom::Run {
+                run: run(n),
+                harness,
+                last_worked,
+            },
+            record: PathBuf::from(format!("/sessions/{n}/implement-1/transcript.jsonl")),
+        }
+    }
+
+    fn from_task() -> Earlier {
+        Earlier {
+            from: EarlierFrom::Task,
+            record: PathBuf::from("/trial/session-implement.jsonl"),
+        }
+    }
+
+    #[test_log::test]
+    fn a_worker_without_an_earlier_session_starts_fresh_with_no_reason() {
+        assert_eq!(
+            origin(None, HarnessKind::Claude, Staleness::of_runs(), now()),
+            SessionOrigin::Fresh(None),
+        );
+    }
+
+    #[test_log::test]
+    fn a_session_continues_an_earlier_one_on_its_harness_that_worked_recently() {
+        let earlier = of_run(7, HarnessKind::Claude, now() - TimeDelta::days(3));
+        assert_eq!(
+            origin(
+                Some(earlier.clone()),
+                HarnessKind::Claude,
+                Staleness::of_runs(),
+                now()
+            ),
+            SessionOrigin::Continues(earlier),
+        );
+    }
+
+    #[test_log::test]
+    fn an_earlier_session_on_another_harness_starts_the_session_fresh() {
+        let earlier = of_run(7, HarnessKind::Antigravity, now() - TimeDelta::days(3));
+        let origin = origin(
+            Some(earlier),
+            HarnessKind::Claude,
+            Staleness::of_runs(),
+            now(),
+        );
+        assert_eq!(
+            origin,
+            SessionOrigin::Fresh(Some(FreshReason::OtherHarness {
+                run: run(7),
+                harness: HarnessKind::Antigravity,
+            })),
+        );
+        let SessionOrigin::Fresh(Some(reason)) = origin else {
+            unreachable!()
+        };
+        assert_eq!(
+            reason.to_string(),
+            "the session of run 7 ran on antigravity"
+        );
+    }
+
+    #[test_log::test]
+    fn another_harness_is_the_reason_even_for_a_stale_session() {
+        let earlier = of_run(7, HarnessKind::Antigravity, now() - TimeDelta::days(30));
+        assert_eq!(
+            origin(
+                Some(earlier),
+                HarnessKind::Claude,
+                Staleness::of_runs(),
+                now()
+            ),
+            SessionOrigin::Fresh(Some(FreshReason::OtherHarness {
+                run: run(7),
+                harness: HarnessKind::Antigravity,
+            })),
+        );
+    }
+
+    #[test_log::test]
+    fn an_earlier_session_that_last_worked_more_than_14_days_ago_starts_the_session_fresh() {
+        let earlier = of_run(
+            9,
+            HarnessKind::Claude,
+            now() - TimeDelta::days(14) - TimeDelta::seconds(1),
+        );
+        let origin = origin(
+            Some(earlier),
+            HarnessKind::Claude,
+            Staleness::of_runs(),
+            now(),
+        );
+        assert_eq!(
+            origin,
+            SessionOrigin::Fresh(Some(FreshReason::Stale {
+                run: run(9),
+                after: TimeDelta::days(14),
+            })),
+        );
+        let SessionOrigin::Fresh(Some(reason)) = origin else {
+            unreachable!()
+        };
+        assert_eq!(
+            reason.to_string(),
+            "the session of run 9 last worked more than 14 days ago"
+        );
+    }
+
+    #[test_log::test]
+    fn an_earlier_session_that_last_worked_14_days_ago_is_continued() {
+        let earlier = of_run(9, HarnessKind::Claude, now() - TimeDelta::days(14));
+        assert_eq!(
+            origin(
+                Some(earlier.clone()),
+                HarnessKind::Claude,
+                Staleness::of_runs(),
+                now()
+            ),
+            SessionOrigin::Continues(earlier),
+        );
+    }
+
+    #[test_log::test]
+    fn a_session_that_never_goes_stale_is_continued_at_any_age() {
+        let earlier = of_run(9, HarnessKind::Claude, now() - TimeDelta::days(400));
+        assert_eq!(
+            origin(
+                Some(earlier.clone()),
+                HarnessKind::Claude,
+                Staleness::Never,
+                now()
+            ),
+            SessionOrigin::Continues(earlier),
+        );
+    }
+
+    #[test_log::test]
+    fn a_task_s_recorded_session_is_continued_on_any_harness() {
+        for harness in HarnessKind::ALL {
+            assert_eq!(
+                origin(Some(from_task()), harness, Staleness::Never, now()),
+                SessionOrigin::Continues(from_task()),
+                "{harness}",
+            );
+        }
+    }
+
+    #[test_log::test]
+    fn a_task_s_recorded_session_is_continued_whatever_staleness_it_is_given() {
+        for staleness in [Staleness::of_runs(), Staleness::After(TimeDelta::zero())] {
+            assert_eq!(
+                origin(Some(from_task()), HarnessKind::Claude, staleness, now()),
+                SessionOrigin::Continues(from_task()),
+                "{staleness:?}",
+            );
+        }
+    }
+
+    #[test_log::test]
+    fn another_harness_starts_the_session_fresh_even_when_it_never_goes_stale() {
+        let earlier = of_run(7, HarnessKind::Antigravity, now());
+        assert_eq!(
+            origin(Some(earlier), HarnessKind::Claude, Staleness::Never, now()),
+            SessionOrigin::Fresh(Some(FreshReason::OtherHarness {
+                run: run(7),
+                harness: HarnessKind::Antigravity,
+            })),
+        );
+    }
+
+    #[test_log::test]
+    fn a_reason_that_the_harness_could_not_continue_names_its_error() {
+        let reason = FreshReason::CannotContinue {
+            run: run(12),
+            error: "No conversation found".to_string(),
+        };
+        assert_eq!(
+            reason.to_string(),
+            "the session of run 12 could not be continued: No conversation found"
+        );
+    }
+}
