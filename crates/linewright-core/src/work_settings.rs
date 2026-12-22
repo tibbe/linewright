@@ -44,6 +44,19 @@ impl Effort {
         Effort::Max,
     ];
 
+    /// The level of `levels` nearest it, the lower of two as near: `None`
+    /// when `levels` is empty.
+    pub fn nearest(self, levels: &[Effort]) -> Option<Effort> {
+        levels
+            .iter()
+            .copied()
+            .min_by_key(|level| (self.rank().abs_diff(level.rank()), level.rank()))
+    }
+
+    fn rank(self) -> usize {
+        self as usize
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Effort::Low => "low",

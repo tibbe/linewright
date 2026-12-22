@@ -38,7 +38,7 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
         attachments: dir.join("attachments"),
         prompt: format!("Do the {stage}."),
         model: model("claude/opus"),
-        effort: Effort::High,
+        effort: Some(Effort::High),
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
         waits: UsageLimitWaits::default().session(
@@ -80,12 +80,62 @@ async fn the_scripted_harness_answers_each_stage_as_scripted_and_keeps_what_each
                 purpose: Purpose::Stage("design".into()),
                 from: None,
                 prompt: "Do the design.".into(),
+                effort: Some(Effort::High),
             },
             ScriptedTurn {
                 purpose: Purpose::Stage("implement".into()),
                 from: Some(SessionRef::Id("session-of-design".into())),
                 prompt: "Build it.".into(),
+                effort: Some(Effort::High),
             },
         ]
     );
+}
+
+#[rstest]
+#[case::a_level_it_has_passes_unchanged(Effort::High, Some(Effort::High))]
+#[case::a_level_between_two_equally_near_goes_to_the_lower(Effort::Medium, Some(Effort::Low))]
+#[case::a_level_nearer_one_goes_to_it(Effort::Xhigh, Some(Effort::High))]
+#[test_log::test]
+fn a_models_effort_is_its_nearest_level_ties_toward_the_lower(
+    #[case] resolved: Effort,
+    #[case] mapped: Option<Effort>,
+) {
+    let harness = ScriptedHarness::default();
+    harness.supports_effort("few-levels", &[Effort::Low, Effort::High, Effort::Max]);
+
+    assert_eq!(
+        harness.effort(model("claude/few-levels").name(), resolved),
+        mapped
+    );
+}
+
+#[test_log::test]
+fn a_level_beyond_a_models_levels_goes_to_its_nearest_and_its_other_models_keep_every_level() {
+    let harness = ScriptedHarness::default();
+    harness.supports_effort("low-to-medium", &[Effort::Low, Effort::Medium]);
+
+    assert_eq!(
+        harness.effort(model("claude/low-to-medium").name(), Effort::Max),
+        Some(Effort::Medium)
+    );
+    for effort in Effort::ALL {
+        assert_eq!(
+            harness.effort(model("claude/any").name(), effort),
+            Some(effort)
+        );
+    }
+}
+
+#[test_log::test]
+fn a_model_without_effort_gets_none() {
+    let harness = ScriptedHarness::default();
+    harness.supports_effort("orchestrator", &[]);
+
+    for effort in Effort::ALL {
+        assert_eq!(
+            harness.effort(model("claude/orchestrator").name(), effort),
+            None
+        );
+    }
 }

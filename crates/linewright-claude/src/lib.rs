@@ -18,10 +18,11 @@ use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
 use linewright_core::store::TOKEN_VARIABLES;
 use linewright_core::transcript::{self, StartedBy};
 use linewright_core::usage_limit::{Waiting, Waits};
-use linewright_core::work_settings::{Effort, Model};
+use linewright_core::work_settings::{Effort, Model, ModelName};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+mod effort;
 mod translator;
 
 pub use translator::Translator;
@@ -681,7 +682,7 @@ impl InTurnWait {
 /// `clone` is the clone's real path, as Claude Code matches `CLAUDE.md`
 /// files by their absolute paths:
 /// <https://code.claude.com/docs/en/memory#exclude-specific-claude-md-files>.
-fn isolation_args(clone: &Path, model: &Model, effort: Effort) -> [String; 4] {
+fn isolation_args(clone: &Path, model: &Model, effort: Option<Effort>) -> [String; 4] {
     let mut excludes = Vec::new();
     for dir in clone.ancestors().skip(1) {
         let pattern = escape_glob(dir.to_string_lossy().trim_end_matches('/'));
@@ -703,7 +704,7 @@ fn isolation_args(clone: &Path, model: &Model, effort: Effort) -> [String; 4] {
         "permissions": { "deny": UNUSED_TOOLS },
         "model": model.name().as_str(),
     });
-    if effort != Effort::Max {
+    if let Some(effort) = effort.filter(|effort| *effort != Effort::Max) {
         settings["effortLevel"] = effort.name().into();
     }
     [
@@ -855,12 +856,7 @@ impl ClaudeCode {
         prompt: &str,
     ) -> (Result<Turn, SessionError>, TurnSpend) {
         let clone = std::fs::canonicalize(&spec.dir).unwrap_or_else(|_| spec.dir.clone());
-        let environment = self.environment(
-            &spec.environment,
-            &spec.scratch,
-            Some(spec.effort),
-            &spec.gh,
-        );
+        let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
         let mut command = child::contained(&self.0.container, &self.0.program);
         command
             .args([
@@ -880,7 +876,11 @@ impl ClaudeCode {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .args(["--model", spec.model.name().as_str()])
-            .args(["--effort", spec.effort.name()]);
+            .args(
+                spec.effort
+                    .iter()
+                    .flat_map(|effort| ["--effort", effort.name()]),
+            );
         let mut child = match command.spawn().await {
             Ok(child) => child,
             Err(e) => {
@@ -1154,6 +1154,8 @@ async fn find_transcript(config: &Path, session: &str) -> Option<Vec<u8>> {
 
 #[async_trait]
 impl Harness for ClaudeCode {
+    /// Without an effort, the session is given no `EFFORT` either, so that
+    /// none it was given chooses one.
     fn environment(
         &self,
         given: &Given,
@@ -1170,12 +1172,24 @@ impl Harness for ClaudeCode {
         );
         given
             .iter()
+            .filter(|(name, _)| effort.is_some() || *name != EFFORT)
             .map(|(name, value)| (name.clone(), value.clone()))
             .chain(
                 set.into_iter()
                     .map(|(name, value)| (name.into(), value.to_os_string())),
             )
             .collect()
+    }
+
+    /// A name that is no model ID of Claude's, such as an alias, is given
+    /// `resolved` as it is: Claude Code runs a level its model lacks as the
+    /// highest one below it, and none on a model without effort:
+    /// <https://code.claude.com/docs/en/model-config#choose-an-effort-level>.
+    fn effort(&self, model: &ModelName, resolved: Effort) -> Option<Effort> {
+        match effort::levels(model.as_str()) {
+            Some(levels) => resolved.nearest(levels),
+            None => Some(resolved),
+        }
     }
 
     fn translator(&self) -> Box<dyn transcript::Translator> {

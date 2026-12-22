@@ -475,8 +475,8 @@ impl RecordsSessions for ScorerRecord {
         Ok(self.dir.clone())
     }
 
-    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
-        *lock_set_whole(&self.session) = Some(SessionReports::new(Ran::new(settings)));
+    async fn session(&self, _dir: &Path, ran: Ran) -> Result<Reporter> {
+        *lock_set_whole(&self.session) = Some(SessionReports::new(ran));
         let (reported, ended) = (self.session.clone(), self.session.clone());
         Ok(Reporter::new(move |report| {
             if let Some(session) = lock_set_whole(&reported).as_mut() {

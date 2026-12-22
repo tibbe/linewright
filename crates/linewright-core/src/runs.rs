@@ -1124,14 +1124,15 @@ impl SessionReports {
 
 /// What a session ran with: its model and effort as Linewright set them,
 /// the model as the harness reported it ran, and where each of its settings
-/// and brief files came from.
+/// and brief files came from. The effort is `None` for a model without one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Ran {
     pub model: String,
     /// `None` until the harness reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_model: Option<String>,
-    pub effort: Effort,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     pub layers: Layers,
 }
 
@@ -1144,17 +1145,24 @@ pub struct Layers {
 }
 
 impl Ran {
-    /// What a session ran with `settings`.
-    pub fn new(settings: &SessionSettings) -> Ran {
+    /// What a session ran with `settings`, its program given `effort`.
+    pub fn new(settings: &SessionSettings, effort: Option<Effort>) -> Ran {
         Ran {
             model: settings.model.value.to_string(),
             reported_model: None,
-            effort: settings.effort.value,
+            effort,
             layers: Layers {
                 settings: settings.sources(),
                 briefs: BTreeMap::new(),
             },
         }
+    }
+
+    /// ", effort EFFORT", or nothing for a model without effort.
+    pub fn effort_suffix(&self) -> String {
+        self.effort
+            .map(|effort| format!(", effort {effort}"))
+            .unwrap_or_default()
     }
 
     /// The model the harness reported the session ran, else the one set.
@@ -1898,9 +1906,9 @@ pub fn render(listing: &Listing, colour: bool) -> String {
 }
 
 /// A session's model, as the harness reported it ran or else as set, and
-/// its effort as set.
+/// its effort as set, where its model has one.
 pub fn describe_ran(ran: &Ran) -> String {
-    format!("model {}, effort {}", ran.model_ran(), ran.effort.name())
+    format!("model {}{}", ran.model_ran(), ran.effort_suffix())
 }
 
 pub(crate) fn render_left_out(left_out: usize, how: &str) -> String {
@@ -2200,7 +2208,7 @@ mod tests {
             harness: format!("{worker}-session"),
             record: work_dir.join(format!("sessions/issue-42/{worker}")),
             counted: Duration::from_secs(60),
-            ran: ran("opus", Some("claude-opus-5-5"), Effort::High),
+            ran: ran("opus", Some("claude-opus-5-5"), Some(Effort::High)),
             cost: SessionCost::default(),
         }
     }
@@ -2550,7 +2558,7 @@ mod tests {
             harness: "0b0e0f3c".to_owned(),
             record: work_dir.path().join("sessions/issue-42/designer"),
             counted: Duration::from_secs(600),
-            ran: ran("opus", Some("claude-opus-5-5"), Effort::High),
+            ran: ran("opus", Some("claude-opus-5-5"), Some(Effort::High)),
             cost: SessionCost {
                 time: Some(Duration::from_secs(600)),
                 spend: Some(figures()),

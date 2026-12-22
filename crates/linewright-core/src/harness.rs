@@ -13,7 +13,7 @@ use crate::redaction::Redaction;
 use crate::session_env::Given;
 use crate::trial::GhConfigDir;
 use crate::usage_limit::Waits;
-use crate::work_settings::{Effort, Model};
+use crate::work_settings::{Effort, Model, ModelName};
 
 /// The supported harnesses. They compare by name, and serialize as it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -168,7 +168,9 @@ pub struct SessionSpec {
     pub attachments: PathBuf,
     pub prompt: String,
     pub model: Model,
-    pub effort: Effort,
+    /// The level the program is given, as [`Harness::effort`] mapped it:
+    /// `None` gives it none.
+    pub effort: Option<Effort>,
     /// A session starts from these alone, and what the harness sets itself.
     pub environment: Arc<Given>,
     pub gh: GhReach,
@@ -430,6 +432,11 @@ pub trait Harness: Send + Sync {
         effort: Option<Effort>,
         gh: &GhReach,
     ) -> Vec<(OsString, OsString)>;
+    /// The effort its program is given for `model` when the session's
+    /// resolved effort is `resolved`: the nearest level the model supports,
+    /// the lower of two as near ([`Effort::nearest`]), or `None` when the
+    /// model has no effort setting.
+    fn effort(&self, model: &ModelName, resolved: Effort) -> Option<Effort>;
     /// A translator of its program's native stream into transcript records,
     /// fresh for each turn.
     fn translator(&self) -> Box<dyn crate::transcript::Translator>;

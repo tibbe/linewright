@@ -59,7 +59,7 @@ In a trial, a configuration's settings override every layer.
 | `max-trials` | `1` | how many trials and scorers of benchmark runs are in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | where Linewright keeps its database, clones, transcripts, the environment and tasks |
 | `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus`; the harness is `claude` |
-| `effort` | `medium` | a session setting: `low`, `medium`, `high`, `xhigh` or `max` |
+| `effort` | `medium` | a session setting: `low`, `medium`, `high`, `xhigh` or `max`; a model that lacks the level gets its nearest one, the lower of two as near, and a model without effort gets none |
 | `session-timeout` | `6h` | a session setting: how long a session may work, summed over every stage of its worker in the run; waits between stages do not count |
 | `session-env` | none | a session setting: a mapping of variables' values, set in every session |
 | `session-pass-env` | none | a session setting: a list of Linewright's environment variables that a session may be given; a name ending in `*` names every variable with that prefix |
@@ -98,7 +98,8 @@ in
 - **A worker's own value** replaces the layers' value. In a trial, a
   configuration's value replaces both.
 - **A model or effort that Linewright sets** overrides `ANTHROPIC_MODEL`,
-  `CLAUDE_CODE_EFFORT_LEVEL` and the repository's Claude Code settings.
+  `CLAUDE_CODE_EFFORT_LEVEL` and the repository's Claude Code settings. A
+  session whose model has no effort is given no `CLAUDE_CODE_EFFORT_LEVEL`.
   Linewright sets no model or effort for a session's sub-agents.
 - **`session-pass-env`.** The operator's setting lists the variables of
   Linewright's environment that a session may be given. The repository's

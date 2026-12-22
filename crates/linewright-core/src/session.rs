@@ -20,13 +20,13 @@ use crate::harness::{
 use crate::prompts;
 use crate::redaction::Redaction;
 use crate::results::{self, ParseError, ResultObject};
-use crate::runs::UnexpectedEnd;
+use crate::runs::{Ran, UnexpectedEnd};
 use crate::secrets::Secrets;
 use crate::store::json::NonEmpty;
 use crate::store::{Identity, Store};
 use crate::transcript::{self, MaintenanceStatus};
 use crate::usage_limit::{Deadline, UsageLimitWaits, Waits};
-use crate::work_settings::{Maintenance, MaintenanceCommand, SessionSettings};
+use crate::work_settings::{Effort, Maintenance, MaintenanceCommand, SessionSettings};
 
 /// The parts every session shares, whatever it is for.
 pub(crate) struct Sessions {
@@ -56,13 +56,23 @@ pub(crate) trait RecordsSessions: Sync {
     /// that starts `now`.
     fn record_dir(&self, purpose: &Purpose, now: Timestamp) -> Result<PathBuf>;
 
-    /// Records the session whose record is in `dir`, run with `settings`,
-    /// as it starts, and gives what records what the harness reports of it.
+    /// Records the session whose record is in `dir`, run with `ran`, as it
+    /// starts, and gives what records what the harness reports of it.
     ///
     /// # Errors
     ///
     /// When the session cannot be recorded.
-    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Result<Reporter>;
+    async fn session(&self, dir: &Path, ran: Ran) -> Result<Reporter>;
+}
+
+impl Sessions {
+    /// The effort the program of a session run with `settings` is given:
+    /// its resolved effort, as its harness maps it to its model's levels.
+    fn effort(&self, settings: &SessionSettings) -> Option<Effort> {
+        let model = &settings.model.value;
+        let harness = self.harnesses.get(model.harness());
+        harness.effort(model.name(), settings.effort.value)
+    }
 }
 
 /// What a session works with that is not shared by every session.
@@ -690,6 +700,7 @@ pub(crate) struct Opened<'a> {
     /// Its waits for the usage limit, and when it times out, the making of
     /// its clone and its maintenance command included.
     waits: Waits,
+    effort: Option<Effort>,
 }
 
 /// Opens the session of `purpose`, with its record and its attachments
@@ -711,9 +722,10 @@ pub(crate) async fn open_session<'a, T>(
         .record_dir(&purpose, sessions.clock.now())
         .map_err(infra)?;
     let settings = ctx.settings;
+    let effort = sessions.effort(settings);
     let report = ctx
         .records
-        .session(&record, settings)
+        .session(&record, Ran::new(settings, effort))
         .await
         .map_err(infra)?;
     let waits = sessions.usage_limit.session(
@@ -731,6 +743,7 @@ pub(crate) async fn open_session<'a, T>(
             record: record.clone(),
             report: report.clone(),
             waits: waits.clone(),
+            effort,
         },
     )
     .await;
@@ -747,6 +760,8 @@ struct Begun {
     record: PathBuf,
     report: Reporter,
     waits: Waits,
+    /// The effort its program is given.
+    effort: Option<Effort>,
 }
 
 /// [`open_session`], once it is [`Begun`].
@@ -794,9 +809,10 @@ pub(crate) async fn open_in_run<'a>(
             .map_err(infra)?,
     };
     let settings = ctx.settings;
+    let effort = sessions.effort(settings);
     let report = ctx
         .records
-        .session(&record, settings)
+        .session(&record, Ran::new(settings, effort))
         .await
         .map_err(infra)?;
     let waits = sessions.usage_limit.session(
@@ -808,6 +824,7 @@ pub(crate) async fn open_in_run<'a>(
         record: record.clone(),
         report: report.clone(),
         waits: waits.clone(),
+        effort,
     };
     let opened = async {
         let attachments = Dir::create(&begun.record)
@@ -924,33 +941,24 @@ async fn maintain(
     ws: &mut Workspace,
 ) -> Result<(), Failure> {
     if let Maintenance::Command(command) = &ctx.settings.maintenance.value {
-        run_maintenance(
-            sessions,
-            ctx,
-            purpose,
-            command,
-            &begun.record,
-            begun.waits.deadline(),
-            ws,
-        )
-        .await?;
+        run_maintenance(sessions, ctx, purpose, command, begun, ws).await?;
     }
     Ok(())
 }
 
 /// Runs the maintenance `command` of the session of `purpose` in `ws`, which
-/// keeps what it leaves running, until the session's `deadline`, with its
-/// start and end in the session's transcript in `record` and its output beside
+/// keeps what it leaves running, until the deadline of the session `begun`,
+/// with its start and end in the session's transcript and its output beside
 /// it. It fails as the session would end.
 async fn run_maintenance(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
     purpose: &Purpose,
     command: &MaintenanceCommand,
-    record: &Path,
-    deadline: &Deadline,
+    begun: &Begun,
     ws: &mut Workspace,
 ) -> Result<(), Failure> {
+    let (record, deadline) = (&begun.record, begun.waits.deadline());
     let settings = ctx.settings;
     let redaction = sessions.secrets.redaction();
     let started_at = sessions.clock.now();
@@ -969,7 +977,7 @@ async fn run_maintenance(
             .environment(
                 &settings.environment,
                 &ws.scratch,
-                Some(settings.effort.value),
+                begun.effort,
                 &sessions.gh,
             ),
         deadline: Box::pin(deadline.reached()),
@@ -1056,6 +1064,7 @@ impl<'a> Opened<'a> {
             scratch: ws.scratch.clone(),
             gh: sessions.gh.clone(),
             waits: begun.waits,
+            effort: begun.effort,
         }
     }
 
@@ -1093,6 +1102,7 @@ impl<'a> Opened<'a> {
             scratch,
             gh,
             waits,
+            effort,
         } = self;
         let spec = SessionSpec {
             session,
@@ -1103,7 +1113,7 @@ impl<'a> Opened<'a> {
             dir,
             scratch,
             model: settings.model.value.clone(),
-            effort: settings.effort.value,
+            effort,
             environment: settings.environment.clone(),
             gh,
             waits,

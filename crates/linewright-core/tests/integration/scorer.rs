@@ -136,6 +136,30 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
 }
 
 #[test_log::test(tokio::test)]
+async fn a_scorer_on_a_model_without_effort_is_given_none_and_its_score_keeps_none() {
+    let under = tempfile::tempdir().unwrap();
+    let (task, out) = triage_output(under.path(), "done").await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.supports_effort("orchestrator", &[]);
+    harness.on_scorer(|_| Ok(scored_as("pass", &[])));
+    let scorer_settings = |config: &mut FactoryConfig| {
+        edit_work(config, |work| {
+            work.file.model = Some(model("claude/orchestrator"));
+            work.file.effort = Some(Effort::High);
+        });
+    };
+
+    let scored = scoring(&task, &out, under.path(), harness.clone(), scorer_settings).await;
+
+    assert!(scored.is_ok(), "{scored:?}");
+    let efforts: Vec<_> = harness.turns().iter().map(|turn| turn.effort).collect();
+    assert_eq!(efforts, [None]);
+    let session = &score_in(&out)["session"];
+    assert_eq!(session["model"], json!("claude/orchestrator"));
+    assert_eq!(session.get("effort"), None, "{session}");
+}
+
+#[test_log::test(tokio::test)]
 async fn a_score_keeps_what_the_scorers_session_cost_apart_from_the_trials() {
     let under = tempfile::tempdir().unwrap();
     let (task, out) = triage_output(under.path(), "done").await;

@@ -19,6 +19,7 @@ use linewright_core::store::events::OVERLAP;
 use linewright_core::store::local::Write;
 use linewright_core::testing::*;
 use linewright_core::transcript::SessionRecord;
+use linewright_core::work_settings::Effort;
 use serde_json::json;
 
 /// A pipeline of one worker, `builder`, whose `design` stage can comment
@@ -212,6 +213,40 @@ async fn runs_of(world: &World) -> Runs {
 
 fn run(n: u64) -> RunId {
     RunId::new(n).unwrap()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stages_session_is_given_and_records_the_effort_its_model_maps_it_to() {
+    let mut world = with_the_pipeline().await;
+    let name = model(MODEL).name().to_string();
+    world.harness.supports_effort(&name, &[Effort::High]);
+    scripted_to_build(&world);
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let given: Vec<Option<Effort>> = world.harness.turns().iter().map(|t| t.effort).collect();
+    assert_eq!(given, [Some(Effort::High), Some(Effort::High)]);
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    let efforts: Vec<Option<Effort>> = recorded.sessions.iter().map(|s| s.ran.effort).collect();
+    assert_eq!(efforts, [Some(Effort::High)]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stages_session_on_a_model_without_effort_is_given_and_records_none() {
+    let mut world = with_the_pipeline().await;
+    let name = model(MODEL).name().to_string();
+    world.harness.supports_effort(&name, &[]);
+    scripted_to_build(&world);
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let given: Vec<Option<Effort>> = world.harness.turns().iter().map(|t| t.effort).collect();
+    assert_eq!(given, [None, None]);
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    let efforts: Vec<Option<Effort>> = recorded.sessions.iter().map(|s| s.ran.effort).collect();
+    assert_eq!(efforts, [None]);
 }
 
 #[test_log::test(tokio::test)]
