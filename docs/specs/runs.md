@@ -5,17 +5,19 @@ change, another builds it, CI checks run and a maintainer may ask for revisions.
 Anyone checking what Linewright is doing on an issue, or why it stopped, needs
 one place to look.
 
-That place is the run. A run starts from an event, such as a label added to an
-issue, and carries Linewright's work through each stage of the pipeline until no
-stage follows. Linewright records every run, including the stages it went
-through, what each agent did and how it ended. Regardless of the pipeline, the
-same rules govern how many runs work at once, how long a session may run, and
-what happens when a run cannot finish.
+That place is the item's runs. A run starts from an event, such as a label added
+to an issue or a review of a pull request, and carries Linewright's work through
+each stage of the pipeline until no stage follows. Each later event on the item
+starts another run, and each worker's session in that run continues from that
+worker's session in the earlier run. Linewright records every run, including the
+stages it went through, what each agent did and how it ended. Regardless of the
+pipeline, the same rules govern how many runs work at once, how long a session
+may run, and what happens when a run cannot finish.
 
 For example, an operator sees that issue #43 has been open for two days and
-wonders whether work on it is still moving. Its run shows that the implement
-stage opened a pull request yesterday, checks failed once, the run fixed the
-failure, and it is waiting for checks again.
+wonders whether work on it is still moving. Its runs show that the implement
+stage opened a pull request yesterday, the checks failed once, and a second run
+fixed the failure and pushed the fix an hour ago.
 
 ## User Stories
 
@@ -41,13 +43,17 @@ failure, and it is waiting for checks again.
    transcripts, so that I understand how the item got to where it stands.
 10. As a maintainer, I want to read agent transcripts, so that I can tune the
     repository's skills and guidance files.
-11. As an operator, I want waiting runs, such as runs waiting for checks, not to
-    count toward my concurrency ceiling, so that other work can start while they
-    wait.
+11. As an operator, I want no run to work while a pull request's checks run or
+    its review is pending, so that other work can start in the meantime.
 12. As an operator, I want a restart to lose no runs, so that I can upgrade
-    Linewright while runs are waiting.
+    Linewright while runs are in flight.
 13. As an operator, I want to resume a failed run from where it stopped with its
     unpushed work intact, so that a late failure does not cost the whole run.
+14. As a maintainer, I want the agent that answers my review to remember
+    writing the pull request, so that no round of feedback starts with exploring
+    the code again.
+15. As an operator, I want a daily cost limit for runs, so that a mistake in a
+    pipeline cannot spend without bound.
 
 ## Run lifecycle
 
@@ -63,44 +69,76 @@ and ends when no stage follows.
 - **Pull request.** If a run opens a pull request, it works on that pull request
   as well. When the run's item is a pull request, that item is also the run's
   pull request.
-- **Working and waiting.** A run that has not ended is in flight. An in-flight
-  run is waiting while paused at a wait, such as a wait for checks
-  ([Waits](pipeline.md#waits)), and working at all other times.
+- **In flight.** A run that has not ended is in flight.
 - **Stage.** For an in-flight run, the run's stage is the stage it is currently
   at; for an ended run, it is the last stage the run reached. When that stage
   sits inside one or more groups, the run's stage is the outermost enclosing
-  group ([Groups](pipeline.md#groups)). For example, a run at `fix-ci` inside
-  the `fix-checks` loop and the `implement` group has the stage `implement`.
+  group ([Groups](pipeline.md#groups)). For example, a run at `revise` inside
+  the `review-rounds` loop and the `build` group has the stage `build`.
 
 ## One run at a time
 
-At most one run works on an issue or pull request at a time, and at most one run
-waits on a pull request at a time.
+At most one run works on an issue or pull request at a time.
 
-- **Held items.** While working, from start to end, a run holds its item and its
-  pull request. At a wait, it holds neither, so an event on the item or pull
-  request can start another run as if nothing held that item. For example, a run
-  that starts on issue #43 and opens pull request #50 holds both #43 and #50
-  until it reaches a wait.
-- **Superseding waits.** When a run reaches a wait on a pull request while
-  another run is already waiting on that pull request, Linewright cancels the
-  earlier waiting run.
-- **Waits satisfied while held.** If a run's wait condition is met while another
-  run holds its item, the waiting run continues once that other run ends, ahead
-  of any events queued behind that other run.
+- **Held items.** From start to end, a run holds its item and its pull request,
+  and no other run starts on either. For example, a run that starts on issue
+  #43 and opens pull request #50 holds both #43 and #50 until it ends.
 - **Overlapping events.** When an `on` entry would start a run on an item held
   by another run, the entry's `overlap` setting governs what happens
   ([Starting events](pipeline.md#starting-events)):
 
   | `overlap` | Behavior |
   | --- | --- |
-  | `queue` | The event waits until the holding run ends or reaches a wait. Linewright then handles the event as if it had just occurred, processing multiple queued events in the order they occurred. |
+  | `queue` | The event waits until the holding run ends. Linewright then handles the event as if it had just occurred, handling several waiting events in the order they occurred. |
   | `skip` | Linewright drops the event. |
 
+- **One waiting event per entry.** For each `on` entry and item, at most one
+  event waits to start a run. This rule applies whether the event waits for a
+  holding run, a blocking issue
+  ([Starting events](pipeline.md#starting-events)), a hold ([Holds](#holds)) or
+  a place under `max-runs` ([Limits](#limits)). When another event matches the
+  same entry on the same item, the newer event replaces the waiting event.
 - **Runs without an item.** A run without an item holds the `on` entry that
   started it in the same way a run holds its item. For example, if a schedule
   reaches a scheduled time while the entry's previous run is in flight, that
   firing follows the entry's `overlap` setting.
+
+## Session continuation
+
+A worker keeps its context across the runs on an item: its session in a run
+continues from the session it last had on that item. For example, the
+`implement` worker opens pull request #50 in a run on issue #43. When a review
+of #50 starts another run, that run's `implement` session continues from the
+session that opened #50, so the agent answers the review knowing why it wrote
+the change as it did.
+
+- **Earlier session.** A worker's earlier session on an item is the most
+  recently started session of that worker among the earlier runs that held the
+  item, whatever the outcomes of those runs. A session that ended before its
+  first turn started, such as on a failed clone, does not count. Workers match
+  by name ([Workers](pipeline.md#workers)).
+- **Continuing.** When a run starts a session for a worker
+  ([Workers](pipeline.md#workers)), the session starts with a copy of the
+  earlier session's context and continues from where the earlier session ended.
+  The earlier session's record stays as it ended.
+- **Fresh sessions.** A session starts fresh, with no earlier context, in the
+  cases below. Linewright records the reason from the first matching row on the
+  session, with `ID` as the earlier session's run.
+
+  | Case | Recorded reason |
+  | --- | --- |
+  | The run has no item, or the worker has no earlier session on the run's item | None |
+  | The earlier session ran on a different harness from the new session ([Harnesses](sessions.md#harnesses)) | "the session of run ID ran on HARNESS", where `HARNESS` is the earlier session's harness |
+  | The earlier session last worked more than 14 days before the new session starts | "the session of run ID last worked more than 14 days ago" |
+  | The harness cannot continue the earlier session | "the session of run ID could not be continued: ERROR", where `ERROR` is the harness's error |
+
+- **Interrupted earlier sessions.** A session continues an earlier session that
+  ended in the middle of a turn, such as in a failed run, from the point where
+  that session ended.
+- **A session of its own.** A continuing session is a new session in its run's
+  record. It may work for the full `session-timeout` ([Limits](#limits)), its
+  cost counts only its own turns ([Cost](#cost)), and its transcript contains
+  only its own turns ([Transcripts](#transcripts)).
 
 ## Clones and branches
 
@@ -128,9 +166,6 @@ A run's agents work inside a repository clone on a dedicated or default branch.
   clone when the run's first agent stage starts, with the run's branch checked
   out ([Environment](sessions.md#environment)), and every session in the run
   works in that clone.
-- **Waits.** Linewright removes the clone when the run enters a wait. If an
-  agent stage follows the wait, Linewright creates a fresh clone, and any
-  session continuing after the wait works in that clone.
 - **Cleanup on end.** Linewright removes the clone when the run ends as `done`
   or `cancelled`, and also removes any partially created clone. A failed run
   keeps its clone ([Failed runs](#failed-runs)).
@@ -247,8 +282,8 @@ the turn ends. The prompt itself tells the agent what work to do.
   | [`prompts/parts/attachment-secret.md`](prompts/parts/attachment-secret.md) | error reason when the attachment file contains a secret | `{{file}}`: the path. `{{variable}}`: the variable containing that secret |
 
 - **No extra context.** Linewright puts nothing else into the prompt. The agent
-  reads any additional context it needs from the store itself, such as the
-  logs of failed checks, other issues or pull request diffs
+  reads any additional context it needs from the store itself, such as other
+  issues, pull request diffs or a check's full log
   ([Session capabilities](sessions.md#session-capabilities)).
 - **Result schema.** Linewright appends each stage's result schema after the
   stage's prompt using [`prompts/parts/result.md`](prompts/parts/result.md).
@@ -327,17 +362,26 @@ references.
 
 ## Limits
 
-Two limits bound what runs cost: how many runs can work concurrently, and how
-long a session may work.
+Three limits bound what runs cost: how many runs can work concurrently, how
+long a session may work, and how much runs may cost in a day.
 
 - **Concurrency.** At most `max-runs` runs work at the same time. While
   `max-runs` runs are working, Linewright queues any run ready to start or to
-  continue after a wait or resume until one of the working runs stops working.
+  continue after a resume until one of the working runs ends.
 - **Session timeout.** A session may work for at most `session-timeout` across
   all stages that use it. Only active working time counts; idle time between two
   stages does not. Because the timeout bounds run cost and stops stalled
   sessions, Linewright does not retry a run when a session hits the timeout;
   the run fails and reports the timeout ([Ending](#ending)).
+- **Daily cost.** When `max-daily-cost` is set, Linewright starts no run once
+  the day's cost has reached `max-daily-cost` ([Holds](#holds)). A day runs
+  from 00:00 UTC to the next 00:00 UTC.
+- **Day's cost.** The day's cost is the sum of the dollar costs ([Cost](#cost))
+  of every turn that ended during the day in a session of a run. A turn without
+  a dollar cost counts as zero. Sessions of trials and scorers
+  ([Benchmarks](benchmarks.md)) do not count.
+- **Raising the limit.** An operator ends the hold before the next day by
+  restarting `serve` with `max-daily-cost` unset or above the day's cost.
 
 ## Cost
 
@@ -358,8 +402,7 @@ sessions' costs.
   operator may pay a different amount, such as under a subscription.
 - **Stages.** An agent stage's cost is the cost of the turns that worked on that
   stage in its session: the turn started by the stage's prompt plus each turn
-  started by a rejected result ([Contract](#contract)). A wait runs no session
-  and has no cost.
+  started by a rejected result ([Contract](#contract)).
 - **Groups.** A group's cost is the sum of the costs of every agent stage the
   run ran inside that group, at any depth ([Groups](pipeline.md#groups)). If the
   run ran no agent stages in the group, the group's time, tokens and money are
@@ -387,8 +430,7 @@ has an outcome with a corresponding JSON value.
 | done      | `done`      | The run reached its end with no stage following.                                  | done                                         |
 | failed    | `failed`    | The run could not continue; a person can resume it ([Failed runs](#failed-runs)). | failed                                       |
 | cancelled | `cancelled` | The run was stopped before finishing.                                             | cancelled                                    |
-| working   | `working`   | The run is in flight and not at a wait.                                           | in flight                                    |
-| waiting   | `waiting`   | The run is in flight at a wait.                                                   | paused                                       |
+| working   | `working`   | The run is in flight.                                                             | in flight                                    |
 
 Runs transition between outcomes as follows:
 
@@ -396,25 +438,17 @@ Runs transition between outcomes as follows:
 | --- | --- | --- | --- |
 | none | an event starts the run | working | starts the run ([Run lifecycle](#run-lifecycle)) |
 | working | a stage ends, and an agent stage follows | working | |
-| working | a stage ends, and a wait follows | waiting | removes the clone ([Clones and branches](#clones-and-branches)) |
 | working | a stage ends, and no stage follows | done | removes the clone ([Clones and branches](#clones-and-branches)) |
 | working | the run cannot continue | failed | records the reason and notifies on any item ("Run failure" below) |
 | working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)) | cancelled | finishes in-progress outputs and removes the clone ("Cancellation" below; [Clones and branches](#clones-and-branches)) |
-| waiting | the wait condition is met while another run holds the item | waiting | continues once the other run ends ([One run at a time](#one-run-at-a-time)) |
-| waiting | the wait condition is met, and an agent stage follows | working | starts the next stage in a fresh clone ([Clones and branches](#clones-and-branches)) |
-| waiting | the wait condition is met, and a wait follows | waiting | |
-| waiting | the wait condition is met, and no stage follows | done | |
-| waiting | the wait's deadline passes | failed | records the reason and notifies on any item ("Run failure" below) |
-| waiting | a person stops the run, or another run reaches a wait on the same pull request ([One run at a time](#one-run-at-a-time)) | cancelled | |
-| failed | a person resumes the run | working, or waiting if the run failed at a wait | resumes from the failed stage ([Failed runs](#failed-runs)) |
+| failed | a person resumes the run | working | resumes from the failed stage ([Failed runs](#failed-runs)) |
 | failed | a person discards the run, or its item closes after the run started | failed | follows the discard rules ([Failed runs](#failed-runs)) |
 
 - **Run failure.** A run fails when any of the following occurs:
   - A session ends unexpectedly.
-  - A wait passes its deadline.
   - A loop runs out of rounds.
   - An output fails.
-  - An output or wait requires a pull request that the run lacks.
+  - An output requires a pull request that the run lacks.
   - A required GitHub read fails.
 
   Linewright records the failure reason on the run. If the run has an item,
@@ -429,27 +463,10 @@ Runs transition between outcomes as follows:
   | a required GitHub read failed, and failed again on retry ("GitHub failures" below) | "the request to GitHub failed: ERROR", where `ERROR` is GitHub's error message |
   | the harness ended a session with an error | "the harness ended it with `KIND`", where `KIND` is the harness's error name, such as `error_max_turns` |
   | the harness stopped without a result, such as on a crash | "the harness stopped without a result" |
-  | a wait for `checks` passed its deadline | "the checks did not finish within DEADLINE: CHECKS", where `CHECKS` describes the unsettled checks |
-  | a wait for `merge-allowed` passed its deadline | "the merge was not allowed within DEADLINE: WHY", where `WHY` describes the unmet store requirement |
   | a loop ran out of rounds | "the loop `NAME` did not end in ROUNDS rounds" |
-  | an output or wait needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where `NAME` is the output's `type` or the wait's stage |
+  | an output needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where `NAME` is the output's `type` |
   | outputs failed, including on retry when retried ("Retries" below) | "outputs failed: LIST", where `LIST` joins each failed output as "`TYPE`: ERROR" with "; ". `ERROR` is the store's error message, the guidance text under "Retries" below for a non-retryable failure, or "`ID` did not succeed" for an output depending on failed output `ID` |
   | a push was rejected over a secret when no stage's result applies | "a push was refused over a secret where no stage's result is applied" |
-
-  When a wait passes its deadline, `CHECKS` or `WHY` comes from the first
-  matching row:
-
-  | Unmet condition | `CHECKS` or `WHY` |
-  | --- | --- |
-  | the wait's commit is not the pull request's head | "the head of the pull request is not COMMIT", where `COMMIT` is the wait's commit ID in backticks |
-  | wait for `checks`, and Linewright cannot read the base branch's required checks | "the checks that the base branch requires could not be read: ERROR", where `ERROR` is the store's error message |
-  | wait for `checks`, and no check has appeared | "no check has appeared" |
-  | wait for `checks`, and some checks are still running | the names of the running checks, each in backticks, joined by ", " |
-  | wait for `checks`, and checks required by the base branch have not reported | "LIST, which the base branch requires, have not reported", where `LIST` joins those check names in backticks with ", " |
-  | wait for `checks`, and store CI runs on the commit have not finished | "LIST have not finished", where `LIST` joins the workflow names of those runs in backticks with ", " |
-  | wait for `merge-allowed`, and the pull request conflicts with the default branch | "the pull request conflicts with the default branch" |
-  | wait for `merge-allowed`, and GitHub reports unmet requirements | "GitHub requires LIST", where `LIST` joins each requirement's name with " and " |
-  | wait for `merge-allowed`, and GitHub has not determined mergeability | "GitHub has not said whether the pull request can merge" |
 
 - **Failure comment.** On a failed run's item, Linewright posts "The run
   failed: REASON." When the run failed on a timeout, the comment continues with
@@ -476,8 +493,6 @@ Runs transition between outcomes as follows:
   - **Required run reads** (such as reading the item for a prompt): Linewright
     retries the read once; if the second read also fails, the run fails.
   - **Polls:** Linewright polls again after `poll-interval`, and no run fails.
-  - **Waits:** Before the deadline, Linewright treats a failed read as a failed
-    poll; after the deadline, it treats the read as a required run read.
   - **Failure comments and labels:** Linewright retries the write once and then
     leaves the item as it is. The run remains failed either way, and [Run](#run)
     still displays the reason.
@@ -504,10 +519,11 @@ Runs transition between outcomes as follows:
 - **Cancellation.** If Linewright cancels a run while applying a result's
   outputs, it finishes applying the remaining outputs of that result first.
   After that, a cancelled run applies no further outputs.
-- **Restarts.** Restarting `serve` ends no runs. A waiting run continues its
-  wait. A working run restarts its current stage in its existing clone: if an
-  earlier stage in the run already used the session for that stage's worker, the
-  restarted stage continues in that session; otherwise, it starts a new session
+- **Restarts.** Restarting `serve` ends no runs. A working run restarts its
+  current stage in its existing clone: if an earlier stage in the run already
+  used the session for that stage's worker, the restarted stage continues in
+  that session. Otherwise, the restarted stage starts a new session as the
+  interrupted session started ([Session continuation](#session-continuation)),
   while keeping the interrupted session in the run's record. If Linewright
   stopped partway through applying a result's outputs, it applies the remaining
   outputs without applying any output twice.
@@ -518,8 +534,10 @@ Runs transition between outcomes as follows:
   filed).
   For each session, it keeps the transcript, the attachments directory, the cost
   ([Cost](#cost)), the model and effort (as reported by the harness, or else
-  from settings), and the layer each setting came from: the worker, the
-  repository, the operator or Linewright's default. Effort is absent when the
+  from settings), the layer each setting came from (the worker, the
+  repository, the operator or Linewright's default), and either the run whose
+  session it continues or the reason it started fresh
+  ([Session continuation](#session-continuation)). Effort is absent when the
   model has no effort setting.
 
 ## Failed runs
@@ -534,7 +552,7 @@ resume the same run from where it failed or discard it.
   restarting at the stage where it failed without repeating earlier stages.
 - **Restarted stage.** An agent stage continues in the run's clone and in the
   session for that stage's worker, receiving the full `session-timeout` again. A
-  wait receives its full deadline again. A loop resets its round count, counting
+  loop resets its round count, counting
   the round in which the run failed as the first round. If the run failed while
   applying outputs, the stage's agent does not run again; Linewright retries
   only the failed outputs and any outputs that depended on them.
@@ -545,8 +563,8 @@ resume the same run from where it failed or discard it.
   that is already waiting to proceed has no effect.
 - **Starting a separate run instead.** An event can still start a new run on the
   item ([Starting events](pipeline.md#starting-events)), working in a fresh
-  clone from the pushed branch. While that run holds the item, nobody can resume
-  the failed run.
+  clone from the pushed branch. While that run
+  holds the item, nobody can resume the failed run.
 - **Discarding.** A person discards a failed run with "Discard" on [Run](#run)
   or `lw discard ID`. Linewright removes the run's clone; the run remains
   `failed` and cannot be resumed.
@@ -568,13 +586,14 @@ resume the same run from where it failed or discard it.
 ## Holds
 
 A hold temporarily prevents runs from starting or continuing. While a hold is in
-force, no affected run starts or continues after a wait or resume; those runs
-proceed once the hold ends.
+force, no affected run starts or continues after a resume; those runs proceed
+once the hold ends.
 
 | Hold | In force when | Applies to | Ends when |
 | --- | --- | --- | --- |
 | a drain | `serve` is draining or stopping ([Stopping](operation.md#stopping)) | every run | `serve` restarts |
 | a harness's usage limit | a session on that harness is waiting for its usage limit ([Usage limit](#usage-limit)) | runs whose next session uses that harness | no session on that harness is waiting for its usage limit |
+| the daily cost limit | the day's cost has reached `max-daily-cost` ([Limits](#limits)) | runs about to start | the next day begins |
 | the environment | a setup command is configured and no environment exists ([Building](sessions.md#building)) | every run | the environment is built |
 | the files | the repository has never had valid `.linewright/` files ([Linewright's files](repository.md#linewrights-files)) | runs about to start | the default branch has valid `.linewright/` files |
 
@@ -617,9 +636,9 @@ stated by the harness.
 - **Views.** [Run](#run) and [`lw logs`](#lw-logs) each lay out transcripts for
   their own medium and may include details beyond the shared rules below.
 - **Sessions and turns.** A run's transcripts appear in the order its sessions
-  started. Where the rules below leave formatting open, a transcript follows the
-  agent's own rendering. Every turn after the first begins with the prompt or
-  follow-up that started it.
+  started. Where the rules below leave
+  formatting open, a transcript follows the agent's own rendering. Every turn
+  after the first begins with the prompt or follow-up that started it.
 - **Entries.** Agent messages appear in full. Each tool call appears on a single
   line containing the tool name (as reported by the agent), the call's argument
   and the call's account. Sub-agent work appears indented under the call that
@@ -685,6 +704,11 @@ stated by the harness.
   took—for example, when the agent's record lacks timestamps or a restart ends a
   usage-limit wait—the entry omits its duration. A usage-limit wait ended by a
   restart does not show `interrupted`.
+- **Session start.** A session's transcript begins with a session start entry
+  in two cases: when the session continues an earlier session, and when the
+  session starts fresh for a recorded reason
+  ([Session continuation](#session-continuation)). The entry states the
+  continued session's run or the recorded reason.
 - **Clone creation.** Creating a clone for a stage
   ([Clones and branches](#clones-and-branches)) adds an entry to that stage
   session's transcript showing how long creation took, followed by the error if
@@ -735,16 +759,15 @@ and outcome.
 - **Outcome.** Each run displays the outcome names in [Ending](#ending), and
   their JSON names under `--json`.
 - **Duration.** Duration is the elapsed time from the run's start to its end,
-  including waits, or the elapsed time so far for an in-flight run.
+  or the elapsed time so far for an in-flight run.
 - **Run ID.** Linewright assigns each run a permanent, unique numeric ID when it
   starts, such as `1234`. Any command rejects a non-run-ID value `X` with
   `"X" is not a run ID`.
 
 ## `lw logs`
 
-`logs N` shows the transcript of the run working on `#N`, or if none is working,
-the run waiting on `#N`, or otherwise the latest run on `#N` that started a
-session.
+`logs N` shows the transcript of the run working on `#N`, or if none is
+working, the latest run on `#N` that started a session.
 
 - **Selecting a run.** `--run ID` selects a specific run.
 - **Transcript format.** `logs` renders the run's transcripts according to
@@ -768,6 +791,9 @@ session.
 - **In-progress entries in JSON.** Without `--follow`, `logs --json` emits a
   still-running entry as a single object containing the fields known so far and
   `null` for the remaining fields.
+- **Session start entries in JSON.** In `logs --json`, the session start
+  entry's object records the ID of the continued session's run, or the reason
+  the session started fresh.
 - **Clone entries in JSON.** In `logs --json`, the clone object records how long
   clone creation took, plus the error if creation failed.
 - **Maintenance entries in JSON.** In `logs --json`, the maintenance command's
@@ -787,6 +813,8 @@ session.
 | "worked for" entry | "Worked for DURATION" |
 | "worked for" entry whose session ended first | "Worked for DURATION, interrupted" |
 | usage-limit wait | "Waited DURATION for the usage limit" |
+| session start, continuing | "Continued from run ID" |
+| session start, fresh for a recorded reason | "Started fresh: REASON" |
 | clone creation | "Clone → DURATION" |
 | maintenance command | "Maintenance: COMMAND → STATUS, DURATION" |
 | stage prompt | "STAGE: LINE" |
@@ -798,17 +826,18 @@ session.
 | agent event not covered by another entry, with `--verbose` | "Event: JSON" |
 | unrecognized agent output part, with `--verbose` | "Other: JSON" |
 
-- **Line fields.** `DURATION` is how long the entry took, such as "4s". An
-  entry with an unknown duration ([Transcripts](#transcripts)) omits `DURATION`
-  along with the preceding "for" or comma, producing "Thought", "Thought,
-  interrupted" or "Waited for the usage limit". `STAGE` is the stage name
-  with an initial capital letter, such as "Implement". `LINE` is the first
-  line of the prompt or follow-up. `COMMAND` is the single-line maintenance
-  command ([Transcripts](#transcripts)). `STATUS` is how the command ended:
-  "exit CODE", "signal SIGNAL", "timed out" or "cancelled". `TOOL`,
-  `ARGUMENT` and `ACCOUNT` are the call's tool, argument and account
-  ([Transcripts](#transcripts)). `TEXT` is the context text given to the agent,
-  and `JSON` is the raw agent event or output part.
+- **Line fields.** `DURATION` is how long the entry took, such as "4s". An entry
+  with an unknown duration ([Transcripts](#transcripts)) omits `DURATION` along
+  with the preceding "for" or comma, producing "Thought", "Thought, interrupted"
+  or "Waited for the usage limit". `STAGE` is the stage name with an initial
+  capital letter, such as "Implement". `LINE` is the first line of the prompt or
+  follow-up. `COMMAND` is the single-line maintenance command
+  ([Transcripts](#transcripts)). `STATUS` is how the command ended: "exit CODE",
+  "signal SIGNAL", "timed out" or "cancelled". `TOOL`, `ARGUMENT` and `ACCOUNT`
+  are the call's tool, argument and account ([Transcripts](#transcripts)). `ID`
+  is the ID of the continued session's run, and `REASON` is the recorded reason
+  ([Session continuation](#session-continuation)). `TEXT` is the context text
+  given to the agent, and `JSON` is the raw agent event or output part.
 - **Indented details.** Lines shown beneath an entry are indented. Clone errors
   (red on a terminal) and maintenance command output appear indented beneath
   their entry lines. With `--verbose`, each full call section appears indented
@@ -911,8 +940,8 @@ contains the run's outcome and each session's record
     wrapper:
     - Columns: as listed below, with Duration right-aligned and all other
       columns left-aligned. Stage cells serve as row headers (`th` in bold).
-    - Rows: one row each time the run reached an agent stage or wait, or entered
-      a group, in order. A stage repeated in a loop gets one row per round. Rows
+    - Rows: one row each time the run reached an agent stage or entered a
+      group, in order. A stage repeated in a loop gets one row per round. Rows
       for stages inside a group follow that group's row and appear only while
       every enclosing group row is open. Within a row, only buttons and links
       act on click.
@@ -936,10 +965,9 @@ contains the run's outcome and each session's record
     the run progresses, each group row follows this rule until the reader opens
     or closes it.
   - **Current stage.** For the stage the run is currently at, Outcome is a
-    [status text](components.md#status-text): "working" (with the `in flight`
-    status) for an agent stage, and "waiting" (with the `paused` status) for a
-    wait. Every enclosing group row for that active visit displays the same
-    Outcome.
+    [status text](components.md#status-text) reading "working" with the
+    `in flight` status. Every enclosing group row for that active visit displays
+    the same Outcome.
   - **Failed stage.** For the last stage of a failed run, Outcome is a
     [status text](components.md#status-text) reading "failed" with the
     `failed` status. Every enclosing group row in which the run failed displays
@@ -1020,7 +1048,10 @@ contains the run's outcome and each session's record
 - Running a teardown command on clone removal to release external resources
   started by the maintenance command, such as containers.
 - Bounding how long a plain network clone of a branch takes.
-- Keeping a run's clone during a wait.
+- Keeping a run's clone for a later run on the same item.
+- Continuing a session of a different worker, or a session from a different
+  item.
+- Limiting cost per run or per item.
 - Stopping a run from Linewright's web UI, command line or labels.
 - Preempting a working run so a run started by a later event can start
   immediately.

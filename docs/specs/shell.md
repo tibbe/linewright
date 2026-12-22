@@ -124,6 +124,7 @@
 | --- | --- | --- |
 | a drain under way | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set | paused |
 | a harness's usage limit in force (one notice per held harness) | "HARNESS usage limit: in force until TIME", or "HARNESS usage limit: in force" when no reset time is known | paused |
+| the daily cost limit in force | "cost today: $SPENT of $LIMIT; no run starts until TIME", as in [`lw status`](operation.md#lw-status) | paused |
 | a setup command with no environment yet, while it builds | "environment: none yet, building since TIME" | in flight |
 | a setup command with no environment yet, otherwise | "environment: none yet" | paused |
 | a repository file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) | failed |

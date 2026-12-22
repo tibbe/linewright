@@ -438,6 +438,8 @@ Entry summary lines:
 | a "worked for" entry | "Worked for DURATION" |
 | a "worked for" entry whose session ended first | "Worked for DURATION, interrupted" |
 | a wait for the usage limit | "Waited DURATION for the usage limit" |
+| a session start that continues an earlier session | "Continued from run ID" |
+| a session start that is fresh for a recorded reason | "Started fresh: REASON" |
 | the clone | "Clone → done", or "Clone → failed" |
 | the maintenance command | "Maintenance: COMMAND → STATUS" |
 | a stage's prompt | "STAGE: LINE" |
@@ -453,7 +455,9 @@ Entry summary lines:
   prompt or follow-up. COMMAND is the maintenance command on one line
   ([Transcripts](runs.md#transcripts)), and STATUS is how it ended: "exit CODE",
   "signal SIGNAL", "timed out" or "cancelled". TOOL, ARGUMENT and ACCOUNT are
-  the call's tool, argument and account ([Transcripts](runs.md#transcripts)).
+  the call's tool, argument and account ([Transcripts](runs.md#transcripts)). ID
+  is the ID of the continued session's run, and REASON is the recorded reason
+  ([Session continuation](runs.md#session-continuation)).
 - **Expanded tool calls.** Inside `my-1`, each section of an expanded tool call
   places its label ("Input: ", "Result: ", "Content: " or "Details: ") above its
   `mt-0.5 mb-1.5` expanded detail block.

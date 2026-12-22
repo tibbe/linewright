@@ -8,7 +8,8 @@ the delivery's payload instead. Webhooks are optional; Linewright works on
 polling alone when webhooks are disabled.
 
 For example, when a maintainer comments on one of Linewright's pull requests,
-rework starts within seconds instead of waiting for the next poll.
+a run on the comment starts within seconds instead of waiting for the next
+poll.
 
 ## User Stories
 
@@ -51,25 +52,25 @@ targets and on items Linewright itself has written to.
   Linewright acts on the item it reads rather than on the delivery's payload.
   A late, duplicate or out-of-order item delivery therefore never changes
   anything a poll would not change.
-- **CI deliveries.** A CI delivery is a delivery for a check run, a check
-  suite, a commit status or a workflow run. Linewright produces the event for
-  a CI delivery from the delivery's payload, without reading from GitHub
-  ([Events](store.md#events)). A CI delivery produces no event when the change
-  is not an event, such as a completed check run. A CI delivery produces its
-  event for any commit.
+- **CI deliveries.** A CI delivery is a delivery for a check run, a check suite,
+  a commit status or a workflow run. Linewright produces the event for a CI
+  delivery from the delivery's payload, without reading from GitHub
+  ([Events](store.md#events)). Some CI deliveries report a change that is not an
+  event, such as a completed check run. Such a delivery produces no event from
+  its payload. A CI delivery produces its event for any commit.
 - **Push deliveries.** On a push delivery, Linewright produces the `push`
   event for that push and reads the files that the push changed. A push to the
   default branch also targets every open pull request.
-- **Waits.** Linewright re-checks a run's wait immediately in two cases: when
-  a delivery targets the pull request that the run is waiting on, and when a
-  CI delivery is for that pull request's head commit
-  ([Wait conditions](store.md#wait-conditions)).
+- **Pull request checks.** When a CI delivery is for the head commit of an
+  open pull request, Linewright immediately reads that commit's checks from
+  GitHub and produces `pull_request_checks_completed` if they have settled
+  ([Events](store.md#events)).
 - **Linewright's own writes.** Whenever Linewright handles a delivery, it also
   re-reads and processes every item it has written to since last reading that
   item.
 - **Requests per delivery.** To handle a delivery, Linewright sends only the
   GitHub requests that this section describes, plus the requests needed to
-  start a run or end a wait.
+  start a run.
 - **Deliveries before the first poll.** Linewright produces no event for a
   delivery that arrives before the first poll completes.
 - **Late deliveries.** A CI or push delivery produces no event when its change

@@ -1,10 +1,10 @@
 # Store
 
-A maintainer needs a catalog of the repository activity that can start a run,
-the writes an agent can request and the conditions a run can wait for.
-Linewright defines those building blocks against an abstract store—the
-repository's issues, pull requests, branches and checks—using store-neutral
-names rather than GitHub-specific API terms, and maps them onto GitHub.
+A maintainer needs a catalog of the repository activity that can start a run and
+the writes an agent can request. Linewright defines those building blocks
+against an abstract store—the repository's issues, pull requests, branches and
+checks—using store-neutral names rather than GitHub-specific API terms, and maps
+them onto GitHub.
 
 For example, a maintainer wants triage to re-run whenever a reporter replies on
 an issue awaiting details. They look up `issue_commented`, see that its
@@ -13,14 +13,17 @@ a filtered `issue_commented` entry to `on` in `pipeline.yaml`.
 
 ## User Stories
 
-1. As a maintainer, I want a complete reference of the events that start runs,
-   the outputs agents can request and the conditions runs can wait for, so that
-   I know what building blocks are available for my pipeline.
+1. As a maintainer, I want a complete reference of the events that start runs
+   and the outputs agents can request, so that I know what building blocks are
+   available for my pipeline.
 2. As a maintainer, I want to know what event and item data Linewright passes
    to an agent when a run starts, so that I can write effective prompts.
-3. As an operator, I want pipeline events, outputs and waits to use
-   store-neutral names rather than GitHub-specific ones, so that pipelines are
-   not tied to GitHub vocabulary.
+3. As an operator, I want pipeline events and outputs to use store-neutral
+   names rather than GitHub-specific ones, so that pipelines are not tied to
+   GitHub vocabulary.
+4. As a maintainer, I want one event when all of a pull request's checks have
+   finished, so that a run can fix a failure or merge the pull request without
+   my pipeline tracking each check.
 
 ## Items
 
@@ -60,6 +63,7 @@ An event is a store change or scheduled occurrence that can start a run
 | `pull_request_enqueued` | A pull request is added to the merge queue | Same as `pull_request_synchronized` | The pull request |
 | `pull_request_dequeued` | A pull request leaves the merge queue unmerged | Same as `pull_request_synchronized` | The pull request |
 | `pull_request_conflicted` | A pull request develops a conflict with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | The pull request |
+| `pull_request_checks_completed` | The checks on a pull request's head commit settle | `conclusions`, `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | The pull request |
 | `pull_request_assigned` | An account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | The pull request |
 | `pull_request_commented` | A top-level comment (outside a review) is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | The pull request |
 | `pull_request_mentioned` | A pull request's title or body, a comment on it or a review on it mentions an account or team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | The pull request |
@@ -95,7 +99,8 @@ An event is a store change or scheduled occurrence that can start a run
   | `paths` | Path globs | Any file changed by the pull request or push |
   | `pr_numbers` | Whole numbers | The pull request's number |
   | `workflows` | Workflow names | The workflow run's workflow name |
-  | `conclusions` | GitHub conclusion strings, such as `success`, `failure` or `cancelled` | The conclusion of the check suite or workflow run attempt |
+  | `conclusions` on `pull_request_checks_completed` | `success`, `failure` | The checks' conclusion |
+  | `conclusions` on any other event | GitHub conclusion strings, such as `success`, `failure` or `cancelled` | The conclusion of the check suite or workflow run attempt |
   | `states` on `commit_status` | `success`, `failure`, `error` | The commit status state, matched case-insensitively |
   | `states` on any other event | `open`, `closed` | The item's state after the event |
   | `contexts` | Status context names, such as `ci/build` | The commit status name, matched case-insensitively |
@@ -142,11 +147,38 @@ An event is a store change or scheduled occurrence that can start a run
   single pull request is linked, `labels` and `authors` match nothing.
 - **Merge conflicts.** `pull_request_conflicted` fires once per conflicting
   pair of pull request head commit and base branch commit.
+- **Settled checks.** The checks on a commit have settled when all of the
+  following conditions are met:
+  - At least one check on the commit has reported (a commit with no checks has
+    not settled).
+  - No check on the commit is still running.
+  - Every check required by the base branch has reported. If Linewright cannot
+    read which checks the base branch requires, the checks do not settle.
+  - No store CI run on the commit is incomplete or waiting for approval to run.
+- **Completed checks.** `pull_request_checks_completed` occurs when the checks
+  on the head commit of an open pull request settle. The checks' conclusion is
+  `failure` if any check failed, and `success` if none failed. The event occurs
+  once per head commit. It occurs again for the same commit only when that
+  commit's checks settle with a different conclusion from the previous one,
+  such as after a person re-runs a failed check.
+- **Failed checks.** A `pull_request_checks_completed` event with the
+  conclusion `failure` lists every failed check in name order, with the same
+  details as a check on the pull request item ([Items](#items)). For each
+  failed check that a store CI job reported, the event also includes a log
+  excerpt: the 100 lines of the job's log that end at its last error line, or
+  the last 100 lines when the log has no error line. A failed check has no log
+  excerpt in the event when Linewright cannot read the job's log.
+- **Replaced head commits.** `pull_request_conflicted` and
+  `pull_request_checks_completed` each report on one head commit. When the pull
+  request's head commit changes while such an event waits to start a run
+  ([One run at a time](runs.md#one-run-at-a-time)), Linewright drops the event.
 - **Event payload.** Linewright passes the starting event as a JSON object
   defined by [`store/event.schema.json`](store/event.schema.json). The object
   records the event name and who caused it; label events also include the added
   label, and commit, check suite, workflow run and scheduled events include
-  their identifying fields (such as the commit). Agents read remaining context
+  their identifying fields (such as the commit). A
+  `pull_request_checks_completed` event includes the commit, the conclusion
+  and the failed checks. Agents read remaining context
   from the run's item ([Contract](runs.md#contract)).
 - **Existing repository state.** State already in the store when Linewright
   first observes a repository starts no runs; only later changes produce
@@ -359,11 +391,17 @@ has succeeded, failed or been skipped.
   branch. The store rejects such a push, and Linewright returns the result to
   the session ([Contract](runs.md#contract)).
 - **Merging pull requests.** `merge_pull_request` merges a pull request only
-  when it is not a draft, has no conflicts, has no review requesting changes,
-  has no unresolved review threads and satisfies the output's settings. If any
-  condition is unmet, Linewright skips the merge and records why. Linewright
-  merges the specific head commit it checked. An already-merged pull request
-  counts as done.
+  when all of the following conditions are met:
+  - the pull request is not a draft;
+  - it has no conflicts;
+  - it has no review requesting changes;
+  - it has no unresolved review threads;
+  - it satisfies the output's settings;
+  - the store permits merging it.
+
+  If any condition is unmet, Linewright skips the merge and records why.
+  Linewright merges the specific head commit it checked. An already-merged pull
+  request counts as done.
 - **Merge method.** The agent specifies `merge`, `squash` or `rebase` in
   `merge_method`, defaulting to `merge` when omitted. The output fails if the
   repository disallows that merge method.
@@ -393,30 +431,6 @@ has succeeded, failed or been skipped.
 - **Linking sub-issues.** When `target` is `triggering`, `link_sub_issue` makes
   the specified issue a sub-issue of the run's item.
 
-## Wait conditions
-
-A wait pauses its run until the store satisfies one of the conditions below
-([Waits](pipeline.md#waits)).
-
-| `wait` | Condition | Outcomes |
-| --- | --- | --- |
-| `checks` | Checks on the wait's commit have settled | `passed`, `failed` |
-| `merge-allowed` | The store permits merging the pull request at the wait's commit | `allowed`; `behind` when the store would permit merging except that the branch is behind the default branch |
-
-- **Target pull request.** Every wait applies to the run's pull request.
-- **Target commit.** A wait tracks the pull request's head commit when the wait
-  starts, and completes only while that commit remains the head.
-- **Settled checks.** The checks on a commit have settled when all of the
-  following conditions are met:
-  - At least one check on the commit has reported (a commit with no checks has
-    not settled).
-  - No check on the commit is still running.
-  - Every check required by the base branch has reported. If Linewright cannot
-    read which checks the base branch requires, the checks do not settle.
-  - No store CI run on the commit is incomplete or waiting for approval to run.
-- **`checks` outcome.** `checks` ends as `failed` if any check failed, and
-  `passed` if none failed.
-
 ## GitHub mapping
 
 GitHub is Linewright's store. The table below maps each store concept in this
@@ -431,6 +445,7 @@ area to its GitHub equivalent.
 | Check's description | A check run's output title, or a commit status's description |
 | Check's source | A check run's GitHub App, or one shared source for check runs with no GitHub App. For a check run from a GitHub Actions workflow run, its source also includes the workflow and triggering event. All commit statuses share one source, distinct from any check run's source |
 | Store CI job | A GitHub Actions job |
+| Error line in a store CI job's log | A line containing `##[error]` |
 | Required base-branch check | A required status check on the base branch, configured in rulesets or branch protection and matched by name |
 | Store CI run | A GitHub Actions workflow run |
 | Merge permitted by the store | GitHub reports that the pull request can be merged under its base branch's rules |
@@ -460,10 +475,9 @@ are enabled, Linewright also processes GitHub webhook deliveries as they arrive
   longer than `poll-interval`, the next poll starts immediately after it
   finishes.
 - **Polled data.** Each poll reads the issues and pull requests modified since
-  the previous poll, along with the items held by runs in flight and the
-  conditions they are waiting for. Each poll also reads the pushes made and
-  the workflow run attempts completed since the previous poll. Poll work does
-  not grow with the rest of the repository.
+  the previous poll, along with the items held by runs in flight. Each poll
+  also reads the pushes made and the workflow run attempts completed since the
+  previous poll. Poll work does not grow with the rest of the repository.
 - **CI reads.** Reading the check suites and commit statuses of one commit is
   a CI read. To produce `check_suite_completed` and `commit_status` events,
   polls read the check suites and commit statuses for two sets of commits: the
@@ -482,20 +496,27 @@ are enabled, Linewright also processes GitHub webhook deliveries as they arrive
   - Linewright first observed the repository before the push;
   - an `on` entry used `check_suite_completed` or `commit_status` at the time
     of the push.
+- **Pull request checks.** To produce `pull_request_checks_completed`, polls
+  make CI reads for the head commit of every open pull request in the same
+  cases. Such a CI read also reads the store CI runs on the commit, and
+  Linewright reads the checks that each pull request's base branch requires.
+  When the event's conclusion is `failure`, Linewright reads the logs of the
+  failed store CI jobs once to fill the event ([Events](#events)).
 - **Other commits.** Check suites and commit statuses on commits outside those
   two sets produce no events during polling, except when referenced by a
   webhook delivery ([Deliveries](webhooks.md#deliveries)).
 - **Events without an `on` entry.** When no `on` entry uses an event, polls
   and deliveries skip reads needed only for that event. For example, polls
-  skip CI reads when no `on` entry uses `check_suite_completed` or
-  `commit_status`. When an `on` entry starts using an event that no `on`
-  entry used before, only later store changes produce that event.
+  skip CI reads when no `on` entry uses `check_suite_completed`,
+  `commit_status` or `pull_request_checks_completed`. When an `on` entry starts
+  using an event that no `on` entry used before, only later store changes
+  produce that event.
 - **Reaction time.** Without webhooks, Linewright starts acting on a store
-  change within one `poll-interval` plus 10 seconds. For a change that must
-  wait first—such as for an active run to finish or for a hold to lift—this
-  bound is measured from the end of that wait. For a check suite or commit
-  status that waits for an hourly CI read, the bound is one hour plus one
-  `poll-interval` plus 10 seconds. These bounds apply when all three
+  change within one `poll-interval` plus 10 seconds. For a change that must wait
+  first—such as for an active run to finish or for a hold to lift—this bound is
+  measured from the end of that wait. For a check suite, a commit status or a
+  pull request's checks that wait for an hourly CI read, the bound is one hour
+  plus one `poll-interval` plus 10 seconds. These bounds apply when all three
   conditions are met:
   - the repository has at most 100 open pull requests and 100 commits pushed in
     the last 24 hours;

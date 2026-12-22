@@ -106,7 +106,7 @@ properties—together with criteria describing a good result.
 | `entry` | For a task captured from a group, the name of the stage at which the run entered the group at `start` |
 | `items` | The items used to fill `{{item}}` ([Contract](runs.md#contract)), each with only the comments, reviews and threads it had before `start`. A pull request has the checks that were on its head commit at `start` |
 | `event` | The starting event of the run, used to fill `{{event}}` |
-| `sessions` | For a stage task, the session records of the stage's workers that existed in the run at `start`, truncated to `start` |
+| `sessions` | At most one session record for each worker with a stage in the target. For a worker with a session in the run at `start`, the task has that session's record, truncated to `start`. For a worker whose session in the run started after `start` and continued an earlier session ([Session continuation](runs.md#session-continuation)), the task has the earlier session's record. The task has no record for any other worker |
 | `repository` | The default branch head at `start` and, if the run's branch already had earlier commits, the run branch head, with the commit history of each |
 | `properties` | The repository properties ([Repository properties](repository.md#repository-properties)) |
 | `criteria` | Criteria for a good result, written by the person or agent capturing the task |
@@ -226,13 +226,17 @@ trial output instead of GitHub.
   when the task has no `entry`. If `entry` lies inside nested groups within the
   target group, the trial's run is inside those nested groups as well. The trial
   follows each stage's `next` transitions like a normal run and ends with the
-  target group's outcome when that group ends, or earlier if the run fails or
-  reaches a wait. For each worker with a recorded session in the task, that
-  worker's stages continue in a copy of that session.
+  target group's outcome when that group ends, or earlier if the run fails. For
+  each worker with a recorded session in the task, that worker's stages
+  continue in a copy of that session.
 - **Whole-pipeline trials.** A trial targeting the whole pipeline starts where
   the pipeline's `on` routes the task's event
-  ([Starting events](pipeline.md#starting-events)). It ends when the run ends or
-  reaches a wait. No checks run and nobody reviews during a trial.
+  ([Starting events](pipeline.md#starting-events)). It ends when the run ends.
+  No checks run and nobody reviews during a trial, and the trial's writes start
+  no further runs. For each worker with a recorded session in the task, that
+  worker's stages continue in a copy of that session.
+- **Recorded sessions.** A trial continues a recorded session whatever that
+  session's age ([Session continuation](runs.md#session-continuation)).
 - **Item updates across stages.** In a group or whole-pipeline trial, Linewright
   sends each subsequent stage the task's items updated with any writes earlier
   stages of the trial made to them. After a push to a pull request's branch, the
@@ -359,7 +363,7 @@ against the task's criteria and checks whether any session of the trial learned
 how the work turned out.
 
 - **Eligible trials.** Linewright runs the scorer only on trials whose run ended
-  `done` or reached a wait.
+  `done`.
 - **Scorer settings.** The scorer's session takes its settings from the `scorer`
   mapping ([Session settings](operation.md#session-settings)).
 - **Trial rules.** The rules of [Trials](#trials) apply to a scorer with its
@@ -498,7 +502,7 @@ Each trial has a state name determined by the first matching row below:
 | Scored `fail` with no leak | "fail" |
 | Scored with a leak | "leak" |
 | Scorer is running | "scoring" |
-| Run ended `done` or reached a wait | "waiting" |
+| Run ended `done` | "waiting" |
 | Environment build or run is running | "running" |
 | Not yet started | "waiting" |
 
@@ -1056,9 +1060,10 @@ treated as nonexistent.
 
 ## Out of scope
 
-- Capturing data that a stage reads directly from GitHub on its own, such as
-  failed check logs.
-- Continuing a trial past a wait, such as with synthetic check results.
+- Capturing data that a stage reads directly from GitHub on its own, such as a
+  check's full log.
+- Running the runs that a trial's writes would start, such as a run on the
+  checks of a pull request that the trial opened.
 - Giving the scorer a reference pull request for comparison.
 - Testing pipeline stage transitions by substituting synthetic results for agent
   results.

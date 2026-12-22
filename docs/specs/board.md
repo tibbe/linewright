@@ -36,7 +36,7 @@ matching row in this table.
 | Done           | The item is closed or merged, except as described under "Work on a closed item" below.                 |
 | Working        | One of the item's runs is working.                                                                     |
 | Needs a person | The item has the `ready-for-human` label, or its last run failed.                                      |
-| In review      | The item is an open pull request, an open pull request closes it, or one of its runs is waiting.       |
+| In review      | The item is an open pull request, or an open pull request closes it.                                   |
 | Ready          | An event is waiting to start a run on the item.                                                        |
 
 - **Linewright's work.** An item is part of Linewright's work if a run has held
@@ -110,10 +110,10 @@ Merge blockers for a pull request in In review, checked in order:
   - related items: #N's parent issue and sub-issues, the issues a pull request
     closes, and the pull requests that close an issue;
   - #N's status ([Statuses](#statuses)) and when `serve` last read #N;
-  - each condition Linewright is waiting on before acting on #N next, along with
-    what ends the wait, such as "the claude usage limit, until 14:30 UTC", "the
-    drain, until `serve` restarts" or "the environment, until it is built"
-    ([Holds](runs.md#holds));
+  - each condition Linewright is waiting on before acting on #N next, with
+    its end condition, such as "the claude usage limit, until 14:30
+    UTC", "the drain, until `serve` restarts" or "the environment, until it is
+    built" ([Holds](runs.md#holds));
   - in-flight runs on #N, each with its current stage
     ([Run lifecycle](runs.md#run-lifecycle));
   - any resumable failed run on #N ([Failed runs](runs.md#failed-runs));
@@ -149,12 +149,13 @@ Merge blockers for a pull request in In review, checked in order:
 
   | Condition | Line |
   | --- | --- |
-  | a run holding #N | "run ID, until it ends or comes to a wait" |
+  | a run holding #N | "run ID, until it ends" |
   | one open issue blocking #N | "#A, until it is closed" |
   | multiple open issues blocking #N | "#A and #B, until they are closed", or "#A, #B and #C, until they are closed" |
   | the drain | "the drain, until `serve` restarts" |
   | a harness's usage limit, with a reset time | "the HARNESS usage limit, until TIME" |
   | a harness's usage limit, with no reset time | "the HARNESS usage limit, until no session waits for it" |
+  | the daily cost limit | "the daily cost limit, until TIME", where TIME is when the next day begins |
   | the environment | "the environment, until it is built" |
   | the repository's files | "the repository's files, until the default branch has files that Linewright can use" |
   | working runs at `max-runs` | "a place among the working runs, until fewer than `max-runs` runs work" |
@@ -361,16 +362,17 @@ Facts:
 | "Parent" | the parent issue's icon ([Icons](design_system.md#icons)) at `size-[1em]`, followed `gap-1` later by "#" and the parent issue's number (such as "#1741") as a daisyUI `link`, `link-hover`, to the parent issue's Item screen | | while #N has a parent issue |
 | "Filed by" | "Run" followed by the filing run's ID (such as "Run 1234") as a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) screen | | while a run filed #N |
 
-Waits, where TIME is when the wait ends and each hold's end condition comes from
-the "Ends when" column of [Holds](runs.md#holds):
+Waits, where TIME is when the condition ends and each hold's end condition
+comes from the "Ends when" column of [Holds](runs.md#holds):
 
 | Condition | Waiting for | Until |
 | --- | --- | --- |
-| a run holding #N | "Run" followed by the run's ID (such as "Run 1234") as a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) screen | "the run ends or comes to a wait" |
+| a run holding #N | "Run" followed by the run's ID (such as "Run 1234") as a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) screen | "the run ends" |
 | an open issue blocking #N | the blocking issue as an [item name](components.md#item-name) | "the issue is closed" |
 | the drain | "The drain" | the end of the drain |
 | a harness's usage limit, with a reset time | "The HARNESS usage limit" | TIME |
 | a harness's usage limit, with no reset time | "The HARNESS usage limit" | the end of the usage limit |
+| the daily cost limit | "The daily cost limit" | TIME |
 | the environment | "The environment" | the end of the environment |
 | the repository's files | "The repository's files" | the end of the files |
 | working runs at `max-runs` | "A place among the working runs" | "fewer than `max-runs` runs work" |

@@ -1,7 +1,7 @@
 # Architecture
 
 Events drive Linewright. Each poll of GitHub turns repository changes into
-events that start runs or end waits. Linewright keeps the state of each run in
+events that start runs. Linewright keeps the state of each run in
 its own database, while agents perform the work: each agent receives its work
 in a prompt and returns a result for Linewright to apply.
 
@@ -52,8 +52,8 @@ local records.
   turns each difference into an event ([Polling](store.md#polling)). On a
   webhook delivery, Linewright handles the change immediately instead of
   waiting for the next poll ([Deliveries](webhooks.md#deliveries)).
-- **Run state.** Linewright records each run's current stage, active wait
-  condition and store writes ([Ending](runs.md#ending)), and derives each
+- **Run state.** Linewright records each run's current stage and store writes
+  ([Ending](runs.md#ending)), and derives each
   item's status from those records together with the store
   ([Statuses](board.md#statuses)).
 - **Identity.** Linewright authenticates with a token for a dedicated GitHub
@@ -111,7 +111,7 @@ make complete in that format and deletes every record it cannot.
 - **Dependent data.** Removing a record also removes everything belonging to
   it, such as a run's sessions and their files.
 - **Upgrade log.** During startup, `serve` logs the count of removed records by
-  kind, along with the item of every removed run that was waiting or had
+  kind, along with the item of every removed run that was in flight or had
   failed.
 - **Exclusive access.** `serve` changes the schema only while no other
   Linewright process has the database open; otherwise it exits with an error
@@ -133,22 +133,43 @@ everything else.
 | Internal bookkeeping that no person sets | Bookkeeping tracks the work of 0.27 stages and automations, such as the branches they pushed |
 
 - **Logged items.** When logging removed runs, a 0.27 run that had handed its
-  item back to a person counts as a waiting run.
+  item back to a person counts as a run in flight.
+
+#### From releases with waits
+
+Releases up to 0.30 let a run pause at a wait, a stage that ended once a pull
+request's checks settled or the store permitted its merge. A run keeps the
+pipeline it started with
+([Linewright's files](repository.md#linewrights-files)), so a run from such a
+release can have a pipeline with a wait. Upgrading from a release with waits
+keeps every run and changes the runs below.
+
+| Run stored by a release with waits | Upgrade |
+| --- | --- |
+| A run in flight whose pipeline has a wait | The run ends as `cancelled` |
+| A failed run whose pipeline has a wait | Linewright discards the run ([Failed runs](runs.md#failed-runs)) |
+| A run that went through a wait | The run's record no longer lists the wait among its stages |
+
+- **Logged items.** During startup, `serve` logs the item of every run that the
+  upgrade cancels or discards.
 
 ## Agent sessions
 
 Linewright runs each agent in a headless session through its configured harness
 ([Harnesses](sessions.md#harnesses)), behind a single harness interface. An
-agent's behavior depends solely on its prompt, the repository and what it reads
-during the session.
+agent's behavior depends solely on its prompt, the repository, what it reads
+during the session, and the earlier session that its session continues
+([Session continuation](runs.md#session-continuation)).
 
 - **Shared run clone.** All sessions of a run work in the run's clone
   ([Clones and branches](runs.md#clones-and-branches)) behind a single harness
   interface.
 - **Child processes.** Sessions run as processes alongside Linewright
   ([Isolation](sessions.md#isolation)).
-- **Worker session reuse.** When a later stage uses the same worker, Linewright
-  resumes that worker's session in the harness.
+- **Worker session reuse.** When a later stage in a run uses the same worker,
+  Linewright resumes that worker's session in the harness. When a session
+  continues a session from an earlier run, the harness starts the new session
+  from a copy of the earlier session's record, without changing that record.
 - **Result extraction.** Linewright reads the stage result from the last
   message of the session's turn and validates it against the schema itself
   ([Contract](runs.md#contract)).
