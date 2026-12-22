@@ -24,4 +24,5 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 linewright-core = { workspace = true, features = ["test-utils"] }
+tempfile = { workspace = true }
 test-log = { workspace = true }

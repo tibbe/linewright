@@ -1040,8 +1040,8 @@ impl Drawn<'_> {
             }),
         };
         let written = Written::Call {
-            tool: call.tool.name(),
-            argument: &call.argument(self.model.dir.as_deref()),
+            tool: &call.tool,
+            argument: &call.shown_argument(self.model.dir.as_deref()),
             account,
         };
         format!(

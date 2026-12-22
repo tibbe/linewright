@@ -19,7 +19,7 @@ use crate::config::{
     BenchmarkCommand, BenchmarkRunCommand, Cli, Command, Config, EnvironmentCommand, Invocation,
     LogFormat, ResolveError, Settings, Since,
 };
-use crate::database::Database;
+use crate::database::{Database, UpgradeSettings};
 use crate::domain::{Number, Repo, Timestamp};
 use crate::drain::{self, Asked, Exiting, Said, Timeout, Waiting};
 use crate::ending::Ends;
@@ -113,6 +113,7 @@ impl Lw<'_> {
             database,
             ends,
             winding_up.clone(),
+            UpgradeSettings::of(config, program.translator),
         );
         Factory::start(github, harness, Arc::new(SystemClock), factory_config).await
     }
@@ -1010,8 +1011,10 @@ async fn work(
         Command::Validate { .. } => unreachable!("`main` validates before it reads settings"),
         Command::Serve => {
             log.begin();
+            let upgrade = UpgradeSettings::of(&config, lw.systems.harness_program().translator);
             serving::serve(
                 &config,
+                &upgrade,
                 Arc::new(SystemClock),
                 &socket_dir(),
                 winding_up,

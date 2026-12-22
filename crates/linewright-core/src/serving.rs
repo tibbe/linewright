@@ -33,9 +33,9 @@ use crate::webhook::{Listener, Pending};
 use crate::winding_up::WindingUp;
 use crate::work_settings::{Environments, SessionWork, Split};
 
-/// Serves `config`'s repository: claims its local API in `socket_dir`,
-/// listens for webhooks and serves the web UI, `ui`'s router, where `config`
-/// says, and only then calls `start` for the factory and serves with it
+/// Serves `config`'s repository, its database upgraded with `upgrade`:
+/// claims its local API in `socket_dir`, listens for webhooks and serves the
+/// web UI, `ui`'s router, where `config` says, and only then calls `start` for the factory and serves with it
 /// until a drain or a stop. It tells `start` the address the web UI listens
 /// on, with the port the system chose where `ui-address` has port 0, or
 /// `None` when `config` serves no web UI. The pages and the API tell the
@@ -48,6 +48,7 @@ use crate::work_settings::{Environments, SessionWork, Split};
 /// when `start` fails, or when serving fails.
 pub async fn serve<Start, Started>(
     config: &Config,
+    upgrade: &UpgradeSettings,
     clock: Arc<dyn Clock>,
     socket_dir: &Path,
     winding_up: &WindingUp,
@@ -67,7 +68,7 @@ where
     let since = clock.now();
     let work_dir = config.repo_work_dir()?;
     let claimed = api::claim(socket_dir, &work_dir.repo)?;
-    let database = Database::upgrade(&work_dir.resolve(), &UpgradeSettings::of(config)).await?;
+    let database = Database::upgrade(&work_dir.resolve(), upgrade).await?;
     let pending = Pending::default();
     let listener = match &config.webhooks {
         Some(webhooks) => Some(Listener::bind(webhooks, pending.clone(), clock.clone()).await?),
@@ -310,7 +311,8 @@ impl Starting {
         }
     }
 
-    /// The factory's config, keeping its work in `work_dir`.
+    /// The factory's config, keeping its work in `work_dir`, upgrading the
+    /// databases it opens with `upgrade`.
     pub fn factory_config(
         self,
         config: &Config,
@@ -318,6 +320,7 @@ impl Starting {
         database: Database,
         ends: Ends,
         winding_up: WindingUp,
+        upgrade: UpgradeSettings,
     ) -> FactoryConfig {
         FactoryConfig {
             max_runs: config.max_runs,
@@ -335,7 +338,7 @@ impl Starting {
             trial_linewright_env: self.trial_linewright_env,
             work_dir,
             database,
-            upgrade: UpgradeSettings::of(config),
+            upgrade,
             session_token: self.sessions.token,
             secrets: self.sessions.secrets,
             ends,

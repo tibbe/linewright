@@ -1119,7 +1119,7 @@ async fn a_turn_that_retries_an_overloaded_api_and_then_finishes_finishes_the_tu
 /// An assistant message, `uuid`, saying `text`, as Claude Code 2.1.287
 /// streamed one and keeps it in its transcript.
 fn message(uuid: &str, text: &str) -> Value {
-    let recorded = linewright_core::testing::TURN_2
+    let recorded = CLAUDE_CODES_TURN_2
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|event| {
@@ -1954,6 +1954,14 @@ async fn a_turn_that_went_on_past_a_refusal_and_then_failed_is_not_refused() {
     );
 }
 
+/// A recorded transcript's first turn, as Claude Code 2.1.287 streamed it.
+const CLAUDE_CODES_TURN_1: &str =
+    include_str!("../../../linewright-claude/tests/fixtures/turn-1.jsonl");
+
+/// Its second turn.
+const CLAUDE_CODES_TURN_2: &str =
+    include_str!("../../../linewright-claude/tests/fixtures/turn-2.jsonl");
+
 /// The turns the fake `claude` in `dir` logged, in order.
 fn logged_turns(dir: &Path) -> Vec<LoggedTurn> {
     std::fs::read_to_string(dir.join("turns.jsonl"))
@@ -1963,11 +1971,11 @@ fn logged_turns(dir: &Path) -> Vec<LoggedTurn> {
         .collect()
 }
 
-/// The first event of [`linewright_core::testing::TURN_1`], as Claude Code
+/// The first event of [`CLAUDE_CODES_TURN_1`], as Claude Code
 /// 2.1.287 streamed it, that `wanted` picks, without its `uuid`, so that
 /// there is no transcript to check it against.
 fn recorded_event(wanted: impl Fn(&Value) -> bool) -> Value {
-    let mut event = linewright_core::testing::TURN_1
+    let mut event = CLAUDE_CODES_TURN_1
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|event| wanted(event))

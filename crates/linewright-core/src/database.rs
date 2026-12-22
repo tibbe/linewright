@@ -24,6 +24,7 @@ mod numbered_runs;
 mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
+mod session_records;
 mod stage_tree;
 mod task_sessions;
 mod trial_sessions;
@@ -51,6 +52,9 @@ pub(crate) enum Migration {
     /// change, which it rolls back by failing, so it must be idempotent:
     /// the next open runs it again on what a failed run left.
     WorkDir(fn(&Path) -> anyhow::Result<()>),
+    /// A change of the files of the work directory, as
+    /// [`Migration::WorkDir`]'s, that reads the operator's settings.
+    WorkDirSettings(fn(&Path, &UpgradeSettings) -> anyhow::Result<()>),
     /// Moves of the files of the work directory that the database refers
     /// to, which the query gives, run on the schema as the change has made
     /// it so far: rows of a source and a target, each a path relative to
@@ -159,6 +163,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_HEEDED),
     Migration::Sql(NO_PUSH_ID_MARKS),
     Migration::Sql(CI_WATCHED_MARKS),
+    session_records::OUTPUTS,
 ];
 
 /// Keeps, of the commits that earlier releases watched for CI, each that a
@@ -1155,22 +1160,42 @@ enum Absent {
 pub struct UpgradeSettings {
     /// The operator's `session-env` and `session-pass-env`.
     operator_env: crate::session_env::OperatorEnv,
+    /// What translates the native stream that earlier releases kept in
+    /// sessions' outputs.
+    translator: crate::transcript::NewTranslator,
 }
 
 impl UpgradeSettings {
-    /// What `config`, which is checked, gives an upgrade.
-    pub fn of(config: &crate::config::Config) -> UpgradeSettings {
+    /// What `config`, which is checked, gives an upgrade, translating what
+    /// earlier releases' sessions kept with `translator`.
+    pub fn of(
+        config: &crate::config::Config,
+        translator: crate::transcript::NewTranslator,
+    ) -> UpgradeSettings {
         UpgradeSettings {
             operator_env: config.operator_env.clone(),
+            translator,
         }
     }
 
     /// The settings of an upgrade in a test or a fake, which has no
-    /// operator's config: no `session-env` or `session-pass-env`.
+    /// operator's config: no `session-env` or `session-pass-env`, and
+    /// sessions' outputs kept as records.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn for_tests() -> UpgradeSettings {
         UpgradeSettings {
             operator_env: crate::session_env::OperatorEnv::default(),
+            translator: || Box::new(crate::transcript::Records),
+        }
+    }
+
+    /// The settings of an upgrade in a test, translating what earlier
+    /// releases' sessions kept with `translator`.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn translating(translator: crate::transcript::NewTranslator) -> UpgradeSettings {
+        UpgradeSettings {
+            translator,
+            ..UpgradeSettings::for_tests()
         }
     }
 }
@@ -1204,6 +1229,28 @@ enum Standing {
     Current,
     Behind(u32),
 }
+
+#[cfg(any(test, feature = "test-utils"))]
+impl Database {
+    /// Makes the work directory's database as Linewright 0.30 left it, and
+    /// closes it, for a test of the upgrade from that release.
+    pub async fn make_of_0_30(work_dir: &Path) {
+        let (of_0_30, _) = MIGRATIONS.split_at(SCHEMA_OF_0_30);
+        let made = Self::open_in(
+            work_dir,
+            of_0_30,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap();
+        made.pool().close().await;
+    }
+}
+
+/// How many of [`MIGRATIONS`] Linewright 0.30 made.
+#[cfg(any(test, feature = "test-utils"))]
+const SCHEMA_OF_0_30: usize = 62;
 
 #[cfg(test)]
 impl Database {
@@ -1520,6 +1567,14 @@ async fn migrate_on(
                 foreign_keys_met(&mut tx).await.with_context(changing)?;
                 let change = *change;
                 on_work_dir(work_dir, lock, change)
+                    .await
+                    .context("changing the work directory")
+                    .with_context(changing)?;
+            }
+            Migration::WorkDirSettings(change) => {
+                foreign_keys_met(&mut tx).await.with_context(changing)?;
+                let (change, settings) = (*change, settings.clone());
+                on_work_dir(work_dir, lock, move |work_dir| change(work_dir, &settings))
                     .await
                     .context("changing the work directory")
                     .with_context(changing)?;

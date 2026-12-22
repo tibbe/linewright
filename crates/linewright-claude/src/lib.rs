@@ -22,6 +22,10 @@ use linewright_core::work_settings::{Effort, Model};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+mod translator;
+
+pub use translator::Translator;
+
 /// Claude Code, running sessions with its settings.
 pub struct ClaudeCode(pub HarnessSettings);
 
@@ -165,6 +169,7 @@ pub const PROGRAM: Program = Program {
         headers: &HEADER_VARIABLES,
         settings: &SETTINGS,
     },
+    translator: || Box::new(Translator::default()),
 };
 
 /// What Linewright sets for a session, over any variable of the same name
@@ -909,6 +914,7 @@ impl ClaudeCode {
             let mut version = None;
             let mut last_message = LastMessage::default();
             let mut wait = InTurnWait::NotWaiting;
+            let mut translator = self.translator();
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = self.0.redaction.apply(&line);
                 let event = serde_json::from_str::<serde_json::Value>(&line).ok();
@@ -929,11 +935,13 @@ impl ClaudeCode {
                     refusal = None;
                 }
                 if let Some(file) = output.as_mut() {
-                    let written = match followed.transcript_line {
-                        Some(ours) => format!("{ours}\n{line}"),
-                        None => line,
-                    };
-                    let _ = file.write_all(format!("{written}\n").as_bytes()).await;
+                    let written: String = followed
+                        .transcript_line
+                        .into_iter()
+                        .chain(translator.line(&line).iter().map(transcript::Record::line))
+                        .map(|written| format!("{written}\n"))
+                        .collect();
+                    let _ = file.write_all(written.as_bytes()).await;
                 }
                 let Some(event) = event else {
                     continue;
@@ -1166,6 +1174,10 @@ impl Harness for ClaudeCode {
                     .map(|(name, value)| (name.into(), value.to_os_string())),
             )
             .collect()
+    }
+
+    fn translator(&self) -> Box<dyn transcript::Translator> {
+        (PROGRAM.translator)()
     }
 
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {

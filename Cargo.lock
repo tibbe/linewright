@@ -2141,6 +2141,7 @@ dependencies = [
  "linewright-core",
  "serde",
  "serde_json",
+ "tempfile",
  "test-log",
  "tokio",
  "tracing",

@@ -239,28 +239,12 @@ fn json_prints_one_object_per_entry_and_line() {
 fn verbose_shows_content_of_kinds_it_has_no_line_of_its_own_for() {
     let events = [
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:01Z",
-            "message": {"content": [{"type": "mystery", "data": "x"}]},
-        }),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:02Z",
-            "message": {"content": [
-                {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.png"}},
-                {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "b.txt"}},
-            ]},
-        }),
-        json!({
-            "type": "user",
-            "timestamp": "2026-10-13T10:00:03Z",
-            "message": {"content": [
-                {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": "png"}]},
-                {"type": "tool_result", "tool_use_id": "t2", "content": "one\ntwo"},
-            ]},
-            "tool_use_result": {"note": "shared"},
-        }),
+        json!({"type": "other", "at": "2026-10-13T10:00:01Z", "value": {"data": "x", "type": "mystery"}}),
+        json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t1", "tool": "Read", "argument": "a.png", "input": {"file_path": "a.png"}}),
+        json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t2", "tool": "Read", "argument": "b.txt", "input": {"file_path": "b.txt"}}),
+        json!({"type": "returned", "at": "2026-10-13T10:00:03Z", "id": "t1", "other": [{"source": "png", "type": "image"}], "outcome": {"read": {"lines": 0}}, "text": ""}),
+        json!({"type": "returned", "at": "2026-10-13T10:00:03Z", "id": "t2", "outcome": {"read": {"lines": 2}}, "text": "one\ntwo"}),
+        json!({"type": "other", "at": "2026-10-13T10:00:03Z", "value": {"tool_use_result": {"note": "shared"}}}),
     ];
     let record = SessionRecord {
         output: events.iter().map(|event| format!("{event}\n")).collect(),
@@ -301,72 +285,40 @@ Session 1, started 2026-10-13 10:00:00 UTC
     );
 }
 
-/// A turn in which, between two of the agent's replies, Claude Code relays a
-/// message mid-turn, its user entry `relayed`.
-fn relaying(relayed: serde_json::Value) -> SessionRecord {
+#[test_log::test]
+fn a_message_relayed_mid_turn_shows_in_full_as_context() {
     let events = [
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:01Z",
-            "message": {"content": [{"type": "text", "text": "Reading the issue."}]},
-        }),
-        relayed,
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:03Z",
-            "message": {"content": [{"type": "text", "text": "Done."}]},
-        }),
+        json!({"type": "message", "at": "2026-10-13T10:00:01Z", "text": "Reading the issue."}),
+        json!({"type": "context", "at": "2026-10-13T10:00:02Z", "text": "Also check the README."}),
+        json!({"type": "message", "at": "2026-10-13T10:00:03Z", "text": "Done."}),
     ];
-    SessionRecord {
-        output: events.iter().map(|event| format!("{event}\n")).collect(),
+    let record = SessionRecord {
+        output: output_of(&events),
         ..SessionRecord::default()
-    }
-}
+    };
 
-/// The user text entry marked `isSynthetic` that Claude Code streamed in
-/// `TURN_1`, saying `Also check the README.` at 10:00:02.
-fn relayed_message() -> serde_json::Value {
-    let mut relayed = linewright_core::testing::TURN_1
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|entry| entry["type"] == "user" && entry["isSynthetic"] == true)
-        .unwrap();
-    relayed["timestamp"] = json!("2026-10-13T10:00:02Z");
-    relayed["message"]["content"][0]["text"] = json!("Also check the README.");
-    relayed
-}
-
-#[test_log::test]
-fn a_relayed_user_message_marked_synthetic_reads_as_any_other() {
-    let marked = relayed_message();
-    let mut unmarked = marked.clone();
-    unmarked.as_object_mut().unwrap().remove("isSynthetic");
-
-    for relayed in [marked, unmarked] {
-        let record = relaying(relayed);
-        assert_eq!(
-            transcript::render(
-                &of(std::slice::from_ref(&record)),
-                Verbosity::Compact,
-                false
-            ),
-            "Run 105\n\
-             Session 1, started 2026-10-13 10:00:00 UTC\n \
-             0:01  Reading the issue.\n \
-             0:03  Done.\n \
-             0:03  Worked, interrupted\n"
-        );
-        assert_eq!(
-            transcript::render(&of(&[record]), Verbosity::Full, false),
-            "Run 105\n\
-             Session 1, started 2026-10-13 10:00:00 UTC\n \
-             0:01  Reading the issue.\n \
-             0:02  Context: Also check the README.\n \
-             0:03  Done.\n \
-             0:03  Worked, interrupted\n"
-        );
-    }
+    assert_eq!(
+        transcript::render(
+            &of(std::slice::from_ref(&record)),
+            Verbosity::Compact,
+            false
+        ),
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:01  Reading the issue.\n \
+         0:03  Done.\n \
+         0:03  Worked, interrupted\n"
+    );
+    assert_eq!(
+        transcript::render(&of(&[record]), Verbosity::Full, false),
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:01  Reading the issue.\n \
+         0:02  Context: Also check the README.\n \
+         0:03  Done.\n \
+         0:03  Worked, interrupted\n"
+    );
 }
 
 #[test_log::test]
@@ -374,21 +326,8 @@ fn json_gives_a_tool_call_null_for_what_it_holds_once_it_returns() {
     let record = SessionRecord {
         output: [
             json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-            json!({
-                "type": "assistant",
-                "timestamp": "2026-10-13T10:00:02Z",
-                "message": {"content": [
-                    {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.txt"}},
-                    {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "cargo test"}},
-                ]},
-            }),
-            json!({
-                "type": "user",
-                "timestamp": "2026-10-13T10:00:03Z",
-                "message": {"content": [
-                    {"type": "tool_result", "tool_use_id": "t1", "content": "one\ntwo"},
-                ]},
-            }),
+            json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t1", "tool": "Read", "argument": "a.txt", "input": {"file_path": "a.txt"}}), json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t2", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}}),
+            json!({"type": "returned", "at": "2026-10-13T10:00:03Z", "id": "t1", "outcome": {"read": {"lines": 2}}, "text": "one\ntwo"}),
         ]
         .iter()
         .map(|event| format!("{event}\n"))
@@ -468,7 +407,7 @@ fn with_keys(object: serde_json::Value, more: serde_json::Value) -> serde_json::
 /// `record` as written up to the agent's first tool call, its result still
 /// to come.
 fn first_call_made(record: &SessionRecord) -> SessionRecord {
-    let called = record.output.find(r#""type": "tool_use""#).unwrap();
+    let called = record.output.find(r#""type":"call""#).unwrap();
     written(
         record,
         called + record.output[called..].find('\n').unwrap() + 1,
@@ -513,9 +452,10 @@ fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_an
     shown.extend(follower.end(&[record]));
 
     assert_eq!(
-        at_each_line[..4],
+        at_each_line[..5],
         [
             "Run 105\nSession 1, started 2026-10-13 10:09:08 UTC\n",
+            "",
             "",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → running\n",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines\n",
@@ -626,21 +566,11 @@ fn following_shows_a_tool_call_as_running_as_soon_as_it_is_made() {
     };
     let first = events(&[
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:02Z",
-            "message": {"content": [
-                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-            ]},
-        }),
+        json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t1", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}}),
     ]);
     let second = events(&[
         json!({"type": "linewright-turn", "started_at": "2026-10-13T11:00:00Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T11:00:05Z",
-            "message": {"content": [{"type": "text", "text": "Starting over."}]},
-        }),
+        json!({"type": "message", "at": "2026-10-13T11:00:05Z", "text": "Starting over."}),
     ]);
     let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
@@ -670,22 +600,9 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
     let record = SessionRecord {
         output: [
             json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-            json!({
-                "type": "assistant",
-                "timestamp": "2026-10-13T10:00:02Z",
-                "message": {"content": [
-                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-                ]},
-            }),
-            json!({
-                "type": "user",
-                "timestamp": "2026-10-13T10:00:04Z",
-                "message": {"content": [
-                    {"type": "tool_result", "tool_use_id": "t1", "content": "Moved to the background."},
-                ]},
-                "tool_use_result": {"backgroundTaskId": "b1"},
-            }),
-            json!({"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "completed"}),
+            json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t1", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}}),
+            json!({"type": "returned", "at": "2026-10-13T10:00:04Z", "id": "t1", "details": {"backgroundTaskId": "b1"}, "outcome": "moved-to-background", "text": "Moved to the background."}),
+            json!({"type": "background-ended", "id": "t1", "how": "completed"}), json!({"type": "event", "value": {"status": "completed", "subtype": "task_notification", "tool_use_id": "t1", "type": "system"}}),
         ]
         .iter()
         .map(|event| format!("{event}\n"))
@@ -715,51 +632,54 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
 
 #[test_log::test]
 fn json_ties_each_tool_call_and_sub_agent_object_to_the_agents_call_ids() {
-    let tool_use = |id: &str, name: &str, input: serde_json::Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});
-    let result =
-        |id: &str, text: &str| json!({"type": "tool_result", "tool_use_id": id, "content": text});
-    let message = |kind: &str, parent: Option<&str>, content: Vec<serde_json::Value>| {
+    let at = "2026-10-13T10:00:01Z";
+    let thread = |parent: Option<&str>| {
+        parent.map_or(json!("main"), |call| json!({"sub-agent": {"call": call}}))
+    };
+    let call = |parent: Option<&str>, id: &str, tool: &str, argument: &str, input| {
         json!({
-            "type": kind,
-            "timestamp": "2026-10-13T10:00:01Z",
-            "parent_tool_use_id": parent,
-            "message": {"content": content},
+            "type": "call", "at": at, "thread": thread(parent), "id": id, "tool": tool,
+            "argument": argument, "input": input,
         })
     };
-    let assistant = |parent, content| message("assistant", parent, content);
-    let user = |parent, content| message("user", parent, content);
+    let result = |id: &str, text: &str, outcome| json!({"type": "returned", "at": at, "id": id, "text": text, "outcome": outcome});
+    let said = |kind: &str, parent: Option<&str>, text: &str| json!({"type": kind, "at": at, "thread": thread(parent), "text": text});
     let parallel_calls_with_a_nested_one_returning_out_of_order = [
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        assistant(
+        call(
             None,
-            vec![
-                tool_use("a1", "Agent", json!({"description": "Review"})),
-                tool_use("b1", "Bash", json!({"command": "cargo test"})),
-            ],
+            "a1",
+            "Agent",
+            "Review",
+            json!({"description": "Review"}),
         ),
-        user(
+        call(
+            None,
+            "b1",
+            "Bash",
+            "cargo test",
+            json!({"command": "cargo test"}),
+        ),
+        said("context", Some("a1"), "Review it."),
+        call(
             Some("a1"),
-            vec![json!({"type": "text", "text": "Review it."})],
+            "a2",
+            "Agent",
+            "Look deeper",
+            json!({"description": "Look deeper"}),
         ),
-        assistant(
-            Some("a1"),
-            vec![tool_use(
-                "a2",
-                "Agent",
-                json!({"description": "Look deeper"}),
-            )],
-        ),
-        assistant(
+        said("message", Some("a2"), "Reading."),
+        call(
             Some("a2"),
-            vec![
-                json!({"type": "text", "text": "Reading."}),
-                tool_use("r1", "Read", json!({"file_path": "a.rs"})),
-            ],
+            "r1",
+            "Read",
+            "a.rs",
+            json!({"file_path": "a.rs"}),
         ),
-        user(None, vec![result("b1", "ok")]),
-        user(Some("a2"), vec![result("r1", "one")]),
-        user(Some("a1"), vec![result("a2", "Fine.")]),
-        user(None, vec![result("a1", "Clean.")]),
+        result("b1", "ok", json!({"exited": {"lines": 1}})),
+        result("r1", "one", json!({"read": {"lines": 1}})),
+        result("a2", "Fine.", json!("said")),
+        result("a1", "Clean.", json!("said")),
     ];
     let record = SessionRecord {
         output: parallel_calls_with_a_nested_one_returning_out_of_order
@@ -1235,27 +1155,21 @@ fn a_maintenance_commands_output_is_read_once_its_end_is_even_when_a_read_stops_
 }
 
 #[test_log::test]
-fn an_agent_call_that_returns_nothing_of_a_sub_agent_that_neither_finished_nor_went_on_is_done() {
-    let message = |kind: &str, at: &str, content: serde_json::Value| json!({"type": kind, "timestamp": at, "message": {"content": content}});
+fn a_call_that_said_nothing_is_done() {
+    let call = |id: &str, tool: &str, argument: &str| {
+        json!({
+            "type": "call", "at": "2026-10-13T10:00:02Z", "id": id, "tool": tool,
+            "argument": argument, "input": {"description": argument},
+        })
+    };
+    let returned = |id: &str, text: &str| json!({"type": "returned", "at": "2026-10-13T10:00:05Z", "id": id, "text": text, "outcome": "said"});
     let record = SessionRecord {
         output: output_of(&[
             json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-            message(
-                "assistant",
-                "2026-10-13T10:00:02Z",
-                json!([
-                    {"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review"}},
-                    {"type": "tool_use", "id": "t1", "name": "Task", "input": {"description": "Test"}},
-                ]),
-            ),
-            message(
-                "user",
-                "2026-10-13T10:00:05Z",
-                json!([
-                    {"type": "tool_result", "tool_use_id": "a1", "content": ""},
-                    {"type": "tool_result", "tool_use_id": "t1", "content": " \n"},
-                ]),
-            ),
+            call("a1", "Agent", "Review"),
+            call("t1", "Task", "Test"),
+            returned("a1", ""),
+            returned("t1", " \n"),
         ]),
         ..SessionRecord::default()
     };
@@ -1287,11 +1201,11 @@ fn a_run_that_started_no_session_says_so() {
 fn following_a_session_yet_to_write_anything_shows_the_runs_header_once() {
     let record = recorded();
     let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
-    let third_line = record.output.match_indices('\n').nth(2).unwrap().0 + 1;
+    let first_call = record.output.match_indices('\n').nth(3).unwrap().0 + 1;
 
     let before = text(&follower.update(&[SessionRecord::default()]));
     let still = text(&follower.update(&[SessionRecord::default()]));
-    let written = text(&follower.update(&[written(&record, third_line)]));
+    let written = text(&follower.update(&[written(&record, first_call)]));
 
     assert_eq!(
         [before, still, written],
@@ -1473,13 +1387,7 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
 fn calling(events: &[serde_json::Value]) -> SessionRecord {
     let mut all = vec![
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T10:00:02Z",
-            "message": {"content": [
-                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-            ]},
-        }),
+        json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "t1", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}}),
     ];
     all.extend_from_slice(events);
     SessionRecord {
@@ -1492,15 +1400,9 @@ fn session_ended(at: &str) -> serde_json::Value {
     serde_json::from_str(&transcript::session_ended(time(at))).unwrap()
 }
 
-fn returned(at: &str, result: &serde_json::Value) -> serde_json::Value {
-    json!({
-        "type": "user",
-        "timestamp": at,
-        "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "t1", "content": "Done."},
-        ]},
-        "tool_use_result": result.clone(),
-    })
+/// The call `t1` returning `at`, saying "Done.", as `outcome` says.
+fn returned(at: &str, outcome: &serde_json::Value) -> serde_json::Value {
+    json!({"type": "returned", "at": at, "id": "t1", "text": "Done.", "outcome": outcome})
 }
 
 /// How long the call `t1` that `record` makes lasted, as much of it
@@ -1515,12 +1417,16 @@ fn call_lasted(record: &SessionRecord, written: Written) -> Option<Lasted> {
 
 #[test_log::test]
 fn a_tool_call_runs_until_it_returns_or_ends_in_the_background_or_its_session_ends() {
-    let returned_at_5 = calling(&[returned("2026-10-13T10:00:05Z", &json!({}))]);
-    let moved = returned("2026-10-13T10:00:03Z", &json!({"backgroundTaskId": "b1"}));
+    let returned_at_5 = calling(&[returned(
+        "2026-10-13T10:00:05Z",
+        &json!({"exited": {"lines": 1}}),
+    )]);
+    let moved = returned("2026-10-13T10:00:03Z", &json!("moved-to-background"));
     let in_the_background = calling(std::slice::from_ref(&moved));
     let ended_in_the_background = calling(&[
         moved,
-        json!({"type": "system", "subtype": "task_notification", "timestamp": "2026-10-13T10:00:12Z", "tool_use_id": "t1", "status": "completed"}),
+        json!({"type": "background-ended", "at": "2026-10-13T10:00:12Z", "id": "t1", "how": "completed"}),
+        json!({"type": "event", "at": "2026-10-13T10:00:12Z", "value": {"status": "completed", "subtype": "task_notification", "timestamp": "2026-10-13T10:00:12Z", "tool_use_id": "t1", "type": "system"}}),
     ]);
     let ended_at_9 = calling(&[session_ended("2026-10-13T10:00:09Z")]);
     let made = calling(&[]);
@@ -1628,16 +1534,12 @@ fn a_session_goes_on_until_it_ends_at_the_time_its_record_gives_if_any() {
 fn a_wait_after_a_turn_the_harness_ended_comes_before_its_follow_up() {
     let follow_up = json!({"type": "linewright-turn", "started_at": "2026-10-13T12:00:01Z", "started_by": "follow-up"});
     let mut waited = calling(&[
-        returned("2026-10-13T10:00:03Z", &json!({})),
+        returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
         turn_ended("2026-10-13T10:00:04Z"),
         waiting("2026-10-13T10:00:05Z", "2026-10-13T12:00:00Z"),
         waited("2026-10-13T12:00:01Z"),
         follow_up,
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T12:00:06Z",
-            "message": {"content": [{"type": "text", "text": "Done."}]},
-        }),
+        json!({"type": "message", "at": "2026-10-13T12:00:06Z", "text": "Done."}),
         turn_ended("2026-10-13T12:00:07Z"),
         waiting_with_no_reset("2026-10-13T12:00:30Z"),
         session_ended("2026-10-13T12:01:00Z"),
@@ -1763,15 +1665,18 @@ fn a_session_lasts_from_its_start_to_its_end_leaving_out_its_waits_for_the_usage
 
 #[test_log::test]
 fn a_session_whose_end_is_not_known_lasts_to_its_last_entry() {
-    let returned_at_5 = calling(&[returned("2026-10-13T10:00:05Z", &json!({}))]);
+    let returned_at_5 = calling(&[returned(
+        "2026-10-13T10:00:05Z",
+        &json!({"exited": {"lines": 1}}),
+    )]);
     let cut_off_waiting = calling(&[
-        returned("2026-10-13T10:00:05Z", &json!({})),
+        returned("2026-10-13T10:00:05Z", &json!({"exited": {"lines": 1}})),
         waiting("2026-10-13T10:00:06Z", "2026-10-13T12:00:00Z"),
     ]);
     let waited_between = calling(&[
         waiting("2026-10-13T10:00:03Z", "2026-10-13T12:00:00Z"),
         waited("2026-10-13T12:00:00Z"),
-        returned("2026-10-13T12:00:05Z", &json!({})),
+        returned("2026-10-13T12:00:05Z", &json!({"exited": {"lines": 1}})),
     ]);
 
     assert_eq!(
@@ -1915,18 +1820,17 @@ fn turn_ended(at: &str) -> serde_json::Value {
 }
 
 fn thinking_tokens() -> serde_json::Value {
-    json!({"type": "system", "subtype": "thinking_tokens", "parent_tool_use_id": null})
+    json!({"type": "thinking"})
 }
 
-/// An assistant event at `at` thinking `text`, of the sub-agent the call
+/// A thought that ended at `at`, holding `text`, of the sub-agent the call
 /// `parent` started, if any.
 fn thinking(at: &str, text: &str, parent: Option<&str>) -> serde_json::Value {
-    json!({
-        "type": "assistant",
-        "timestamp": at,
-        "parent_tool_use_id": parent,
-        "message": {"content": [{"type": "thinking", "thinking": text, "signature": "s"}]},
-    })
+    let mut thought = json!({"type": "thought", "at": at, "held": {"text": text}});
+    if let Some(parent) = parent {
+        thought["thread"] = json!({"sub-agent": {"call": parent}});
+    }
+    thought
 }
 
 /// A session whose turn starts at 10:00:00, thinks with no text shown until
@@ -1935,37 +1839,38 @@ fn thinking(at: &str, text: &str, parent: Option<&str>) -> serde_json::Value {
 /// returns at 10:00:30. The agent then thinks until 10:00:33, answers at
 /// 10:00:34, and its output ends at 10:00:35.
 fn thinking_between_calls() -> SessionRecord {
-    let assistant = |at: &str, parent: Option<&str>, content: serde_json::Value| json!({"type": "assistant", "timestamp": at, "parent_tool_use_id": parent, "message": {"content": content}});
-    let result = |at: &str, id: &str, text: &str| {
-        json!({"type": "user", "timestamp": at, "message": {"content": [
-            {"type": "tool_result", "tool_use_id": id, "content": text},
-        ]}})
-    };
+    let call = |at: &str, id: &str, tool: &str, argument: &str, input: serde_json::Value| json!({"type": "call", "at": at, "id": id, "tool": tool, "argument": argument, "input": input});
+    let result = |at: &str, id: &str, text: &str, outcome: serde_json::Value| json!({"type": "returned", "at": at, "id": id, "text": text, "outcome": outcome});
     let events = [
         json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
         thinking_tokens(),
         thinking("2026-10-13T10:00:04Z", "", None),
-        assistant(
+        call(
             "2026-10-13T10:00:05Z",
-            None,
-            json!([{"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review"}}]),
+            "a1",
+            "Agent",
+            "Review",
+            json!({"description": "Review"}),
         ),
-        assistant(
+        call(
             "2026-10-13T10:00:07Z",
-            None,
-            json!([{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "cargo test"}}]),
+            "b1",
+            "Bash",
+            "cargo test",
+            json!({"command": "cargo test"}),
         ),
-        result("2026-10-13T10:00:20Z", "b1", "ok"),
+        result(
+            "2026-10-13T10:00:20Z",
+            "b1",
+            "ok",
+            json!({"exited": {"lines": 1}}),
+        ),
         thinking("2026-10-13T10:00:25Z", "The diff is small.", Some("a1")),
-        result("2026-10-13T10:00:30Z", "a1", "Clean."),
+        result("2026-10-13T10:00:30Z", "a1", "Clean.", json!("said")),
         thinking_tokens(),
         thinking("2026-10-13T10:00:33Z", "Both are done.", None),
-        assistant(
-            "2026-10-13T10:00:34Z",
-            None,
-            json!([{"type": "text", "text": "Done."}]),
-        ),
-        json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done."}),
+        json!({"type": "message", "at": "2026-10-13T10:00:34Z", "text": "Done."}),
+        json!({"type": "event", "value": {"is_error": false, "result": "Done.", "subtype": "success", "type": "result"}}),
         turn_ended("2026-10-13T10:00:35Z"),
     ];
     SessionRecord {
@@ -2059,7 +1964,7 @@ fn in_full_a_thought_shows_its_text_and_json_gives_only_the_thinking_the_agent_g
 fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known() {
     let thinking_after_a_call = |end: &[serde_json::Value]| {
         let mut events = vec![
-            returned("2026-10-13T10:00:03Z", &json!({})),
+            returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
             thinking_tokens(),
             thinking_tokens(),
         ];
@@ -2117,9 +2022,8 @@ fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known
 
 #[test_log::test]
 fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
-    let answered = returned("2026-10-13T10:00:05Z", &json!({}));
-    let result =
-        json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done."});
+    let answered = returned("2026-10-13T10:00:05Z", &json!({"exited": {"lines": 1}}));
+    let result = json!({"type": "event", "value": {"is_error": false, "result": "Done.", "subtype": "success", "type": "result"}});
     let worked_for =
         |record: SessionRecord, written| transcript::parse(&record, written).worked_for(0);
 
@@ -2152,7 +2056,10 @@ fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
 #[test_log::test]
 fn a_turn_whose_output_has_no_end_ends_as_the_next_turn_starts() {
     let follow_up = json!({"type": "linewright-turn", "started_at": "2026-10-13T11:00:00Z", "started_by": "follow-up"});
-    let record = calling(&[returned("2026-10-13T10:00:05Z", &json!({})), follow_up]);
+    let record = calling(&[
+        returned("2026-10-13T10:00:05Z", &json!({"exited": {"lines": 1}})),
+        follow_up,
+    ]);
 
     let session = transcript::parse(&record, Written::SoFar);
 
@@ -2168,11 +2075,7 @@ fn a_turn_whose_output_has_no_end_ends_as_the_next_turn_starts() {
 
 #[test_log::test]
 fn what_a_session_writes_before_its_first_turn_starts_is_no_entry() {
-    let said = json!({
-        "type": "assistant",
-        "timestamp": "2026-10-13T10:00:02Z",
-        "message": {"content": [{"type": "text", "text": "Hello."}]},
-    });
+    let said = json!({"type": "message", "at": "2026-10-13T10:00:02Z", "text": "Hello."});
     let record = SessionRecord {
         output: output_of(&[said]),
         ..SessionRecord::default()
@@ -2190,7 +2093,10 @@ fn a_turn_goes_on_from_its_prompt_until_it_ends() {
     };
 
     assert_eq!(
-        so_far(&[returned("2026-10-13T10:00:05Z", &json!({}))]),
+        so_far(&[returned(
+            "2026-10-13T10:00:05Z",
+            &json!({"exited": {"lines": 1}})
+        )]),
         Some(SessionLasted::Going {
             since: time("2026-10-13T10:00:00Z")
         })
@@ -2229,11 +2135,7 @@ fn a_redacted_thought_shows_as_one_and_in_full_gives_the_agents_block() {
     let record = SessionRecord {
         output: output_of(&[
             json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-            json!({
-                "type": "assistant",
-                "timestamp": "2026-10-13T10:00:03Z",
-                "message": {"content": [{"type": "redacted_thinking", "data": "x"}]},
-            }),
+            json!({"type": "thought", "at": "2026-10-13T10:00:03Z", "held": {"redacted": {"data": "x", "type": "redacted_thinking"}}}),
             turn_ended("2026-10-13T10:00:04Z"),
         ]),
         ..SessionRecord::default()
@@ -2271,11 +2173,8 @@ fn a_redacted_thought_shows_as_one_and_in_full_gives_the_agents_block() {
 #[test_log::test]
 fn a_thought_whose_thinking_says_no_time_has_no_duration() {
     let record = calling(&[
-        returned("2026-10-13T10:00:05Z", &json!({})),
-        json!({
-            "type": "assistant",
-            "message": {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
-        }),
+        returned("2026-10-13T10:00:05Z", &json!({"exited": {"lines": 1}})),
+        json!({"type": "thought", "held": {"text": ""}}),
     ]);
     let thought = Place::Entry(EntryAt {
         turn: 0,
@@ -2293,18 +2192,14 @@ fn a_thought_whose_thinking_says_no_time_has_no_duration() {
 /// 11:00:10, answers at 11:00:11 and ends its turn at 11:00:12.
 fn waiting_in_a_thought(waits: &[serde_json::Value]) -> SessionRecord {
     let mut events = vec![
-        returned("2026-10-13T10:00:03Z", &json!({})),
+        returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
         thinking_tokens(),
     ];
     events.extend_from_slice(waits);
     events.extend([
         waited("2026-10-13T11:00:04Z"),
         thinking("2026-10-13T11:00:10Z", "Next.", None),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T11:00:11Z",
-            "message": {"content": [{"type": "text", "text": "Done."}]},
-        }),
+        json!({"type": "message", "at": "2026-10-13T11:00:11Z", "text": "Done."}),
         turn_ended("2026-10-13T11:00:12Z"),
     ]);
     calling(&events)
@@ -2376,7 +2271,7 @@ fn a_call_a_wait_falls_inside_runs_but_for_the_wait_and_holds_still_while_it_goe
     let returned_after = [
         waiting_with_no_reset("2026-10-13T10:00:03Z"),
         waited("2026-10-13T10:10:03Z"),
-        returned("2026-10-13T10:10:05Z", &json!({})),
+        returned("2026-10-13T10:10:05Z", &json!({"exited": {"lines": 1}})),
         thinking_tokens(),
         thinking("2026-10-13T10:10:08Z", "", None),
         turn_ended("2026-10-13T10:10:09Z"),
@@ -2422,19 +2317,11 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
     let record = SessionRecord {
         output: output_of(&[
             json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-            json!({
-                "type": "assistant",
-                "timestamp": "2026-10-13T10:00:02Z",
-                "message": {"content": [
-                    {"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review"}},
-                ]},
-            }),
+            json!({"type": "call", "at": "2026-10-13T10:00:02Z", "id": "a1", "tool": "Agent", "argument": "Review", "input": {"description": "Review"}}),
             waiting("2026-10-13T10:00:04Z", "2026-10-13T11:00:00Z"),
             waited("2026-10-13T10:30:04Z"),
             thinking("2026-10-13T10:30:06Z", "Small.", Some("a1")),
-            json!({"type": "user", "timestamp": "2026-10-13T10:30:10Z", "message": {"content": [
-                {"type": "tool_result", "tool_use_id": "a1", "content": "Clean."},
-            ]}}),
+            json!({"type": "returned", "at": "2026-10-13T10:30:10Z", "id": "a1", "outcome": "said", "text": "Clean."}),
             turn_ended("2026-10-13T10:30:11Z"),
         ]),
         ..SessionRecord::default()
@@ -2470,35 +2357,32 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
 
 #[test_log::test]
 fn following_shows_each_wait_once_it_has_ended_where_logs_shows_it() {
-    let answered_after_a_block = json!({
-        "type": "assistant",
-        "timestamp": "2026-10-13T11:00:06Z",
-        "message": {"content": [
-            {"type": "server_tool_use", "id": "s1"},
-            {"type": "text", "text": "After."},
-        ]},
-    });
+    let answered_after_a_block = [
+        json!({"type": "other", "at": "2026-10-13T11:00:06Z", "value": {"id": "s1", "type": "server_tool_use"}}),
+        json!({"type": "message", "at": "2026-10-13T11:00:06Z", "text": "After."}),
+    ];
     let records = [
         waiting_in_a_thought(&[waiting("2026-10-13T10:00:04Z", "2026-10-13T12:00:00Z")]),
         calling(&[
-            returned("2026-10-13T10:00:03Z", &json!({})),
+            returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
             turn_ended("2026-10-13T10:00:04Z"),
             waiting("2026-10-13T10:00:05Z", "2026-10-13T12:00:00Z"),
             waited("2026-10-13T12:00:01Z"),
         ]),
         calling(&[
-            returned("2026-10-13T10:00:03Z", &json!({})),
+            returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
             waiting_with_no_reset("2026-10-13T10:00:04Z"),
             session_ended("2026-10-13T10:30:00Z"),
         ]),
         calling(&[
-            returned("2026-10-13T10:00:03Z", &json!({})),
+            returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
             waiting_with_no_reset("2026-10-13T10:00:04Z"),
             waited("2026-10-13T11:00:04Z"),
-            answered_after_a_block,
+            answered_after_a_block[0].clone(),
+            answered_after_a_block[1].clone(),
         ]),
         calling(&[
-            returned("2026-10-13T10:00:03Z", &json!({})),
+            returned("2026-10-13T10:00:03Z", &json!({"exited": {"lines": 1}})),
             thinking_tokens(),
             waiting("2026-10-13T10:00:05Z", "2026-10-13T12:00:00Z"),
             waited("2026-10-13T12:00:00Z"),
@@ -2634,11 +2518,8 @@ fn turn_calling(at: &str, by: &str, id: &str) -> [serde_json::Value; 2] {
     [
         json!({"type": "linewright-turn", "started_at": at, "started_by": by}),
         json!({
-            "type": "assistant",
-            "timestamp": at,
-            "message": {"content": [
-                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "cargo test"}},
-            ]},
+            "type": "call", "at": at, "id": id, "tool": "Bash", "argument": "cargo test",
+            "input": {"command": "cargo test"},
         }),
     ]
 }
