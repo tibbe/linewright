@@ -308,6 +308,10 @@ impl Harness for ScriptedHarness {
         fake_environment(given, scratch, gh)
     }
 
+    fn translator(&self) -> Box<dyn crate::transcript::Translator> {
+        Box::new(crate::transcript::Records)
+    }
+
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {
         self.turn(spec, None, None).await
     }

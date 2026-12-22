@@ -224,11 +224,8 @@ async fn every_session_but_the_one_a_run_in_flight_works_in_shows_a_call_that_ne
         output_of(&[
             json!({"type": "linewright-turn", "started_at": at, "started_by": "brief"}),
             json!({
-                "type": "assistant",
-                "timestamp": at,
-                "message": {"content": [
-                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-                ]},
+                "type": "call", "at": at, "id": "t1", "tool": "Bash", "argument": "cargo test",
+                "input": {"command": "cargo test"},
             }),
         ])
     };
@@ -285,15 +282,12 @@ async fn gone_on_at(last: serde_json::Value) -> transcript::Transcript {
         output_of(&[
             json!({"type": "linewright-turn", "started_at": at, "started_by": "brief"}),
             json!({
-                "type": "assistant",
-                "timestamp": at,
-                "message": {"content": [
-                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-                ]},
+                "type": "call", "at": at, "id": "t1", "tool": "Bash", "argument": "cargo test",
+                "input": {"command": "cargo test"},
             }),
         ])
     };
-    let half_written = r#"{"type": "assistant", "timestamp": "2026-10-14T12:"#;
+    let half_written = r#"{"type": "message", "at": "2026-10-14T12:"#;
     let record = json!({
         "id": 1,
         "item": 5,

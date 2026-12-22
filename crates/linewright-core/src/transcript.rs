@@ -2,6 +2,7 @@
 //! followed as they grow, for each place to lay out its own way.
 
 pub mod lines;
+pub mod record;
 pub mod said;
 
 use std::collections::{BTreeMap, HashMap};
@@ -15,6 +16,8 @@ use serde_json::Value;
 
 use crate::domain::Timestamp;
 use crate::runs::{Ran, RunId};
+
+pub use record::{NewTranslator, Outcome, Record, Records, Thread, Translator, as_records};
 
 pub use lines::{
     FollowedLine, Follower, Line, Verbosity, json_line, json_lines, render, render_line, wire_line,
@@ -220,28 +223,13 @@ impl MaintenanceEnded {
     }
 }
 
-/// The lines Linewright writes to [`OUTPUT`] as a session's maintenance command
-/// starts and ends, before the harness writes any.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "type")]
-enum MaintenanceEvent {
-    #[serde(rename = "linewright-setup")]
-    Started { at: Timestamp, command: String },
-    #[serde(rename = "linewright-setup-ended")]
-    Ended {
-        at: Timestamp,
-        status: MaintenanceStatus,
-        duration_seconds: f64,
-    },
-}
-
 /// The line that says the maintenance `command`, redacted, started `at`.
 pub fn maintenance_started(at: Timestamp, command: &str) -> String {
-    serde_json::to_string(&MaintenanceEvent::Started {
+    Record::MaintenanceStarted {
         at,
         command: command.to_string(),
-    })
-    .expect("a maintenance event serializes")
+    }
+    .line()
 }
 
 /// The line that says the maintenance command ended `at`, as `status`, having run
@@ -252,20 +240,17 @@ pub fn maintenance_ended(
     status: MaintenanceStatus,
     duration_seconds: f64,
 ) -> String {
-    serde_json::to_string(&MaintenanceEvent::Ended {
+    Record::MaintenanceEnded {
         at,
         status,
         duration_seconds,
-    })
-    .expect("a maintenance event serializes")
+    }
+    .line()
 }
 
 /// Whether `line` of [`OUTPUT`] says the maintenance command ended.
 fn says_maintenance_ended(line: &str) -> bool {
-    matches!(
-        serde_json::from_str(line),
-        Ok(MaintenanceEvent::Ended { .. })
-    )
+    matches!(Record::read(line), Some(Record::MaintenanceEnded { .. }))
 }
 
 /// The making of a session's clone, its first entry.
@@ -298,72 +283,38 @@ fn seconds_between(start: Timestamp, end: Timestamp) -> f64 {
         .map_or(0.0, |duration| duration.as_secs_f64())
 }
 
-/// The lines Linewright writes to [`OUTPUT`] as a session's clone starts
-/// being made and ends, before any other.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "type")]
-enum CloneEvent {
-    #[serde(rename = "linewright-clone")]
-    Started { at: Timestamp },
-    #[serde(rename = "linewright-clone-ended")]
-    Ended {
-        at: Timestamp,
-        duration_seconds: f64,
-        error: Option<String>,
-    },
-}
-
 /// The line that says the session's clone started being made `at`.
 pub fn clone_started(at: Timestamp) -> String {
-    serde_json::to_string(&CloneEvent::Started { at }).expect("a clone event serializes")
+    Record::CloneStarted { at }.line()
 }
 
 /// The line that says the session's clone ended `at`, having taken
 /// `duration_seconds`, made unless there is an `error`, which the caller has
 /// redacted and scrubbed of the clone's path.
 pub fn clone_ended(at: Timestamp, duration_seconds: f64, error: Option<&str>) -> String {
-    serde_json::to_string(&CloneEvent::Ended {
+    Record::CloneEnded {
         at,
         duration_seconds,
         error: error.map(str::to_string),
-    })
-    .expect("a clone event serializes")
-}
-
-/// The lines Linewright writes to [`OUTPUT`] as the session waits for the
-/// usage limit and as its work stops.
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(tag = "type")]
-enum SessionEvent {
-    /// A wait began `at` or, while one goes on, its reset time was stated
-    /// again.
-    #[serde(rename = "linewright-usage-limit")]
-    Waiting {
-        at: Timestamp,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        until: Option<Timestamp>,
-    },
-    #[serde(rename = "linewright-usage-limit-ended")]
-    Waited { at: Timestamp },
-    #[serde(rename = "linewright-session-ended")]
-    Ended { at: Timestamp },
+    }
+    .line()
 }
 
 /// The line that says the session ended `at`, whatever its outcome.
 pub fn session_ended(at: Timestamp) -> String {
-    serde_json::to_string(&SessionEvent::Ended { at }).expect("a session event serializes")
+    Record::SessionEnded { at }.line()
 }
 
 /// The line that says the session started `at` to wait for the usage limit,
 /// `until` the reset time the harness stated, if it stated one. Written
 /// while a wait goes on, it states that wait's reset time again.
 pub fn usage_limit_waiting(at: Timestamp, until: Option<Timestamp>) -> String {
-    serde_json::to_string(&SessionEvent::Waiting { at, until }).expect("a session event serializes")
+    Record::Waiting { at, until }.line()
 }
 
 /// The line that says the session's wait for the usage limit ended `at`.
 pub fn usage_limit_waited(at: Timestamp) -> String {
-    serde_json::to_string(&SessionEvent::Waited { at }).expect("a session event serializes")
+    Record::Waited { at }.line()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,41 +324,19 @@ pub enum StartedBy {
     FollowUp,
 }
 
-/// The line the harness writes to [`OUTPUT`] before each turn's events: when
-/// the turn started, and what started it.
-#[derive(Serialize, Deserialize)]
-struct TurnMarker {
-    #[serde(rename = "type")]
-    kind: MarkerKind,
-    started_at: Timestamp,
-    started_by: StartedBy,
-}
-
-#[derive(Serialize, Deserialize)]
-enum MarkerKind {
-    #[serde(rename = "linewright-turn")]
-    Turn,
-}
-
+/// The line the harness writes to [`OUTPUT`] before each turn's records:
+/// when the turn started, and what started it.
 pub fn turn_marker(started_at: Timestamp, started_by: StartedBy) -> String {
-    serde_json::to_string(&TurnMarker {
-        kind: MarkerKind::Turn,
+    Record::Turn {
         started_at,
         started_by,
-    })
-    .expect("a marker serializes")
-}
-
-/// The line the harness writes to [`OUTPUT`] once a turn's output has ended.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "type", rename = "linewright-turn-ended")]
-struct TurnEndedMarker {
-    at: Timestamp,
+    }
+    .line()
 }
 
 /// The line that says the agent's output for its turn ended `at`.
 pub fn turn_ended_marker(at: Timestamp) -> String {
-    serde_json::to_string(&TurnEndedMarker { at }).expect("a marker serializes")
+    Record::TurnEnded { at }.line()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -992,7 +921,7 @@ pub enum What {
     Message(String),
     Thought(Thought),
     Context(String),
-    Tool(Call),
+    Tool(Box<Call>),
     Event(Value),
     Other(Value),
 }
@@ -1059,10 +988,15 @@ impl Thought {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub id: String,
-    pub tool: Tool,
+    /// Its tool, as the agent names it.
+    pub tool: String,
+    /// Its main argument, in full, as its harness gives it.
+    pub argument: String,
     pub input: Value,
     /// `None` while it runs.
     pub result: Option<CallResult>,
+    /// How it went, once it has returned.
+    pub outcome: Option<Outcome>,
     /// How a call that went on in the background ended, once it has.
     pub background: Option<String>,
     pub entries: Vec<Entry>,
@@ -1070,96 +1004,6 @@ pub struct Call {
     /// when it ends there, at the time its record gives, if any.
     #[serde(default = "Course::running")]
     pub end: Course<Option<Timestamp>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub enum Tool {
-    Bash,
-    Read,
-    Write,
-    Edit,
-    MultiEdit,
-    NotebookEdit,
-    Grep,
-    Glob,
-    Agent,
-    /// What older Claude Code names `Agent`.
-    Task,
-    Skill,
-    WebFetch,
-    WebSearch,
-    ToolSearch,
-    Other(String),
-}
-
-const KNOWN: [Tool; 14] = [
-    Tool::Bash,
-    Tool::Read,
-    Tool::Write,
-    Tool::Edit,
-    Tool::MultiEdit,
-    Tool::NotebookEdit,
-    Tool::Grep,
-    Tool::Glob,
-    Tool::Agent,
-    Tool::Task,
-    Tool::Skill,
-    Tool::WebFetch,
-    Tool::WebSearch,
-    Tool::ToolSearch,
-];
-
-impl Tool {
-    pub fn name(&self) -> &str {
-        match self {
-            Tool::Bash => "Bash",
-            Tool::Read => "Read",
-            Tool::Write => "Write",
-            Tool::Edit => "Edit",
-            Tool::MultiEdit => "MultiEdit",
-            Tool::NotebookEdit => "NotebookEdit",
-            Tool::Grep => "Grep",
-            Tool::Glob => "Glob",
-            Tool::Agent => "Agent",
-            Tool::Task => "Task",
-            Tool::Skill => "Skill",
-            Tool::WebFetch => "WebFetch",
-            Tool::WebSearch => "WebSearch",
-            Tool::ToolSearch => "ToolSearch",
-            Tool::Other(name) => name,
-        }
-    }
-
-    fn main_argument(&self) -> Option<&'static str> {
-        match self {
-            Tool::Bash => Some("command"),
-            Tool::Read | Tool::Write | Tool::Edit | Tool::MultiEdit => Some("file_path"),
-            Tool::NotebookEdit => Some("notebook_path"),
-            Tool::Grep | Tool::Glob => Some("pattern"),
-            Tool::Agent | Tool::Task => Some("description"),
-            Tool::Skill => Some("skill"),
-            Tool::WebFetch => Some("url"),
-            Tool::WebSearch | Tool::ToolSearch => Some("query"),
-            Tool::Other(_) => None,
-        }
-    }
-}
-
-impl From<String> for Tool {
-    fn from(name: String) -> Tool {
-        KNOWN
-            .iter()
-            .find(|known| known.name() == name)
-            .cloned()
-            .unwrap_or(Tool::Other(name))
-    }
-}
-
-impl From<Tool> for String {
-    fn from(tool: Tool) -> String {
-        tool.name().to_string()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1185,40 +1029,12 @@ impl CallResult {
 impl Call {
     /// Its main argument, as its line shows it, with the session's `dir`
     /// left out of paths.
-    pub fn argument(&self, dir: Option<&str>) -> String {
-        let value = self
-            .tool
-            .main_argument()
-            .and_then(|key| self.input[key].as_str())
-            .or_else(|| {
-                self.input
-                    .as_object()
-                    .and_then(|input| input.values().find_map(Value::as_str))
-            })
-            .unwrap_or_default();
+    pub fn shown_argument(&self, dir: Option<&str>) -> String {
         let value = match dir {
-            Some(dir) => value.replace(&format!("{dir}/"), ""),
-            None => value.to_string(),
+            Some(dir) => self.argument.replace(&format!("{dir}/"), ""),
+            None => self.argument.clone(),
         };
         one_line(&value, ARGUMENT_CHARS)
-    }
-
-    /// The status its sub-agent returned, for a call that started one and
-    /// returned no error.
-    fn sub_agent_status(&self) -> Option<&str> {
-        let result = self.result.as_ref().filter(|result| !result.error)?;
-        matches!(self.tool, Tool::Agent | Tool::Task)
-            .then(|| result.details["status"].as_str())
-            .flatten()
-    }
-
-    /// Whether it went on in the background as it returned.
-    fn goes_on_in_background(&self) -> bool {
-        let bash = self.tool == Tool::Bash
-            && self.result.as_ref().is_some_and(|result| {
-                !result.error && result.details["backgroundTaskId"].is_string()
-            });
-        bash || self.sub_agent_status() == Some("async_launched")
     }
 
     /// How it went: `running` until it returns, and `interrupted` once its
@@ -1227,79 +1043,43 @@ impl Call {
         if self.end == Course::Interrupted {
             return Account::said(INTERRUPTED);
         }
-        let Some(result) = &self.result else {
+        let (Some(result), Some(outcome)) = (&self.result, &self.outcome) else {
             return Account::said(RUNNING);
         };
-        let sub_agent_done = self.sub_agent_status() == Some("completed");
-        Account {
-            said: self.returned(result),
-            reported_seconds: sub_agent_done
-                .then(|| result.details["totalDurationMs"].as_u64().unwrap_or(0) / 1000),
-        }
-    }
-
-    fn returned(&self, result: &CallResult) -> String {
-        let details = &result.details;
         let lines = |n: usize| format!("{n} {}", if n == 1 { "line" } else { "lines" });
         let in_background = |started: &str| match &self.background {
-            Some(status) => format!("{status} in the background"),
+            Some(how) => format!("{how} in the background"),
             None => started.to_string(),
         };
-        if result.error {
-            let text = result.text.trim();
-            if self.tool == Tool::Bash
-                && let Some(code) = text
-                    .lines()
-                    .next()
-                    .and_then(|first| first.strip_prefix("Exit code "))
-            {
-                return format!("exit {code}");
+        let said = match outcome {
+            Outcome::Failed {
+                exit: Some(code), ..
+            } => format!("exit {code}"),
+            Outcome::Failed { exit: None, error } => {
+                format!("failed: {}", one_line(error, ARGUMENT_CHARS))
             }
-            let text = text
-                .trim_start_matches("<tool_use_error>")
-                .trim_end_matches("</tool_use_error>");
-            return format!("failed: {}", one_line(text, ARGUMENT_CHARS));
-        }
-        match self.tool {
-            Tool::Bash if details["interrupted"] == true => "interrupted".into(),
-            Tool::Bash if details["backgroundTaskId"].is_string() => {
-                in_background("moved to the background")
+            Outcome::Interrupted => "interrupted".into(),
+            Outcome::MovedToBackground => in_background("moved to the background"),
+            Outcome::Exited { lines: 0 } => "exit 0, no output".into(),
+            Outcome::Exited { lines: n } => format!("exit 0, {}", lines(*n)),
+            Outcome::Read { lines: n } => lines(*n),
+            Outcome::Wrote { lines: n } => format!("wrote {}", lines(*n)),
+            Outcome::Edited => "edited".into(),
+            Outcome::Loaded => "loaded".into(),
+            Outcome::SubAgentDone { tool_uses, .. } => {
+                let uses_word = if *tool_uses == 1 { "use" } else { "uses" };
+                format!("done, {tool_uses} tool {uses_word}")
             }
-            Tool::Bash => match result.text.lines().count() {
-                0 => "exit 0, no output".into(),
-                n => format!("exit 0, {}", lines(n)),
+            Outcome::SubAgentInBackground => in_background("started in the background"),
+            Outcome::Said => result_or_done(&result.text),
+        };
+        Account {
+            said,
+            reported_seconds: if let Outcome::SubAgentDone { seconds, .. } = outcome {
+                *seconds
+            } else {
+                None
             },
-            Tool::Read => lines(details["file"]["numLines"].as_u64().map_or_else(
-                || result.text.lines().count(),
-                |n| usize::try_from(n).unwrap_or(usize::MAX),
-            )),
-            Tool::Write => format!(
-                "wrote {}",
-                lines(
-                    self.input["content"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .lines()
-                        .count()
-                )
-            ),
-            Tool::Edit | Tool::MultiEdit | Tool::NotebookEdit => "edited".into(),
-            Tool::Skill => "loaded".into(),
-            Tool::Agent | Tool::Task => match self.sub_agent_status() {
-                Some("completed") => {
-                    let uses = details["totalToolUseCount"].as_u64().unwrap_or(0);
-                    let uses_word = if uses == 1 { "use" } else { "uses" };
-                    format!("done, {uses} tool {uses_word}")
-                }
-                Some("async_launched") => in_background("started in the background"),
-                _ => result_or_done(&result.text),
-            },
-            Tool::Grep
-            | Tool::Glob
-            | Tool::WebFetch
-            | Tool::WebSearch
-            | Tool::ToolSearch
-            | Tool::Other(_) => result_or_done(&result.text),
         }
     }
 
@@ -1408,36 +1188,24 @@ pub fn parse(record: &SessionRecord, written: Written) -> Session {
     parser.session
 }
 
-fn is_progress(event: &Value) -> bool {
-    event["type"] == "tool_progress"
-        || ["thinking_tokens", "task_progress"]
-            .contains(&event["subtype"].as_str().unwrap_or_default())
-}
-
 #[derive(Default)]
 struct Parser {
     session: Session,
     calls: HashMap<String, EntryAt>,
+    /// The thread of the work each call is of, by the call's ID.
+    call_threads: HashMap<String, Thread>,
     followups: usize,
     changed: Vec<Change>,
-    /// When the latest event that said so happened, or else its turn
+    /// When the latest record that said so happened, or else its turn
     /// started.
     last_at: Option<Timestamp>,
     /// When the last thing in each agent's work this turn happened: its turn
     /// starting or, for a sub-agent, the call that started it, then each of
-    /// the agent's events that says when it happened.
+    /// the agent's records that says when it happened.
     threads: HashMap<Thread, Timestamp>,
     /// Whether the main agent has been thinking since the last thing in its
     /// work this turn.
     thinking: bool,
-}
-
-/// Whose work an event is of.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Thread {
-    Main,
-    /// The sub-agent the call with this ID started.
-    SubAgent(String),
 }
 
 /// Where an entry is: its turn, and its path through the calls that hold
@@ -1501,114 +1269,112 @@ impl Parser {
     }
 
     fn line(&mut self, line: &str, record: &SessionRecord) {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
+        let Some(read) = Record::read(line) else {
             return;
         };
-        if let Ok(clone) = CloneEvent::deserialize(&event) {
-            self.session_clone(clone);
-            return;
-        }
-        if let Ok(maintenance) = MaintenanceEvent::deserialize(&event) {
-            self.maintenance(maintenance, record);
-            return;
-        }
-        if let Ok(session) = SessionEvent::deserialize(&event) {
-            self.session_event(session);
-            return;
-        }
-        if let Ok(TurnEndedMarker { at }) = TurnEndedMarker::deserialize(&event) {
-            self.end_turn(Course::Ended(at));
-            return;
-        }
-        if let Ok(marker) = serde_json::from_value::<TurnMarker>(event.clone()) {
-            let prompt = match marker.started_by {
-                StartedBy::Brief => record.first_prompt(),
-                StartedBy::FollowUp => {
-                    self.followups += 1;
-                    let text = record.followups.get(self.followups - 1).cloned();
-                    match record.stages.get(&followup_file(self.followups)) {
-                        Some(stage) => Prompt::Stage {
-                            stage: Some(stage.clone()),
-                            text,
-                        },
-                        None => Prompt::FollowUp(text),
-                    }
-                }
-            };
-            self.begin_turn(marker.started_at, prompt);
-            return;
-        }
-        if self.session.turns.is_empty() {
-            return;
-        }
-        self.event(event);
-    }
-
-    fn session_clone(&mut self, event: CloneEvent) {
-        match event {
-            CloneEvent::Started { at } => {
-                self.session.clone = Some(SessionClone {
-                    at,
-                    course: Course::Running,
-                });
-                self.changed.push(Change::Added(Place::Clone));
-                self.last_at = Some(at);
-            }
-            CloneEvent::Ended {
+        match read {
+            Record::CloneStarted { at } => self.clone_started(at),
+            Record::CloneEnded {
                 at,
                 duration_seconds,
                 error,
-            } => {
-                let Some(clone) = &mut self.session.clone else {
-                    return;
-                };
-                clone.course = Course::Ended(CloneEnded {
+            } => self.clone_ended(
+                at,
+                CloneEnded {
                     duration_seconds,
                     error,
-                });
-                self.changed.push(Change::Ended(Place::Clone, Some(at)));
-                self.last_at = Some(at);
-            }
-        }
-    }
-
-    fn maintenance(&mut self, event: MaintenanceEvent, record: &SessionRecord) {
-        match event {
-            MaintenanceEvent::Started { at, command } => {
-                self.session.maintenance = Some(Maintenance {
-                    command,
-                    at,
-                    course: Course::Running,
-                });
-                self.changed.push(Change::Added(Place::Maintenance));
-                self.last_at = Some(at);
-            }
-            MaintenanceEvent::Ended {
+                },
+            ),
+            Record::MaintenanceStarted { at, command } => self.maintenance_started(at, command),
+            Record::MaintenanceEnded {
                 at,
                 status,
                 duration_seconds,
-            } => {
-                let Some(Maintenance { course, .. }) = &mut self.session.maintenance else {
-                    return;
-                };
-                *course = Course::Ended(MaintenanceEnded {
+            } => self.maintenance_ended(
+                at,
+                MaintenanceEnded {
                     status,
                     duration_seconds,
                     output: record.maintenance_output.clone().unwrap_or_default(),
-                });
-                self.changed
-                    .push(Change::Ended(Place::Maintenance, Some(at)));
-                self.last_at = Some(at);
+                },
+            ),
+            Record::Waiting { at, until } => self.wait(at, until),
+            Record::Waited { at } => self.end_wait(End::At(at)),
+            Record::SessionEnded { at } => self.end(Some(at)),
+            Record::TurnEnded { at } => self.end_turn(Course::Ended(at)),
+            Record::Turn {
+                started_at,
+                started_by,
+            } => {
+                let prompt = match started_by {
+                    StartedBy::Brief => record.first_prompt(),
+                    StartedBy::FollowUp => {
+                        self.followups += 1;
+                        let text = record.followups.get(self.followups - 1).cloned();
+                        match record.stages.get(&followup_file(self.followups)) {
+                            Some(stage) => Prompt::Stage {
+                                stage: Some(stage.clone()),
+                                text,
+                            },
+                            None => Prompt::FollowUp(text),
+                        }
+                    }
+                };
+                self.begin_turn(started_at, prompt);
+            }
+            agents @ (Record::Began { .. }
+            | Record::Message { .. }
+            | Record::Context { .. }
+            | Record::Thinking { .. }
+            | Record::Thought { .. }
+            | Record::Call { .. }
+            | Record::Returned { .. }
+            | Record::BackgroundEnded { .. }
+            | Record::Event { .. }
+            | Record::Other { .. }) => {
+                if !self.session.turns.is_empty() {
+                    self.agents(agents);
+                }
             }
         }
     }
 
-    fn session_event(&mut self, event: SessionEvent) {
-        match event {
-            SessionEvent::Waiting { at, until } => self.wait(at, until),
-            SessionEvent::Waited { at } => self.end_wait(End::At(at)),
-            SessionEvent::Ended { at } => self.end(Some(at)),
-        }
+    fn clone_started(&mut self, at: Timestamp) {
+        self.session.clone = Some(SessionClone {
+            at,
+            course: Course::Running,
+        });
+        self.changed.push(Change::Added(Place::Clone));
+        self.last_at = Some(at);
+    }
+
+    fn clone_ended(&mut self, at: Timestamp, ended: CloneEnded) {
+        let Some(clone) = &mut self.session.clone else {
+            return;
+        };
+        clone.course = Course::Ended(ended);
+        self.changed.push(Change::Ended(Place::Clone, Some(at)));
+        self.last_at = Some(at);
+    }
+
+    fn maintenance_started(&mut self, at: Timestamp, command: String) {
+        self.session.maintenance = Some(Maintenance {
+            command,
+            at,
+            course: Course::Running,
+        });
+        self.changed.push(Change::Added(Place::Maintenance));
+        self.last_at = Some(at);
+    }
+
+    fn maintenance_ended(&mut self, at: Timestamp, ended: MaintenanceEnded) {
+        let Some(Maintenance { course, .. }) = &mut self.session.maintenance else {
+            return;
+        };
+        *course = Course::Ended(ended);
+        self.changed
+            .push(Change::Ended(Place::Maintenance, Some(at)));
+        self.last_at = Some(at);
     }
 
     /// Begins a wait `at` for the usage limit `until` then, if that is
@@ -1744,23 +1510,34 @@ impl Parser {
             .push(Change::Turn(self.session.turns.len() - 1));
     }
 
-    fn event(&mut self, event: Value) {
+    /// Reads a record of the agent's work in the latest turn.
+    fn agents(&mut self, record: Record) {
         let turn = self.session.turns.len() - 1;
-        let at = timestamp(&event["timestamp"]).or(self.last_at);
+        let said_at = record.at();
+        let at = said_at.or(self.last_at);
         self.last_at = at;
-        let parent = event["parent_tool_use_id"]
-            .as_str()
-            .and_then(|id| self.calls.get(id))
-            .filter(|call| call.turn == turn)
-            .map(|call| call.path.clone());
+        let named = if let Record::Returned { id, .. } = &record {
+            self.call_threads.get(id).cloned().unwrap_or_default()
+        } else {
+            record.thread().cloned().unwrap_or_default()
+        };
+        let parent = match &named {
+            Thread::SubAgent { call } => self
+                .calls
+                .get(call)
+                .filter(|holder| holder.turn == turn)
+                .map(|holder| holder.path.clone()),
+            Thread::Main => None,
+        };
         let parent = parent.as_deref();
-        let thread = match parent {
-            Some(_) => Thread::SubAgent(text(&event["parent_tool_use_id"])),
-            None => Thread::Main,
+        let thread = if parent.is_some() {
+            named.clone()
+        } else {
+            Thread::Main
         };
         let since = self.threads.get(&thread).copied();
-        if !is_progress(&event)
-            && let Some(said) = timestamp(&event["timestamp"])
+        if !matches!(record, Record::Thinking { .. })
+            && let Some(said) = said_at
         {
             let last = self.threads.entry(thread.clone()).or_insert(said);
             *last = said.max(*last);
@@ -1768,116 +1545,99 @@ impl Parser {
                 self.thinking = false;
             }
         }
-        let blocks = event["message"]["content"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        match event["type"].as_str() {
-            Some("assistant") => {
-                let thought_ended = timestamp(&event["timestamp"]);
-                for block in blocks {
-                    let thought = |held| {
-                        What::Thought(Thought {
-                            held,
-                            end: ThoughtEnd::Ended(thought_ended),
-                        })
-                    };
-                    let what = match block["type"].as_str() {
-                        Some("text") => What::Message(text(&block["text"])),
-                        // A thinking block can hold only a signature:
-                        // <https://platform.claude.com/docs/en/build-with-claude/thinking#controlling-thinking-display>.
-                        Some("thinking") => thought(Held::Text(text(&block["thinking"]))),
-                        Some("redacted_thinking") => thought(Held::Redacted(block)),
-                        Some("tool_use") => What::Tool(Call {
-                            id: text(&block["id"]),
-                            tool: Tool::from(text(&block["name"])),
-                            input: block["input"].clone(),
-                            result: None,
-                            background: None,
-                            entries: vec![],
-                            end: Course::Running,
-                        }),
-                        _ => What::Other(block),
-                    };
-                    let at = if matches!(what, What::Thought(_)) {
-                        since
-                    } else {
-                        at
-                    };
-                    let blank = matches!(&what, What::Message(t) if t.trim().is_empty());
-                    if !blank {
-                        self.push(turn, parent, Entry { at, what });
-                    }
-                }
-            }
-            Some("user") => {
-                if let Some(prompt) = event["message"]["content"].as_str() {
-                    let what = What::Context(prompt.to_string());
-                    self.push(turn, parent, Entry { at, what });
-                }
-                let results = blocks
-                    .iter()
-                    .filter(|block| block["type"] == "tool_result")
-                    .count();
-                for block in blocks {
-                    let what = match block["type"].as_str() {
-                        Some("tool_result") => {
-                            if let Some((returned, call)) = self.call(&block["tool_use_id"]) {
-                                let (text, other) = result_content(&block["content"]);
-                                call.result = Some(CallResult {
-                                    text,
-                                    other,
-                                    error: block["is_error"].as_bool().unwrap_or(false),
-                                    details: if results == 1 {
-                                        event["tool_use_result"].clone()
-                                    } else {
-                                        Value::Null
-                                    },
-                                });
-                                if call.background.is_some() || !call.goes_on_in_background() {
-                                    call.end = Course::Ended(at);
-                                }
-                                self.changed.push(Change::Ended(Place::Entry(returned), at));
-                            }
-                            continue;
-                        }
-                        Some("text") => What::Context(text(&block["text"])),
-                        _ => What::Other(block),
-                    };
-                    self.push(turn, parent, Entry { at, what });
-                }
-                let several_results = results > 1;
-                if several_results && !event["tool_use_result"].is_null() {
-                    let details = serde_json::json!({"tool_use_result": event["tool_use_result"]});
-                    let what = What::Other(details);
+        match record {
+            Record::Began { dir, .. } => self.session.dir = dir,
+            Record::Message { text, .. } => {
+                if !text.trim().is_empty() {
+                    let what = What::Message(text);
                     self.push(turn, parent, Entry { at, what });
                 }
             }
-            _ if is_progress(&event) => {
-                let of_main_agent = event["parent_tool_use_id"].is_null();
-                if of_main_agent && event["subtype"] == "thinking_tokens" {
+            Record::Context { text, .. } => {
+                let what = What::Context(text);
+                self.push(turn, parent, Entry { at, what });
+            }
+            Record::Thinking { .. } => {
+                if named == Thread::Main {
                     self.thinking = true;
                 }
             }
-            _ => {
-                match event["subtype"].as_str() {
-                    Some("init") => {
-                        self.session.dir = event["cwd"].as_str().map(str::to_string);
+            Record::Thought { held, .. } => {
+                let what = What::Thought(Thought {
+                    held,
+                    end: ThoughtEnd::Ended(said_at),
+                });
+                self.push(turn, parent, Entry { at: since, what });
+            }
+            Record::Call {
+                id,
+                tool,
+                argument,
+                input,
+                ..
+            } => {
+                self.call_threads.insert(id.clone(), thread);
+                let what = What::Tool(Box::new(Call {
+                    id,
+                    tool,
+                    argument,
+                    input,
+                    result: None,
+                    outcome: None,
+                    background: None,
+                    entries: vec![],
+                    end: Course::Running,
+                }));
+                self.push(turn, parent, Entry { at, what });
+            }
+            Record::Returned {
+                id,
+                text,
+                other,
+                details,
+                outcome,
+                ..
+            } => {
+                if let Some((returned, call)) = self.call(&id) {
+                    call.result = Some(CallResult {
+                        text,
+                        other,
+                        error: outcome.failed(),
+                        details,
+                    });
+                    if call.background.is_some() || !outcome.goes_on_in_background() {
+                        call.end = Course::Ended(at);
                     }
-                    Some("task_notification") => {
-                        if let Some((ended, call)) = self.call(&event["tool_use_id"]) {
-                            call.background = event["status"].as_str().map(str::to_string);
-                            if call.result.is_some() {
-                                call.end = Course::Ended(at);
-                                self.changed.push(Change::Ended(Place::Entry(ended), at));
-                            }
-                        }
-                    }
-                    _ => {}
+                    call.outcome = Some(outcome);
+                    self.changed.push(Change::Ended(Place::Entry(returned), at));
                 }
-                let what = What::Event(event);
+            }
+            Record::BackgroundEnded { id, how, .. } => {
+                if let Some((ended, call)) = self.call(&id) {
+                    call.background = Some(how).filter(|how| !how.is_empty());
+                    if call.result.is_some() {
+                        call.end = Course::Ended(at);
+                        self.changed.push(Change::Ended(Place::Entry(ended), at));
+                    }
+                }
+            }
+            Record::Event { value, .. } => {
+                let what = What::Event(value);
                 self.push(turn, None, Entry { at, what });
             }
+            Record::Other { value, .. } => {
+                let what = What::Other(value);
+                self.push(turn, parent, Entry { at, what });
+            }
+            Record::Turn { .. }
+            | Record::TurnEnded { .. }
+            | Record::CloneStarted { .. }
+            | Record::CloneEnded { .. }
+            | Record::MaintenanceStarted { .. }
+            | Record::MaintenanceEnded { .. }
+            | Record::Waiting { .. }
+            | Record::Waited { .. }
+            | Record::SessionEnded { .. } => {}
         }
     }
 
@@ -1898,7 +1658,8 @@ impl Parser {
         let at = EntryAt { turn, path };
         if let Some(id) = id {
             if let Some(started) = entries.last().and_then(|call| call.at) {
-                self.threads.insert(Thread::SubAgent(id.clone()), started);
+                self.threads
+                    .insert(Thread::SubAgent { call: id.clone() }, started);
             }
             self.calls.insert(id, at.clone());
         }
@@ -1908,8 +1669,8 @@ impl Parser {
         self.changed.push(Change::Added(Place::Entry(at)));
     }
 
-    fn call(&mut self, id: &Value) -> Option<(EntryAt, &mut Call)> {
-        let at = self.calls.get(id.as_str()?)?.clone();
+    fn call(&mut self, id: &str) -> Option<(EntryAt, &mut Call)> {
+        let at = self.calls.get(id)?.clone();
         let call = call_at(&mut self.session.turns[at.turn].entries, &at.path);
         Some((at, call))
     }
@@ -1939,32 +1700,6 @@ fn interrupt(
         }
         interrupt(&mut call.entries, turn, path, at, changed);
         path.pop();
-    }
-}
-
-fn timestamp(value: &Value) -> Option<Timestamp> {
-    value.as_str().and_then(|text| text.parse().ok())
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_string()
-}
-
-fn result_content(content: &Value) -> (String, Vec<Value>) {
-    match content {
-        Value::String(text) => (text.clone(), vec![]),
-        Value::Array(blocks) => {
-            let (texts, other): (Vec<&Value>, Vec<&Value>) =
-                blocks.iter().partition(|block| block["type"] == "text");
-            let texts: Vec<&str> = texts
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect();
-            (texts.join("\n"), other.into_iter().cloned().collect())
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
-            (String::new(), vec![])
-        }
     }
 }
 

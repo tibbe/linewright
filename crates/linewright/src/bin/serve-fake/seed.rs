@@ -30,6 +30,7 @@ use linewright_core::session::LogTail;
 use linewright_core::session_env::OperatorEnv;
 use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
+use linewright_core::transcript;
 use linewright_core::trial::scorer::Unscored;
 use linewright_core::trial::{Configuration, SessionSpent, StageSpent};
 use serde_json::{Value, json};
@@ -1342,14 +1343,28 @@ fn transcript(at: &str, text: &str) -> Result<String> {
     ))
 }
 
-/// Writes each file of `files`, a path under `output` and its text.
+/// Writes each file of `files`, a path under `output` and its text: a
+/// session's output, Claude Code's stream among Linewright's lines, as
+/// Claude Code's harness writes it.
 fn write_files(output: &Path, files: impl IntoIterator<Item = (String, String)>) -> Result<()> {
     for (path, text) in files {
         let path = output.join(path);
         std::fs::create_dir_all(path.parent().context("a file has a directory")?)?;
+        let text = if path.file_name() == Some(transcript::OUTPUT.as_ref()) {
+            as_written(&text)
+        } else {
+            text
+        };
         std::fs::write(path, text)?;
     }
     Ok(())
+}
+
+/// `output`, Claude Code's stream among Linewright's lines, as Claude
+/// Code's harness writes it: Linewright's lines as they are, and Claude
+/// Code's as the records it translates them into.
+fn as_written(output: &str) -> String {
+    transcript::as_records(output, &mut linewright_claude::Translator::default())
 }
 
 /// Writes in `output` the score of a trial of the seed's benchmark run whose
@@ -1708,10 +1723,12 @@ pub async fn interrupted_run(work_dir: &Path) -> Result<()> {
         "timestamp": "2026-03-01T18:00:00Z",
     });
     let marker = turn_marker("2026-03-01T18:00:00Z".parse()?, StartedBy::Brief);
-    std::fs::create_dir_all(work_dir.join(&dir))?;
-    std::fs::write(
-        work_dir.join(&dir).join("output.jsonl"),
-        format!("{marker}\n{started}\n{call}\n"),
+    write_files(
+        work_dir,
+        [(
+            format!("{dir}/output.jsonl"),
+            format!("{marker}\n{started}\n{call}\n"),
+        )],
     )?;
     let run = DesignRun {
         n: INTERRUPTED_RUN,

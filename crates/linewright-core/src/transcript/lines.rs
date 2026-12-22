@@ -907,8 +907,8 @@ fn entry_line(
         What::Context(_) | What::Event(_) | What::Other(_) => return None,
         What::Tool(call) => EntryLine::Tool(ToolLine {
             tool_use_id: call.id.clone(),
-            tool: call.tool.name().to_string(),
-            argument: call.argument(session.dir.as_deref()),
+            tool: call.tool.clone(),
+            argument: call.shown_argument(session.dir.as_deref()),
             account: said::call_account(&call.account(), Reader::Logs).to_string(),
             shown: if full {
                 ToolShown::Full {
@@ -1261,9 +1261,10 @@ pub fn json_lines(transcript: &Transcript, verbosity: Verbosity) -> String {
         .collect()
 }
 
-/// `line` as `logs --json` gives it, ending in a newline, following the
-/// agent's own JSON output: none of a turn's "worked for" line, and of a
-/// thought only its text, in full, where its record holds any.
+/// `line` as `logs --json` gives it, ending in a newline: its entry's
+/// object, the same whichever harness ran the session, with none of a
+/// turn's "worked for" line, and of a thought only its text, in full, where
+/// its record holds any.
 pub fn json_line(line: &Line) -> Option<String> {
     let json = match line {
         Line::Entry(stamped) => match &stamped.what {

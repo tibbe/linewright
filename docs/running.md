@@ -298,6 +298,10 @@ them except `export` for machine-readable JSON):
 - **Stream a run's transcript:** Run `lw logs <number> --follow` (or
   `lw logs --run <run-id> --follow`) to watch an agent's tool calls and messages
   live. Add `--verbose` for full tool inputs and outputs.
+- **Read a transcript as JSON:** Run `lw logs <number> --json` for one JSON
+  object per transcript entry, such as a message or a tool call with its
+  argument and account, in Linewright's own form rather than the agent's raw
+  output. It leaves out the "thought" and "worked for" entries.
 - **Inspect environment builds:** Run `lw environment` (or `lw environment
   --follow` during a build) to read setup command output.
 - **Export a run to disk:** Run `lw export <run-id> <dir>` to write a run's

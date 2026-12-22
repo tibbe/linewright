@@ -271,6 +271,8 @@ pub struct Program {
     /// Its name, as it is on the path.
     pub name: &'static str,
     pub variables: Variables,
+    /// A fresh translator of its native stream into transcript records.
+    pub translator: crate::transcript::NewTranslator,
 }
 
 /// What a harness runs its sessions with.
@@ -305,6 +307,9 @@ pub trait Harness: Send + Sync {
         effort: Option<Effort>,
         gh: &GhReach,
     ) -> Vec<(OsString, OsString)>;
+    /// A translator of its program's native stream into transcript records,
+    /// fresh for each turn.
+    fn translator(&self) -> Box<dyn crate::transcript::Translator>;
     /// The first turn of the session `spec.session`, sent `spec.prompt`.
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError>;
     /// A turn of the session `from`, sent `prompt`, from `spec`'s directory,

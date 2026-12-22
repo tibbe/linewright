@@ -996,13 +996,7 @@ async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
     let pages = Pages::of(view()).await.holding("Ship gh");
     let dir = "sessions/issue-1/20261014T120000Z-triage";
     let start = at("2026-10-14T12:00:00Z");
-    let call = json!({
-        "type": "assistant",
-        "timestamp": "2026-10-14T12:00:20Z",
-        "message": {"content": [
-            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-        ]},
-    });
+    let call = json!({"type": "call", "at": "2026-10-14T12:00:20Z", "id": "t1", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}});
     pages.write(&[(
         &format!("{dir}/output.jsonl"),
         &format!(
@@ -1059,12 +1053,8 @@ async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
 
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_how_long_the_agent_thought_and_worked_and_what_its_session_cut_short() {
-    let thought = json!({
-        "type": "assistant",
-        "timestamp": "2026-10-14T12:00:04Z",
-        "message": {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
-    });
-    let thinking = json!({"type": "system", "subtype": "thinking_tokens"});
+    let thought = json!({"type": "thought", "at": "2026-10-14T12:00:04Z", "held": {"text": ""}});
+    let thinking = json!({"type": "thinking"});
     let output = format!(
         "{}\n{thought}\n{thinking}\n{}\n",
         turn_marker(at("2026-10-14T12:00:00Z"), StartedBy::Brief),
@@ -1102,13 +1092,7 @@ async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessi
  {
     let pages = Pages::of(view()).await;
     let dir = "sessions/issue-1/20261014T120000Z-triage";
-    let call = json!({
-        "type": "assistant",
-        "timestamp": "2026-10-14T12:00:20Z",
-        "message": {"content": [
-            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
-        ]},
-    });
+    let call = json!({"type": "call", "at": "2026-10-14T12:00:20Z", "id": "t1", "tool": "Bash", "argument": "cargo test", "input": {"command": "cargo test"}});
     let marker = turn_marker(at("2026-10-14T12:00:00Z"), StartedBy::Brief);
     pages.write(&[(
         &format!("{dir}/output.jsonl"),
@@ -1175,23 +1159,14 @@ fn entry_statuses(html: &Html) -> Vec<(String, String, String)> {
 /// A Bash call `id` of `command` made `at`.
 fn bash_call(at: &str, id: &str, command: &str) -> serde_json::Value {
     json!({
-        "type": "assistant",
-        "timestamp": at,
-        "message": {"content": [
-            {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}},
-        ]},
+        "type": "call", "at": at, "id": id, "tool": "Bash", "argument": command,
+        "input": {"command": command},
     })
 }
 
 /// The call `id`'s return `at`.
 fn bash_returned(at: &str, id: &str) -> serde_json::Value {
-    json!({
-        "type": "user",
-        "timestamp": at,
-        "message": {"content": [
-            {"type": "tool_result", "tool_use_id": id, "content": "ok"},
-        ]},
-    })
+    json!({"type": "returned", "at": at, "id": id, "text": "ok", "outcome": {"exited": {"lines": 1}}})
 }
 
 /// Where #1's triaging session keeps its record.
@@ -1427,13 +1402,9 @@ async fn the_working_step_goes_once_the_run_ends() {
     assert_eq!(step, [None]);
 }
 
-/// The assistant's thought, with no text, that ends `at`.
+/// The agent's thought, with no text, that ends `at`.
 fn thought_at(at: &str) -> serde_json::Value {
-    json!({
-        "type": "assistant",
-        "timestamp": at,
-        "message": {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
-    })
+    json!({"type": "thought", "at": at, "held": {"text": ""}})
 }
 
 #[test_log::test(tokio::test)]

@@ -48,6 +48,7 @@ use linewright_core::access::providers::fake::{FakeGitHub, FakeGoogle};
 use linewright_core::access::providers::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
 use linewright_core::clock::{Clock, RunningFrom, SystemClock};
 use linewright_core::config::{Config, Settings};
+use linewright_core::database::UpgradeSettings;
 use linewright_core::factory::{Factory, SessionToken};
 use linewright_core::serving::{self, Starting};
 use linewright_core::store::local::LocalStore;
@@ -136,8 +137,10 @@ async fn serve() -> Result<()> {
     }
     let config = &config;
     let winding_up = &WindingUp::new(clock.clone());
+    let upgrade = &UpgradeSettings::of(config, PROGRAM.translator);
     serving::serve(
         config,
+        upgrade,
         clock.clone(),
         &dir.join("run"),
         winding_up,
@@ -157,6 +160,7 @@ async fn serve() -> Result<()> {
                 database,
                 ends,
                 winding_up.clone(),
+                upgrade.clone(),
             );
             let factory =
                 Factory::start(store, Arc::new(harness), clock.clone(), factory_config).await?;

@@ -2710,6 +2710,7 @@ static BEFORE_OPERATOR_ENVS: &[Migration] = MIGRATIONS.split_at(44).0;
 fn upgrade_settings(mode: &str) -> UpgradeSettings {
     UpgradeSettings {
         operator_env: operator_env(&["CARGO_*"], mode),
+        ..UpgradeSettings::for_tests()
     }
 }
 
@@ -2926,9 +2927,12 @@ async fn an_upgrade_by_serve_gives_a_run_kept_without_the_operators_settings_tho
     .unwrap();
 
     let runs = crate::runs::Runs::new(
-        Database::upgrade(work_dir.path(), &UpgradeSettings::of(&config))
-            .await
-            .unwrap(),
+        Database::upgrade(
+            work_dir.path(),
+            &UpgradeSettings::of(&config, || Box::new(crate::transcript::Records)),
+        )
+        .await
+        .unwrap(),
     );
 
     let goes_on = runs
