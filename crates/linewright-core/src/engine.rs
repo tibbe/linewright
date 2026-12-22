@@ -19,7 +19,7 @@ pub use advance::{
 };
 pub use dispatch::{
     Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Next, Ready,
-    ScheduleKey, Start, Waits, Why, dispatch, first_entry, first_hold, holder,
+    ScheduleKey, Start, WaitedEvent, Waits, Why, dispatch, first_entry, first_hold, holder,
 };
 pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};

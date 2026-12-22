@@ -90,6 +90,7 @@ pub struct Work {
 pub struct Waiting {
     /// `None` for an event without an item.
     pub item: Option<Number>,
+    /// Since when an event for its entry and item has waited.
     pub at: Timestamp,
     pub why: Why,
     pub next: Next,
