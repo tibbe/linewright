@@ -2872,7 +2872,8 @@ pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
 }
 
 /// Records the earlier triage runs of the tasks' issue, each done in a minute,
-/// an hour apart up to the day before the clock starts.
+/// an hour apart up to the day before the clock starts, the last on a model
+/// without effort.
 ///
 /// # Errors
 ///
@@ -2901,9 +2902,27 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
             )],
         )?;
         insert_run(&pool, (id, &dir), &triage, &started, &ended, "done").await?;
+        if n == EARLIER_RUNS {
+            sqlx::query("UPDATE sessions SET ran = ? WHERE run = ?")
+                .bind(effortless_ran().to_string())
+                .bind(id)
+                .execute(&pool)
+                .await?;
+        }
     }
     pool.close().await;
     Ok(())
+}
+
+/// What the session of the last of [`earlier_runs`] ran with: a model that
+/// Claude Code gives no effort, so that it recorded none.
+fn effortless_ran() -> Value {
+    let mut ran = walked_ran();
+    ran["model"] = json!("claude/claude-haiku-4-5");
+    ran.as_object_mut()
+        .expect("what a session ran with is an object")
+        .remove("effort");
+    ran
 }
 
 /// The ID before the first of [`costed_runs`]' runs, after every other run
