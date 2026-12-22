@@ -37,6 +37,8 @@ pub mod explain;
 pub mod export;
 pub mod factory;
 #[cfg(feature = "test-utils")]
+pub mod fake_agy;
+#[cfg(feature = "test-utils")]
 pub mod fake_claude;
 pub mod git;
 pub mod harness;

@@ -50,7 +50,7 @@ pub fn main() -> anyhow::Result<()> {
         }
         _ => {}
     }
-    let mut scenario = scenario(&invoked)?;
+    let mut scenario: Scenario = beside(&invoked)?;
     let mut prompt = String::new();
     let steps = if args.first().is_some_and(|arg| arg == "--version") {
         scenario.version
@@ -73,9 +73,9 @@ pub fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The scenario beside the path the fake was invoked by: `invoked` itself
+/// The scenario beside the path a fake was invoked by: `invoked` itself
 /// when it holds a `/`, and otherwise the first file of that name on `PATH`.
-fn scenario(invoked: &OsStr) -> anyhow::Result<Scenario> {
+pub(crate) fn beside<T: serde::de::DeserializeOwned>(invoked: &OsStr) -> anyhow::Result<T> {
     let path = if invoked.as_bytes().contains(&b'/') {
         PathBuf::from(invoked)
     } else {
@@ -93,15 +93,15 @@ fn scenario(invoked: &OsStr) -> anyhow::Result<Scenario> {
     serde_json::from_str(&text).with_context(|| format!("parsing the scenario {}", json.display()))
 }
 
-/// What the fake was given on a turn: its arguments and its prompt.
-struct Invoked<'a> {
-    args: &'a [OsString],
-    prompt: &'a str,
+/// What a fake was given on a turn: its arguments and its prompt.
+pub(crate) struct Invoked<'a> {
+    pub args: &'a [OsString],
+    pub prompt: &'a str,
 }
 
 impl Invoked<'_> {
     /// The argument after the last `flag`, if any.
-    fn after(&self, flag: &str) -> Option<&OsString> {
+    pub(crate) fn after(&self, flag: &str) -> Option<&OsString> {
         self.args
             .windows(2)
             .filter(|pair| pair[0] == flag)
@@ -268,7 +268,7 @@ fn wait_for_usage_limit(
 }
 
 /// Writes `contents` to `path` and commits it, as [`Step::Commit`] says.
-fn commit(path: &Path, contents: &str, message: &str) -> anyhow::Result<()> {
+pub(crate) fn commit(path: &Path, contents: &str, message: &str) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -295,14 +295,14 @@ fn git(args: &[&OsStr]) -> anyhow::Result<()> {
 }
 
 /// Writes `line` to standard output and flushes it.
-fn say(line: &str) -> std::io::Result<()> {
+pub(crate) fn say(line: &str) -> std::io::Result<()> {
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{line}")?;
     stdout.flush()
 }
 
 /// Logs what the fake was given, as [`Step::Log`] says.
-fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
+pub(crate) fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
     let var = |name| std::env::var_os(name).unwrap_or_default();
     let mut logged = Vec::new();
     for arg in invoked.args {
