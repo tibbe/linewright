@@ -161,17 +161,17 @@ async fn a_list_cut_to_its_limit_ends_saying_how_many_it_left_out_and_how_to_sho
 }
 
 /// What run 4 of [`morning`], on #12, ran with: a designer's session and a
-/// builder's.
+/// builder's, on a model without effort.
 async fn sessions_of_12(runs: &Runs, dir: &Path) {
     let run = RunId::new(4).unwrap();
     for (worker, model, effort, source) in [
-        ("designer", "claude-opus-5-5", Effort::High, Layer::Worker),
         (
-            "builder",
-            "claude-sonnet-5-5",
-            Effort::Medium,
-            Layer::Operator,
+            "designer",
+            "claude-opus-5-5",
+            Some(Effort::High),
+            Layer::Worker,
         ),
+        ("builder", "orchestrator", None, Layer::Operator),
     ] {
         let mut ran = ran("opus", Some(model), effort);
         ran.layers.settings = BTreeMap::from([
@@ -204,7 +204,7 @@ fn of_item(item: u64) -> Query {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_items_runs_add_a_line_for_each_session_with_its_worker_model_and_effort() {
+async fn an_items_runs_add_a_line_for_each_session_with_its_worker_model_and_any_effort() {
     let (dir, runs) = mornings().await;
     sessions_of_12(&runs, dir.path()).await;
 
@@ -212,7 +212,7 @@ async fn an_items_runs_add_a_line_for_each_session_with_its_worker_model_and_eff
         lines(&runs, &of_item(12)).await,
         "4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n \
          designer: model claude-opus-5-5, effort high\n \
-         builder: model claude-sonnet-5-5, effort medium\n\
+         builder: model orchestrator\n\
          1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
     );
 }
@@ -282,6 +282,9 @@ async fn an_items_runs_as_json_give_their_stages_and_where_each_setting_came_fro
         designer["layers"]["settings"],
         json!({"model": "worker", "effort": "repository"})
     );
+    let builder = &failed["sessions"][1];
+    assert_eq!(builder["reported_model"], "orchestrator");
+    assert_eq!(builder.get("effort"), None, "{builder}");
     assert_eq!(
         serde_json::from_value::<Listing>(json).unwrap(),
         listing,

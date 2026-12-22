@@ -221,6 +221,34 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
     assert_eq!(icons, [Some("chevron-right"), Some("chevron-down")]);
 }
 
+#[test_log::test(tokio::test)]
+async fn the_run_pages_session_settings_leave_out_the_effort_of_a_model_without_one() {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let mut session = ran(SESSION);
+    session["worker"] = json!("implement");
+    session["model"] = json!("orchestrator");
+    session.as_object_mut().unwrap().remove("effort");
+    pages.write(&[(
+        &format!("{SESSION}/output.jsonl"),
+        linewright_core::testing::TURN_1,
+    )]);
+    pages
+        .record(&json!({
+            "item": 1,
+            "stage": "implement",
+            "id": 1,
+            "started_at": "2026-10-13T10:09:00Z",
+            "ended_at": "2026-10-13T10:13:00Z", "outcome": "done",
+            "sessions": [session],
+        }))
+        .await;
+
+    let html = pages.page("/runs/1").await;
+
+    let (line, _, _) = settings_shown(&html);
+    assert_eq!(line, "Worker implement, model orchestrator");
+}
+
 /// Secondary text is in `text-base-content/60`.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_a_sessions_settings_and_each_entrys_duration_in_secondary_text() {

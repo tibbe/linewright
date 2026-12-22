@@ -149,7 +149,7 @@ fn scorer_session(dir: &Path) -> SessionSpec {
         attachments: dir.join("attachments"),
         prompt: "Triage #1.".into(),
         model: model("claude/sonnet"),
-        effort: Effort::Medium,
+        effort: Some(Effort::Medium),
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
         waits: UsageLimitWaits::default().session(
@@ -582,7 +582,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
     );
     let harness = harness_done(dir.path());
     let mut session = scorer_session(dir.path());
-    session.effort = Effort::High;
+    session.effort = Some(Effort::High);
     session.environment = Arc::new(
         session_env
             .split(
@@ -601,7 +601,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
     let environment = harness.environment(
         &session.environment,
         &session.scratch,
-        Some(session.effort),
+        session.effort,
         &session.gh,
     );
     harness.start(&session).await.unwrap();
@@ -767,7 +767,7 @@ async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_s
     let dir = tempfile::tempdir().unwrap();
     let mut session = session_choosing_in_its_environment(dir.path());
     session.model = model("claude/opus");
-    session.effort = Effort::High;
+    session.effort = Some(Effort::High);
     let harness = harness_done(dir.path());
 
     let turn = harness.start(&session).await.unwrap();
@@ -797,10 +797,93 @@ async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_s
 }
 
 #[test_log::test(tokio::test)]
+async fn a_session_without_effort_is_given_none_even_where_its_environment_chooses_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = session_choosing_in_its_environment(dir.path());
+    session.effort = None;
+
+    harness_done(dir.path()).start(&session).await.unwrap();
+
+    let args = &turn_args(dir.path())[0];
+    assert!(!args.contains(&"--effort".to_string()), "{args:?}");
+    assert_eq!(settings(args)["effortLevel"], Value::Null);
+    let env = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
+    assert_eq!(session_variable(&env, "CLAUDE_CODE_EFFORT_LEVEL"), None);
+}
+
+/// The levels of Claude's models, and the models without effort, as
+/// <https://code.claude.com/docs/en/model-config#choose-an-effort-level>
+/// lists them, by the IDs that page gives.
+#[rstest]
+#[case::fable("claude-fable-5-2", Effort::Xhigh, Some(Effort::Xhigh))]
+#[case::opus_5_5("claude-opus-5-5", Effort::Xhigh, Some(Effort::Xhigh))]
+#[case::sonnet_5("claude-sonnet-5", Effort::Max, Some(Effort::Max))]
+#[case::haiku_5_5("claude-haiku-5-5", Effort::Low, Some(Effort::Low))]
+#[case::opus_4_6_has_no_xhigh("claude-opus-4-6", Effort::Xhigh, Some(Effort::High))]
+#[case::sonnet_4_6_has_no_xhigh("claude-sonnet-4-6", Effort::Xhigh, Some(Effort::High))]
+#[case::sonnet_4_6_has_max("claude-sonnet-4-6", Effort::Max, Some(Effort::Max))]
+#[case::sonnet_4_5_has_none("claude-sonnet-4-5-20250929", Effort::High, None)]
+#[case::opus_4_1_has_none("claude-opus-4-1", Effort::High, None)]
+#[case::haiku_4_5_has_none("claude-haiku-4-5", Effort::Medium, None)]
+#[case::an_alias_is_given_any_level("haiku", Effort::Xhigh, Some(Effort::Xhigh))]
+#[case::a_claude_3_has_none("claude-3-7-sonnet-20250219", Effort::High, None)]
+#[case::another_name_putting_the_version_first_is_given_any_level(
+    "claude-4-7-opus",
+    Effort::Xhigh,
+    Some(Effort::Xhigh)
+)]
+#[case::a_1m_context_keeps_its_models_levels(
+    "claude-sonnet-4-6[1m]",
+    Effort::Xhigh,
+    Some(Effort::High)
+)]
+#[case::a_providers_id_keeps_its_models_levels(
+    "anthropic.claude-opus-4-6-v1",
+    Effort::Xhigh,
+    Some(Effort::High)
+)]
+#[test_log::test]
+fn a_claude_models_effort_is_its_nearest_level_or_none(
+    #[case] name: &str,
+    #[case] resolved: Effort,
+    #[case] given: Option<Effort>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_done(dir.path());
+
+    assert_eq!(
+        harness.effort(model(&format!("claude/{name}")).name(), resolved),
+        given
+    );
+}
+
+#[test_log::test]
+fn a_claude_model_with_every_level_is_given_each_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_done(dir.path());
+
+    for name in [
+        "claude-opus-5-5",
+        "opus",
+        "sonnet",
+        "claude-fable-5-2",
+        "default",
+    ] {
+        for effort in Effort::ALL {
+            assert_eq!(
+                harness.effort(model(&format!("claude/{name}")).name(), effort),
+                Some(effort),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test_log::test(tokio::test)]
 async fn an_effort_of_max_is_set_but_not_in_the_settings_which_do_not_take_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = scorer_session(dir.path());
-    session.effort = Effort::Max;
+    session.effort = Some(Effort::Max);
 
     harness_done(dir.path()).start(&session).await.unwrap();
 

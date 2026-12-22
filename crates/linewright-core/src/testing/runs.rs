@@ -70,7 +70,7 @@ pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
     .unwrap_or_else(|e| panic!("beginning a run: {e:#}"))
 }
 
-pub fn ran(model: &str, reported_model: Option<&str>, effort: Effort) -> Ran {
+pub fn ran(model: &str, reported_model: Option<&str>, effort: Option<Effort>) -> Ran {
     Ran {
         model: model.to_owned(),
         reported_model: reported_model.map(str::to_string),

@@ -15,7 +15,7 @@ pub fn run(id: u64, item: Option<u64>, start: &str, sessions: usize) -> Recorded
             .map(|n| SessionEntry {
                 dir: PathBuf::from(format!("sessions/{id}/{n}")),
                 worker: "worker".to_owned(),
-                ran: ran("claude-opus-5-5", None, Effort::High),
+                ran: ran("claude-opus-5-5", None, Some(Effort::High)),
                 cost: SessionCost::default(),
             })
             .collect(),

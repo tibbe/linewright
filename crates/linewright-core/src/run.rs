@@ -2402,12 +2402,12 @@ impl RecordsSessions for StageRecords {
 
     /// The session is named as the one the stage's visit works in, and a
     /// new one is added to the run's sessions, as it starts.
-    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
+    async fn session(&self, dir: &Path, ran: Ran) -> Result<Reporter> {
         let so_far = match &self.earlier {
             Some(NumberedSession { session, .. }) => {
                 SessionReports::resumed(session.ran.clone(), session.cost.clone())
             }
-            None => SessionReports::new(Ran::new(settings)),
+            None => SessionReports::new(ran),
         };
         let session = match &self.earlier {
             Some(earlier) => StageSession::GoesOn(earlier.number),

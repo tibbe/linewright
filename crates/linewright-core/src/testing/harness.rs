@@ -23,7 +23,7 @@ use crate::harness::{
     SessionSpec, Turn, UsageLimit, Variables,
 };
 use crate::session_env::Given;
-use crate::work_settings::Effort;
+use crate::work_settings::{Effort, ModelName};
 
 /// The scripted harness's program.
 pub const PROGRAM: Program = Program {
@@ -73,6 +73,8 @@ pub struct ScriptedTurn {
     /// `None` for a session's first turn.
     pub from: Option<SessionRef>,
     pub prompt: String,
+    /// The effort its program was given.
+    pub effort: Option<Effort>,
 }
 
 #[derive(Default)]
@@ -87,6 +89,9 @@ pub struct ScriptedHarness {
     spend: Mutex<Option<TurnSpend>>,
     /// The wait for the usage limit the next turn begins with, if any.
     wait: Mutex<Option<ScriptedWait>>,
+    /// The effort levels of each model named, where a model not named has
+    /// every level.
+    levels: Mutex<HashMap<String, Vec<Effort>>>,
 }
 
 /// A wait for the usage limit a turn begins with.
@@ -165,6 +170,15 @@ impl ScriptedHarness {
     /// Each turn from now on reports it runs `model`.
     pub fn reports_model(&self, model: &str) {
         *self.model.lock().unwrap() = Some(model.to_string());
+    }
+
+    /// The model `model`, as its harness's program names it, has only the
+    /// effort levels `levels`: none is a model without effort.
+    pub fn supports_effort(&self, model: &str, levels: &[Effort]) {
+        self.levels
+            .lock()
+            .unwrap()
+            .insert(model.to_string(), levels.to_vec());
     }
 
     /// Each turn from now on reports it spent `spend`, where until then it
@@ -255,6 +269,7 @@ impl ScriptedHarness {
             purpose: spec.purpose.clone(),
             from: from.cloned(),
             prompt: followup.unwrap_or(&spec.prompt).to_string(),
+            effort: spec.effort,
         });
         std::fs::write(
             spec.record.join("transcript.jsonl"),
@@ -323,6 +338,13 @@ impl Harness for ScriptedHarness {
         gh: &GhReach,
     ) -> Vec<(OsString, OsString)> {
         fake_environment(given, scratch, gh)
+    }
+
+    fn effort(&self, model: &ModelName, resolved: Effort) -> Option<Effort> {
+        match self.levels.lock().unwrap().get(model.as_str()) {
+            Some(levels) => resolved.nearest(levels),
+            None => Some(resolved),
+        }
     }
 
     fn translator(&self) -> Box<dyn crate::transcript::Translator> {

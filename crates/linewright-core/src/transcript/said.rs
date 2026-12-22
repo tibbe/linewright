@@ -183,12 +183,13 @@ pub fn session_heading(session: usize, started_at: Option<Timestamp>) -> Phrase 
 }
 
 /// Run's line of what a session ran with: its `worker`, which a scorer has
-/// none of, then the model and effort it `ran` with.
+/// none of, then the model and effort it `ran` with, where its model has
+/// effort.
 pub fn settings(worker: Option<&str>, ran: &Ran) -> Phrase {
-    let (model, effort) = (ran.model_ran(), ran.effort.name());
+    let (model, effort) = (ran.model_ran(), ran.effort_suffix());
     Phrase::from(match worker {
-        Some(worker) => format!("Worker {worker}, model {model}, effort {effort}"),
-        None => format!("Model {model}, effort {effort}"),
+        Some(worker) => format!("Worker {worker}, model {model}{effort}"),
+        None => format!("Model {model}{effort}"),
     })
 }
 
@@ -648,7 +649,7 @@ mod tests {
         let ran = Ran {
             model: "opus".into(),
             reported_model: Some("claude-opus-4-1".into()),
-            effort: Effort::High,
+            effort: Some(Effort::High),
             layers: Layers {
                 settings: BTreeMap::new(),
                 briefs: BTreeMap::new(),
@@ -663,6 +664,25 @@ mod tests {
             settings(None, &ran).to_string(),
             "Model claude-opus-4-1, effort high"
         );
+    }
+
+    #[test_log::test]
+    fn the_settings_line_leaves_out_the_effort_of_a_model_without_one() {
+        let ran = Ran {
+            model: "orchestrator".into(),
+            reported_model: None,
+            effort: None,
+            layers: Layers {
+                settings: BTreeMap::new(),
+                briefs: BTreeMap::new(),
+            },
+        };
+
+        assert_eq!(
+            settings(Some("w1"), &ran).to_string(),
+            "Worker w1, model orchestrator"
+        );
+        assert_eq!(settings(None, &ran).to_string(), "Model orchestrator");
     }
 
     #[test_log::test]
