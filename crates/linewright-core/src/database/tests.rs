@@ -4539,3 +4539,86 @@ async fn an_upgrade_from_0_30_names_claude_code_as_the_harness_of_every_model_ke
     assert_eq!(score["session"]["model"], "claude/opus");
     assert_eq!(score["correctness"], "pass");
 }
+
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_30_keeps_each_session_as_started_fresh_and_worked_as_its_stages_did() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let work = work_dir.path();
+    Database::make_of_0_30(work).await;
+    let session = |dir: &str, worker: &str| {
+        let mut session = ran_of_0_30("claude/opus");
+        session["dir"] = json!(dir);
+        session["worker"] = json!(worker);
+        session
+    };
+    crate::testing::keep_record(
+        work,
+        &json!({
+            "id": 1,
+            "item": 7,
+            "pull": 8,
+            "started_at": "2026-12-01T09:00:00Z",
+            "ended_at": "2026-12-01T10:00:00Z",
+            "outcome": "failed",
+            "sessions": [
+                session("sessions/1/20261201T090000Z-implement", "implement"),
+                session("sessions/1/20261201T093000Z-review", "review"),
+            ],
+            "stages": [
+                {
+                    "stage": "implement",
+                    "started_at": "2026-12-01T09:00:00Z",
+                    "ended_at": "2026-12-01T09:20:00Z",
+                    "outcome": "done",
+                    "session": 1,
+                },
+                {
+                    "stage": "fix",
+                    "started_at": "2026-12-01T09:40:00Z",
+                    "session": 1,
+                },
+            ],
+        }),
+    )
+    .await;
+
+    let db = Database::upgrade(work, &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let runs = crate::runs::Runs::new(db);
+    let later = RunId::new(2).unwrap();
+    let earlier = runs
+        .earlier_session(Number(8), "implement", later)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        earlier,
+        crate::session::Earlier {
+            from: crate::session::EarlierFrom::Run {
+                session: crate::runs::SessionOf {
+                    run: RunId::new(1).unwrap(),
+                    number: crate::runs::SessionNumber(0),
+                },
+                harness: crate::harness::HarnessKind::Claude,
+                last_worked: crate::testing::at("2026-12-01T10:00:00Z"),
+            },
+            record: work.join("sessions/1/20261201T090000Z-implement/transcript.jsonl"),
+        },
+        "it last worked as its run ended, its last stage being left open"
+    );
+    assert_eq!(
+        runs.earlier_session(Number(7), "review", later)
+            .await
+            .unwrap(),
+        None,
+        "no stage worked in the review session, so no turn of it is known to have started"
+    );
+    assert_eq!(
+        runs.interrupted_origin(RunId::new(1).unwrap(), "implement")
+            .await
+            .unwrap(),
+        Some(crate::session::SessionOrigin::Fresh(None))
+    );
+}

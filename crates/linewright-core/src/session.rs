@@ -88,10 +88,31 @@ pub(crate) struct SessionCtx<'a> {
 }
 
 pub(crate) enum Failure {
+    /// Its error is a [`CannotContinue`] where the harness could not go on
+    /// from the copy of a session it was given.
     Infrastructure(anyhow::Error),
     /// The session ended unexpectedly.
     Ended(Ended),
     Cancelled,
+}
+
+/// The harness could not go on from the copy of a session it was given,
+/// for the reason it gave, and ran no turn of the new session.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct CannotContinue(pub String);
+
+impl CannotContinue {
+    /// The reason that `failure` gives, where the harness could not go on
+    /// from the copy of a session.
+    pub(crate) fn of(failure: &Failure) -> Option<&str> {
+        match failure {
+            Failure::Infrastructure(error) => error
+                .downcast_ref::<CannotContinue>()
+                .map(|cannot| cannot.0.as_str()),
+            Failure::Ended(_) | Failure::Cancelled => None,
+        }
+    }
 }
 
 /// How many of a log's last lines a log tail gives.
@@ -571,6 +592,10 @@ pub(crate) async fn take_turn(
             Err(SessionError::UsageLimit { limit, session }) => (limit, session),
             Err(SessionError::Infrastructure(reason)) => {
                 return Err(infra(anyhow::anyhow!(reason)));
+            }
+            Err(SessionError::CannotContinue(reason)) => {
+                warn!(subject, reason, "the harness cannot continue the session");
+                return Err(infra(CannotContinue(reason).into()));
             }
             Err(SessionError::TimedOut { log_tail }) => {
                 return Err(ended(timed_out(ctx.settings), &log_tail));

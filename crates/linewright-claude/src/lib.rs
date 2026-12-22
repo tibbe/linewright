@@ -222,6 +222,15 @@ struct ResultEvent {
     api_error_status: Option<serde_json::Value>,
     #[serde(default, rename = "modelUsage")]
     model_usage: Option<serde_json::Value>,
+    /// What each model used since the turn's `result` before this one, or
+    /// since the turn's process started, as Claude Code 2.1.311 was recorded
+    /// to give it (`crates/linewright/tests/integration/fixtures/cost/`):
+    /// of the turn's own requests alone, whatever session it resumed or
+    /// forked.
+    #[serde(default)]
+    model_usage_since_last_result: Option<serde_json::Value>,
+    #[serde(default)]
+    num_turns: Option<u64>,
     #[serde(default)]
     startup_failure_reason: Option<String>,
     #[serde(default)]
@@ -241,6 +250,11 @@ enum Said {
     ApiFailed {
         said: String,
     },
+    /// The session to go on from was not found, as its error says, and no
+    /// turn ran.
+    NoConversation {
+        said: String,
+    },
     /// Any other result, `kind` being its `subtype`.
     Errored {
         kind: String,
@@ -258,6 +272,15 @@ impl From<ResultEvent> for Said {
             return Said::FailedToStart {
                 reason,
                 said: event.result.filter(|said| !said.is_empty()).or(first_error),
+            };
+        }
+        if event.num_turns == Some(0)
+            && let Some(said) = event.errors[0]
+                .as_str()
+                .filter(|error| error.starts_with(NO_CONVERSATION))
+        {
+            return Said::NoConversation {
+                said: said.to_string(),
             };
         }
         let api_failed = event.terminal_reason.as_deref() == Some("api_error")
@@ -281,6 +304,12 @@ impl From<ResultEvent> for Said {
         }
     }
 }
+
+/// How Claude Code's `result` error begins when it cannot find the session
+/// it was to resume or fork, as Claude Code 2.1.332 was recorded to say for
+/// a transcript that is missing, empty or holds no conversation
+/// (`crates/linewright/tests/integration/fixtures/fork_refused/`).
+const NO_CONVERSATION: &str = "No conversation found";
 
 /// Whether the harness's transcript of a session holds the last message of
 /// the turn it streamed: the two share the message's `uuid`,
@@ -324,8 +353,12 @@ struct TurnEnd {
     stderr_last_line: Option<String>,
 }
 
-/// The turn of `session` that ended as `end` says, or its error.
-fn classify(end: TurnEnd, session: String, log_tail: String) -> Result<Turn, SessionError> {
+/// The turn of `session` that ended as `end` says, or its error: a turn
+/// that was to fork a copy of a session that Claude Code could not find
+/// cannot continue it.
+fn classify(end: TurnEnd, session: Session<'_>, log_tail: String) -> Result<Turn, SessionError> {
+    let forked = matches!(session, Session::Fork { .. });
+    let session = session.id().to_string();
     let with_stderr = |what: String| match &end.stderr_last_line {
         Some(line) => format!("{what}: {line}"),
         None => what,
@@ -359,6 +392,12 @@ fn classify(end: TurnEnd, session: String, log_tail: String) -> Result<Turn, Ses
             "the harness did not keep all of the session's transcript".into(),
         ))),
         _ if let Some(limit) = end.refusal => Err(SessionError::UsageLimit { limit, session }),
+        Some(Said::NoConversation { said }) if forked => Err(SessionError::CannotContinue(said)),
+        Some(Said::NoConversation { said }) => Err(SessionError::Errored {
+            kind: ZEROED_FIGURES.into(),
+            result: Some(said),
+            log_tail,
+        }),
         Some(Said::FailedToStart { reason, said }) => {
             let what = format!("the harness could not start ({reason})");
             Err(SessionError::Infrastructure(match said {
@@ -420,11 +459,25 @@ impl std::str::FromStr for Version {
 }
 
 /// What the harness of `version` says of a turn's spend in its last
-/// `result`: <https://code.claude.com/docs/en/agent-sdk/cost-tracking>.
-fn turn_spend(version: Option<Version>, result: Option<&ResultEvent>) -> TurnSpend {
+/// `result`, `own` being the sum of what each of its `result`s gives of the
+/// turn's own requests, where each gives it. A turn that forked a copied
+/// record without giving its own has none: the session's figures so far
+/// count the copied turns where the record kept their cost:
+/// <https://code.claude.com/docs/en/agent-sdk/cost-tracking>.
+fn turn_spend(
+    version: Option<Version>,
+    result: Option<&ResultEvent>,
+    (own, forked): (Option<&Figures>, bool),
+) -> TurnSpend {
     let Some(result) = result.filter(|result| result.subtype != ZEROED_FIGURES) else {
         return TurnSpend::None;
     };
+    if let Some(own) = own {
+        return TurnSpend::OfTurn(own.clone());
+    }
+    if forked {
+        return TurnSpend::None;
+    }
     let Some(usage) = result
         .model_usage
         .as_ref()
@@ -435,16 +488,43 @@ fn turn_spend(version: Option<Version>, result: Option<&ResultEvent>) -> TurnSpe
     let Some(version) = version else {
         return TurnSpend::None;
     };
-    let figures = Figures(
-        usage
-            .iter()
-            .map(|(model, used)| (model.clone(), model_spend(used)))
-            .collect(),
-    );
+    let figures = figures_of(usage);
     if version >= SESSION_FIGURES_FROM {
         TurnSpend::OfSessionSoFar(figures)
     } else {
         TurnSpend::OfTurn(figures)
+    }
+}
+
+/// What each model used, as a `result`'s usage by model gives it.
+fn figures_of(usage: &serde_json::Map<String, serde_json::Value>) -> Figures {
+    Figures(
+        usage
+            .iter()
+            .map(|(model, used)| (model.clone(), model_spend(used)))
+            .collect(),
+    )
+}
+
+/// What a turn's own requests used, as its `result`s give it so far: `None`
+/// once one gives no usage since the one before it.
+struct OwnUsage(Option<Figures>);
+
+impl OwnUsage {
+    fn new() -> OwnUsage {
+        OwnUsage(Some(Figures::default()))
+    }
+
+    fn add(&mut self, result: Option<&ResultEvent>) {
+        let since_last = result
+            .and_then(|result| result.model_usage_since_last_result.as_ref())
+            .and_then(serde_json::Value::as_object)
+            .map(figures_of);
+        self.0 = self
+            .0
+            .take()
+            .zip(since_last)
+            .map(|(own, since_last)| own.plus(&since_last));
     }
 }
 
@@ -798,15 +878,15 @@ impl ClaudeCode {
     /// A turn of `session`, with all it keeps and answers redacted. The
     /// output it keeps is redacted line by line, and the turn or error it
     /// answers once more: a result is text of its own, such as JSON, that
-    /// can hold a secret escaped once more than its line does. Its start
-    /// and its end, with its spend, are reported as they come.
+    /// can hold a secret escaped once more than its line does. Its start,
+    /// once its process has started, and its end, with its spend, are
+    /// reported as they come.
     async fn turn(
         &self,
         spec: &SessionSpec,
         session: Session<'_>,
         prompt: &str,
     ) -> Result<Turn, SessionError> {
-        spec.report.report(Reported::TurnStarted);
         let (turn, spend) = self.unredacted_turn(spec, session, prompt).await;
         spec.report.report(Reported::TurnEnded(spend));
         turn.map(|turn| turn.redacted(&self.0.redaction))
@@ -845,6 +925,13 @@ impl ClaudeCode {
                     .iter()
                     .flat_map(|effort| ["--effort", effort.name()]),
             );
+        let copied = CopiedOnDrop {
+            session: session.id(),
+            config: configuration_dir(&environment, &spec.dir),
+            to: spec.record.join("transcript.jsonl"),
+            redaction: &self.0.redaction,
+            copied: false,
+        };
         let mut child = match command.spawn().await {
             Ok(child) => child,
             Err(e) => {
@@ -853,6 +940,7 @@ impl ClaudeCode {
                 return (Err(error), TurnSpend::OfTurn(Figures::default()));
             }
         };
+        spec.report.report(Reported::TurnStarted);
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
@@ -876,6 +964,8 @@ impl ClaudeCode {
             }
             let mut lines = BufReader::new(stdout).lines();
             let mut result = None;
+            let mut own = OwnUsage::new();
+            let forked = matches!(session, Session::Fork { .. });
             let mut refusal = None;
             let mut version = None;
             let mut last_message = LastMessage::default();
@@ -924,8 +1014,9 @@ impl ClaudeCode {
                     }
                     Some("result") => {
                         result = serde_json::from_value::<ResultEvent>(event).ok();
+                        own.add(result.as_ref());
                         *spend.lock().expect("the spend's lock is not poisoned") =
-                            turn_spend(version, result.as_ref());
+                            turn_spend(version, result.as_ref(), (own.0.as_ref(), forked));
                     }
                     Some("assistant") => {
                         if event["parent_tool_use_id"].is_null() {
@@ -965,19 +1056,11 @@ impl ClaudeCode {
             } => Ok(ran),
             () = spec.waits.deadline().reached() => Err(()),
         };
-        let session = session.id().to_string();
         let last_uuid = match &outcome {
             Ok((_, _, last_message, _)) => last_message.uuid.as_deref(),
             Err(()) => None,
         };
-        let transcript = copy_transcript(
-            &session,
-            configuration_dir(&environment, &spec.dir),
-            last_uuid,
-            &spec.record.join("transcript.jsonl"),
-            &self.0.redaction,
-        )
-        .await;
+        let transcript = copied.copy(last_uuid);
         let log = log.into_inner().expect("the log's lock is not poisoned");
         let _ = tokio::fs::write(spec.record.join("stderr.log"), log.errors()).await;
         let spend = spend
@@ -999,6 +1082,10 @@ impl ClaudeCode {
             stderr_last_line: log.last_error_line(),
         };
         let turn = classify(end, session, log.tail());
+        let spend = match &turn {
+            Err(SessionError::CannotContinue(_)) => TurnSpend::OfTurn(Figures::default()),
+            _ => spend,
+        };
         (turn, spend)
     }
 }
@@ -1060,25 +1147,59 @@ fn assistant_text(event: &serde_json::Value) -> Vec<String> {
 /// turn streamed it, redacted too. The transcript is at
 /// `<config>/projects/<encoded cwd>/<session>.jsonl`:
 /// <https://code.claude.com/docs/en/sessions>.
-async fn copy_transcript(
+fn copy_transcript(
     session: &str,
-    config: Option<PathBuf>,
+    config: Option<&Path>,
     last_message: Option<&str>,
     to: &Path,
     redaction: &Redaction,
 ) -> Kept {
-    let found = match config {
-        Some(config) => find_transcript(&config, session).await,
-        None => None,
-    };
+    let found = config.and_then(|config| find_transcript(config, session));
     let transcript = found.map(|transcript| redaction.apply(&String::from_utf8_lossy(&transcript)));
     match &transcript {
         Some(transcript) => {
-            let _ = tokio::fs::write(to, transcript).await;
+            let _ = std::fs::write(to, transcript);
         }
         None => tracing::warn!(session, "no transcript found for the session"),
     }
     kept(transcript.as_deref(), last_message)
+}
+
+/// The harness's transcript of a turn's session, copied to the session's
+/// record as [`copy_transcript`] copies it when [`CopiedOnDrop::copy`] is
+/// called, or else when it is dropped.
+struct CopiedOnDrop<'a> {
+    session: &'a str,
+    config: Option<PathBuf>,
+    to: PathBuf,
+    redaction: &'a Redaction,
+    copied: bool,
+}
+
+impl CopiedOnDrop<'_> {
+    /// Copies it now, saying whether it holds `last_message`.
+    fn copy(mut self, last_message: Option<&str>) -> Kept {
+        self.copy_now(last_message)
+    }
+
+    fn copy_now(&mut self, last_message: Option<&str>) -> Kept {
+        self.copied = true;
+        copy_transcript(
+            self.session,
+            self.config.as_deref(),
+            last_message,
+            &self.to,
+            self.redaction,
+        )
+    }
+}
+
+impl Drop for CopiedOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.copied {
+            self.copy_now(None);
+        }
+    }
 }
 
 /// The harness's configuration directory for a turn run in `dir` with
@@ -1103,15 +1224,11 @@ fn configuration_dir(environment: &[(OsString, OsString)], dir: &Path) -> Option
     }
 }
 
-async fn find_transcript(config: &Path, session: &str) -> Option<Vec<u8>> {
-    let mut projects = tokio::fs::read_dir(config.join("projects")).await.ok()?;
-    while let Ok(Some(project)) = projects.next_entry().await {
-        let transcript = project.path().join(format!("{session}.jsonl"));
-        if let Ok(transcript) = tokio::fs::read(&transcript).await {
-            return Some(transcript);
-        }
-    }
-    None
+fn find_transcript(config: &Path, session: &str) -> Option<Vec<u8>> {
+    std::fs::read_dir(config.join("projects"))
+        .ok()?
+        .filter_map(Result::ok)
+        .find_map(|project| std::fs::read(project.path().join(format!("{session}.jsonl"))).ok())
 }
 
 #[async_trait]
@@ -1228,7 +1345,7 @@ mod tests {
     }
 
     fn classified(end: TurnEnd) -> Result<Turn, SessionError> {
-        classify(end, "session-1".into(), "the tail".into())
+        classify(end, Session::Start("session-1"), "the tail".into())
     }
 
     fn infrastructure(end: TurnEnd) -> String {

@@ -25,6 +25,7 @@ mod numbered_runs;
 mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
+mod session_origins;
 mod session_records;
 mod stage_tree;
 mod task_sessions;
@@ -167,6 +168,7 @@ static MIGRATIONS: &[Migration] = &[
     session_records::OUTPUTS,
     model_harnesses::IN_DATABASE,
     model_harnesses::IN_WORK_DIR,
+    session_origins::TIMES_AND_ORIGINS,
 ];
 
 /// Keeps, of the commits that earlier releases watched for CI, each that a

@@ -231,6 +231,29 @@ impl World {
         repository: Repository,
         adjust: impl FnOnce(&mut FactoryConfig),
     ) -> anyhow::Result<World> {
+        World::start_on(repository, |_, scripted| every_harness(scripted), adjust).await
+    }
+
+    /// A world whose factory runs its sessions on the harnesses that
+    /// `harnesses` makes, given the world's clock and its scripted harness.
+    ///
+    /// # Panics
+    ///
+    /// When the world cannot start.
+    pub async fn on_harnesses(
+        harnesses: impl FnOnce(Arc<FakeClock>, &Arc<ScriptedHarness>) -> crate::harness::Harnesses,
+        adjust: impl FnOnce(&mut FactoryConfig),
+    ) -> World {
+        World::start_on(Repository::default(), harnesses, adjust)
+            .await
+            .unwrap()
+    }
+
+    async fn start_on(
+        repository: Repository,
+        harnesses: impl FnOnce(Arc<FakeClock>, &Arc<ScriptedHarness>) -> crate::harness::Harnesses,
+        adjust: impl FnOnce(&mut FactoryConfig),
+    ) -> anyhow::Result<World> {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new());
         let store =
@@ -265,7 +288,7 @@ impl World {
         let work_dir = config.work_dir.clone();
         let factory = Factory::start(
             store.clone(),
-            every_harness(&harness),
+            harnesses(clock.clone(), &harness),
             clock.clone(),
             config,
         )

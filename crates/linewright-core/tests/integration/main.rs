@@ -42,6 +42,7 @@ mod repository_files;
 mod runs;
 mod scorer;
 mod secrets;
+mod session_continuation;
 mod spec_check;
 mod startup;
 mod status;

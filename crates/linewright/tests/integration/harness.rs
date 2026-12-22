@@ -273,16 +273,53 @@ async fn turn_spend(dir: &Path, harness: ClaudeCode) -> TurnSpend {
     }
 }
 
+/// The recorded `result` without the usage since the last result, as
+/// releases of Claude Code before it gave one.
+fn recorded_result_without_own_usage() -> Value {
+    let mut result = recorded_result();
+    result
+        .as_object_mut()
+        .unwrap()
+        .remove("model_usage_since_last_result");
+    result
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_reports_its_own_figures_from_the_usage_since_the_last_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut result = recorded_result();
+    result["modelUsage"]["claude-opus-5-5"]["costUSD"] = 9.5.into();
+    result["modelUsage"]["claude-opus-5-5"]["inputTokens"] = 9_258.into();
+    let harness = harness_streaming(dir.path(), &[recorded_init(), result]);
+
+    let spend = turn_spend(dir.path(), harness).await;
+
+    assert_eq!(spend, TurnSpend::OfTurn(recorded_figures()));
+}
+
 #[test_log::test(tokio::test)]
 async fn a_turn_on_claude_code_before_2_1_277_reports_its_own_figures() {
     let dir = tempfile::tempdir().unwrap();
     let mut init = recorded_init();
     init["claude_code_version"] = "2.1.276".into();
-    let harness = harness_streaming(dir.path(), &[init, recorded_result()]);
+    let harness = harness_streaming(dir.path(), &[init, recorded_result_without_own_usage()]);
 
     let spend = turn_spend(dir.path(), harness).await;
 
     assert_eq!(spend, TurnSpend::OfTurn(recorded_figures()));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_without_its_own_usage_on_claude_code_from_2_1_277_reports_the_sessions_so_far() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_streaming(
+        dir.path(),
+        &[recorded_init(), recorded_result_without_own_usage()],
+    );
+
+    let spend = turn_spend(dir.path(), harness).await;
+
+    assert_eq!(spend, TurnSpend::OfSessionSoFar(recorded_figures()));
 }
 
 /// The recorded `init` alone.
@@ -297,11 +334,12 @@ fn with_result_changed(change: impl FnOnce(&mut Value)) -> Vec<Value> {
     vec![recorded_init(), result]
 }
 
-/// The recorded `init` as `change` changes it, and the recorded `result`.
+/// The recorded `init` as `change` changes it, and the recorded `result`
+/// without its own usage.
 fn with_init_changed(change: impl FnOnce(&mut Value)) -> Vec<Value> {
     let mut init = recorded_init();
     change(&mut init);
-    vec![init, recorded_result()]
+    vec![init, recorded_result_without_own_usage()]
 }
 
 #[rstest]
@@ -311,12 +349,14 @@ fn with_init_changed(change: impl FnOnce(&mut Value)) -> Vec<Value> {
     result["is_error"] = true.into();
 }))]
 #[case::a_result_without_model_usage(with_result_changed(|result| {
-    result.as_object_mut().unwrap().remove("modelUsage");
+    let result = result.as_object_mut().unwrap();
+    result.remove("modelUsage");
+    result.remove("model_usage_since_last_result");
 }))]
-#[case::no_version(with_init_changed(|init| {
+#[case::no_version_or_own_usage(with_init_changed(|init| {
     init.as_object_mut().unwrap().remove("claude_code_version");
 }))]
-#[case::a_version_that_does_not_read(with_init_changed(|init| {
+#[case::a_version_that_does_not_read_and_no_own_usage(with_init_changed(|init| {
     init["claude_code_version"] = "2.x".into();
 }))]
 #[test_log::test(tokio::test)]
@@ -351,29 +391,33 @@ async fn a_turn_that_times_out_after_its_result_reports_the_figures_the_result_g
     assert!(matches!(error, SessionError::TimedOut { .. }), "{error:?}");
     assert_eq!(
         reports.lock().unwrap().last(),
-        Some(&Reported::TurnEnded(TurnSpend::OfSessionSoFar(
-            recorded_figures()
-        )))
+        Some(&Reported::TurnEnded(TurnSpend::OfTurn(recorded_figures())))
     );
 }
 
 #[test_log::test(tokio::test)]
-async fn a_turn_whose_process_never_starts_used_no_tokens() {
+async fn a_turn_whose_process_never_starts_reports_no_start_and_used_no_tokens() {
     let dir = tempfile::tempdir().unwrap();
     let mut harness = harness_streaming(dir.path(), &[recorded_init(), recorded_result()]);
     harness.0.container = dir.path().join("missing");
+    let mut session = scorer_session(dir.path());
+    let reports = reports_of(&mut session);
 
-    let spend = turn_spend(dir.path(), harness).await;
+    let _ = harness.start(&session).await;
 
-    assert_eq!(spend, TurnSpend::OfTurn(Figures::default()));
+    assert_eq!(
+        *reports.lock().unwrap(),
+        [Reported::TurnEnded(TurnSpend::OfTurn(Figures::default()))]
+    );
 }
 
 #[test_log::test(tokio::test)]
 async fn a_model_the_harness_cannot_price_has_no_cost_and_one_missing_a_kind_no_tokens() {
     let dir = tempfile::tempdir().unwrap();
     let mut result = recorded_result();
-    result["modelUsage"]["claude-haiku-5-5"]["costBasis"] = "unknown".into();
-    result["modelUsage"]["claude-opus-5-5"]
+    let used = &mut result["model_usage_since_last_result"];
+    used["claude-haiku-5-5"]["costBasis"] = "unknown".into();
+    used["claude-opus-5-5"]
         .as_object_mut()
         .unwrap()
         .remove("cacheReadInputTokens");
@@ -384,7 +428,7 @@ async fn a_model_the_harness_cannot_price_has_no_cost_and_one_missing_a_kind_no_
     let mut figures = recorded_figures();
     figures.0.get_mut("claude-haiku-5-5").unwrap().usd = None;
     figures.0.get_mut("claude-opus-5-5").unwrap().tokens = None;
-    assert_eq!(spend, TurnSpend::OfSessionSoFar(figures));
+    assert_eq!(spend, TurnSpend::OfTurn(figures));
 }
 
 /// The names of the variables the session's harness was started with.
@@ -2290,6 +2334,155 @@ async fn a_turn_goes_on_from_a_copied_record_in_a_session_of_the_specs_own_id() 
         std::fs::read_to_string(&copied).unwrap(),
         "{\"type\":\"user\"}\n",
         "the copy left as it was"
+    );
+}
+
+/// The `result` Claude Code 2.1.332 streamed as it refused to fork a
+/// transcript that held no conversation.
+fn recorded_refused_fork() -> Value {
+    serde_json::from_str(include_str!("fixtures/fork_refused/result.json")).unwrap()
+}
+
+/// What Claude Code 2.1.332 wrote to standard error with
+/// [`recorded_refused_fork`].
+const REFUSED_FORK_STDERR: &str =
+    "No conversation found with session ID: 0e136eb8-4571-49bd-a297-24faa5f7684e\n";
+
+/// Claude Code as the fake `claude` in `dir`, refusing each turn as
+/// Claude Code 2.1.332 refused to fork a copy that held no conversation.
+fn harness_refusing_to_fork(dir: &Path) -> ClaudeCode {
+    harness_running(
+        dir,
+        vec![
+            Step::Stream(vec![recorded_refused_fork()]),
+            Step::Stderr(REFUSED_FORK_STDERR.into()),
+            Step::Exit(1),
+        ],
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_that_claude_code_finds_no_conversation_in_cannot_be_continued_and_spends_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let copied = dir.path().join("copied.jsonl");
+    std::fs::write(&copied, "").unwrap();
+    let harness = harness_refusing_to_fork(dir.path());
+    let mut spec = scorer_session(dir.path());
+    let reports = reports_of(&mut spec);
+
+    let error = harness
+        .resume(&spec, &SessionRef::Record(copied), "Review it.")
+        .await
+        .unwrap_err();
+
+    let SessionError::CannotContinue(reason) = error else {
+        panic!("expected that it cannot continue, got {error:?}");
+    };
+    assert_eq!(
+        reason,
+        "No conversation found with session ID: 0e136eb8-4571-49bd-a297-24faa5f7684e"
+    );
+    assert_eq!(
+        reports.lock().unwrap().last(),
+        Some(&Reported::TurnEnded(TurnSpend::OfTurn(Figures::default())))
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_that_claude_code_finds_no_conversation_of_by_its_id_ended_with_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_refusing_to_fork(dir.path());
+
+    let error = harness
+        .resume(
+            &scorer_session(dir.path()),
+            &SessionRef::Id(SESSION.into()),
+            "Again.",
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, SessionError::Errored { kind, .. } if kind == "error_during_execution"),
+        "{error:?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_fork_reports_the_spend_of_its_own_turn_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let copied = dir.path().join("copied.jsonl");
+    std::fs::write(&copied, "{\"type\":\"user\"}\n").unwrap();
+    let mut result = recorded_result();
+    let opus = &mut result["modelUsage"]["claude-opus-5-5"];
+    opus["inputTokens"] = 1_258.into();
+    opus["costUSD"] = 7.5.into();
+    let harness = harness_streaming(dir.path(), &[recorded_init(), result]);
+    let mut spec = scorer_session(dir.path());
+    let reports = reports_of(&mut spec);
+
+    harness
+        .resume(&spec, &SessionRef::Record(copied), "Review it.")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reports.lock().unwrap().last(),
+        Some(&Reported::TurnEnded(TurnSpend::OfTurn(recorded_figures())))
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_fork_whose_result_gives_no_usage_of_its_own_reports_no_figures() {
+    let dir = tempfile::tempdir().unwrap();
+    let copied = dir.path().join("copied.jsonl");
+    std::fs::write(&copied, "{\"type\":\"user\"}\n").unwrap();
+    let harness = harness_streaming(
+        dir.path(),
+        &[recorded_init(), recorded_result_without_own_usage()],
+    );
+    let mut spec = scorer_session(dir.path());
+    let reports = reports_of(&mut spec);
+
+    harness
+        .resume(&spec, &SessionRef::Record(copied), "Review it.")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reports.lock().unwrap().last(),
+        Some(&Reported::TurnEnded(TurnSpend::None))
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_cancelled_turn_keeps_the_sessions_transcript_in_its_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let marks = Marks::new();
+    let mut kept = Bell::new(marks.path("kept"));
+    let harness = harness_running(
+        dir.path(),
+        vec![
+            Step::Keep {
+                projects: config.join("projects/repo"),
+                entry: json!({"type": "said"}),
+            },
+            Step::Ring(kept.path().to_path_buf()),
+            Step::Hold,
+        ],
+    );
+    let spec = stage_session(dir.path(), &config, "implement");
+    let record = spec.record.join("transcript.jsonl");
+
+    let turn = tokio::spawn(async move { harness.start(&spec).await });
+    kept.rung().await;
+    turn.abort();
+    assert!(turn.await.unwrap_err().is_cancelled());
+
+    assert_eq!(
+        std::fs::read_to_string(record).unwrap(),
+        "{\"type\":\"said\"}\n"
     );
 }
 

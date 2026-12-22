@@ -827,14 +827,14 @@ impl Harness for Antigravity {
             SessionRef::Record(copy) => copy,
         };
         let earlier = tokio::fs::read_to_string(copy).await.map_err(|e| {
-            SessionError::Infrastructure(format!(
+            SessionError::CannotContinue(format!(
                 "reading the copy of the session {}: {e}",
                 copy.display()
             ))
         })?;
         let turns = kept_turns(&earlier);
         if turns.is_empty() {
-            return Err(SessionError::Infrastructure(format!(
+            return Err(SessionError::CannotContinue(format!(
                 "the copy of the session {} holds no turn of an Antigravity session",
                 copy.display()
             )));

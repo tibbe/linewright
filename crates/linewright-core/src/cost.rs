@@ -164,7 +164,7 @@ impl Figures {
 
     /// The sum of the two, model by model.
     #[must_use]
-    pub(crate) fn plus(mut self, other: &Figures) -> Figures {
+    pub fn plus(mut self, other: &Figures) -> Figures {
         for (model, &spend) in &other.0 {
             let summed = match self.0.get(model) {
                 Some(&had) => had.plus(spend),
@@ -275,13 +275,12 @@ impl SessionSpend {
 /// What a stage's session had spent as the stage started.
 #[derive(Clone, Copy, Debug)]
 pub enum SessionBefore<'a> {
-    /// A session that the stage starts: nothing.
+    /// A session that the stage starts, whether fresh or from a copy of
+    /// another's: nothing, as the harness reports a session's own turns.
     New,
     /// A session that goes on from earlier stages, with its cost as its
     /// run's record keeps it.
     GoesOn(&'a SessionCost),
-    /// A copy of another's session, such as a task's: not known.
-    Copy,
 }
 
 /// A stage's spend: what the turns of its session that worked on it spent,
@@ -307,7 +306,6 @@ impl StageSpend {
             before: match session {
                 SessionBefore::New => Some(Figures::default()),
                 SessionBefore::GoesOn(cost) => cost.spend.clone().map(Figures::priced),
-                SessionBefore::Copy => None,
             },
             kept: kept.cloned().unwrap_or_default().priced(),
             spent: Some(Figures::default()),
@@ -747,10 +745,9 @@ mod tests {
             stage.figures()
         };
 
-        assert_eq!(ended(SessionBefore::Copy, &so_far), None);
         assert_eq!(ended(SessionBefore::GoesOn(&unknown), &so_far), None);
         assert_eq!(
-            ended(SessionBefore::Copy, &by_turn),
+            ended(SessionBefore::GoesOn(&unknown), &by_turn),
             Some(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]))
         );
         assert_eq!(

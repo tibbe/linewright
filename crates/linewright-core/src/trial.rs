@@ -39,7 +39,7 @@ use crate::runs::{
 };
 
 use crate::domain::{Number, Timestamp};
-use crate::session::{Cancellation, Earlier, EarlierFrom, Sessions, Staleness};
+use crate::session::{Cancellation, Earlier, EarlierFrom, Sessions};
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::filters::{EventName, Facts, ItemFacts};
 use crate::store::json::EventJson;
@@ -1029,10 +1029,7 @@ async fn run_in(
         required_label: config.require_label.clone(),
         sessions_dir: out.path().join(RUN_SESSIONS),
         records_input: false,
-        earlier: EarlierSessions {
-            by_worker: earlier,
-            staleness: Staleness::Never,
-        },
+        earlier: EarlierSessions::Given(earlier),
         trial: Some(Trialled {
             only: start.start.only(),
             configuration: configuration.map(|c| c.settings().clone()),

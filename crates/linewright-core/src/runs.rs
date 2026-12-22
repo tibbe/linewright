@@ -30,6 +30,7 @@ use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
 use crate::pipeline::StageName;
+use crate::session::{Earlier, SessionOrigin};
 use crate::session_env::OperatorEnv;
 use crate::status::Paint;
 use crate::transcript::Live;
@@ -790,11 +791,20 @@ pub struct WorkerSession {
     /// What it ran with, and where each setting came from.
     pub ran: Ran,
     pub cost: SessionCost,
+    /// Where it started from.
+    pub origin: SessionOrigin,
 }
 
 /// A session's number in its run, which names it in the run's record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionNumber(pub(crate) i64);
+
+/// A session of a run: the run, and the session's number there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionOf {
+    pub run: RunId,
+    pub number: SessionNumber,
+}
 
 /// A worker's session in a run, with its number there.
 #[derive(Clone, Debug, PartialEq)]
@@ -1395,6 +1405,63 @@ impl Runs {
         session: StageSession<'_>,
     ) -> Result<SessionNumber> {
         rows::stage_session(self.db.pool(), self.work_dir(), run, visit, session).await
+    }
+
+    /// The session of `worker` that a session of the worker in run
+    /// `before` continues: the most recently started of the worker's
+    /// sessions of the runs before it that held `item`, whatever their
+    /// outcomes, leaving out each that no turn of started.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails or the session's row cannot be read.
+    pub async fn earlier_session(
+        &self,
+        item: Number,
+        worker: &str,
+        before: RunId,
+    ) -> Result<Option<Earlier>> {
+        rows::earlier_session(self.db.pool(), self.work_dir(), item, worker, before).await
+    }
+
+    /// Where the latest session of `worker` in run `run` started from,
+    /// whether or not later stages go on in it, if the run has one.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails or the session's row cannot be read.
+    pub async fn interrupted_origin(
+        &self,
+        run: RunId,
+        worker: &str,
+    ) -> Result<Option<SessionOrigin>> {
+        rows::interrupted_origin(self.db.pool(), self.work_dir(), run, worker).await
+    }
+
+    /// Records that a turn of the session `number` of run `run` started at
+    /// `at`: its first, where none started before, and the last time it
+    /// worked, unless it worked later.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn turn_started(
+        &self,
+        run: RunId,
+        number: SessionNumber,
+        at: Timestamp,
+    ) -> Result<()> {
+        rows::turn_started(self.db.pool(), run, number, at).await
+    }
+
+    /// Records that the session `number` of run `run`, once a turn of it
+    /// started, last worked at `at`, unless it worked later.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn worked(&self, run: RunId, number: SessionNumber, at: Timestamp) -> Result<()> {
+        rows::worked(self.db.pool(), run, number, at).await
     }
 
     /// The latest session of `worker` in run `run` that later stages go on
@@ -2201,6 +2268,193 @@ mod tests {
         );
     }
 
+    /// Starts the session of `worker` in run `run`, at a stage it came to
+    /// at `at`, running on `model` and starting from `origin`, and gives
+    /// its number; its first turn starts at `turned`, if any.
+    async fn session_of(
+        runs: &Runs,
+        (run, worker, at_time): (RunId, &str, &str),
+        model: &str,
+        origin: SessionOrigin,
+        turned: Option<&str>,
+    ) -> SessionNumber {
+        let visit = come_to(runs, run, worker, at(at_time)).await.unwrap();
+        let session = WorkerSession {
+            ran: ran(model, None, None),
+            origin,
+            ..worker_session(runs.work_dir(), &format!("{worker}-{run}"))
+        };
+        let session = WorkerSession {
+            worker: worker.to_owned(),
+            ..session
+        };
+        let number = runs
+            .stage_session(run, visit, StageSession::New(&session))
+            .await
+            .unwrap();
+        if let Some(turned) = turned {
+            runs.turn_started(run, number, at(turned)).await.unwrap();
+        }
+        number
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_workers_earlier_session_is_its_latest_started_of_the_runs_before_on_the_item_or_its_pull_request()
+     {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let first = begun(&runs, Some(43), "2026-12-01T09:00:00Z").await;
+        runs.hold_pull(first, Number(50)).await.unwrap();
+        let opened = (first, "implement", "2026-12-01T09:00:00Z");
+        session_of(
+            &runs,
+            opened,
+            "claude/opus",
+            SessionOrigin::Fresh(None),
+            Some("2026-12-01T09:01:00Z"),
+        )
+        .await;
+        runs.fail(first, &"it failed", at("2026-12-01T09:30:00Z"))
+            .await
+            .unwrap();
+        let second = begun(&runs, Some(50), "2026-12-02T09:00:00Z").await;
+        let reviewed = (second, "implement", "2026-12-02T09:00:00Z");
+        let latest = session_of(
+            &runs,
+            reviewed,
+            "claude/opus",
+            SessionOrigin::Fresh(None),
+            Some("2026-12-02T09:01:00Z"),
+        )
+        .await;
+        runs.worked(second, latest, at("2026-12-02T09:20:00Z"))
+            .await
+            .unwrap();
+        let never_turned = (second, "implement", "2026-12-02T09:30:00Z");
+        session_of(
+            &runs,
+            never_turned,
+            "claude/opus",
+            SessionOrigin::Fresh(None),
+            None,
+        )
+        .await;
+        runs.done(second, at("2026-12-02T09:40:00Z")).await.unwrap();
+        let elsewhere = begun(&runs, Some(51), "2026-12-03T09:00:00Z").await;
+        let other_item = (elsewhere, "implement", "2026-12-03T09:00:00Z");
+        session_of(
+            &runs,
+            other_item,
+            "claude/opus",
+            SessionOrigin::Fresh(None),
+            Some("2026-12-03T09:01:00Z"),
+        )
+        .await;
+        runs.done(elsewhere, at("2026-12-03T09:40:00Z"))
+            .await
+            .unwrap();
+        let third = begun(&runs, Some(50), "2026-12-04T09:00:00Z").await;
+
+        let earlier = runs
+            .earlier_session(Number(50), "implement", third)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            earlier,
+            Some(Earlier {
+                from: crate::session::EarlierFrom::Run {
+                    session: SessionOf {
+                        run: second,
+                        number: latest,
+                    },
+                    harness: crate::harness::HarnessKind::Claude,
+                    last_worked: at("2026-12-02T09:20:00Z"),
+                },
+                record: work_dir.path().join(format!(
+                    "sessions/issue-42/implement-{second}/transcript.jsonl"
+                )),
+            }),
+            "the latest session whose turn started, not the one that never turned"
+        );
+        assert_eq!(
+            runs.earlier_session(Number(50), "implement", second)
+                .await
+                .unwrap()
+                .map(|before| before.from),
+            Some(crate::session::EarlierFrom::Run {
+                session: SessionOf {
+                    run: first,
+                    number: SessionNumber(0),
+                },
+                harness: crate::harness::HarnessKind::Claude,
+                last_worked: at("2026-12-01T09:01:00Z"),
+            }),
+            "the run on the issue held the pull request, and failed"
+        );
+        assert_eq!(
+            runs.earlier_session(Number(50), "review", third)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_sessions_origin_is_kept_and_read_back_as_it_started() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let first = begun(&runs, Some(43), "2026-12-01T09:00:00Z").await;
+        let opened = (first, "implement", "2026-12-01T09:00:00Z");
+        session_of(
+            &runs,
+            opened,
+            "claude/opus",
+            SessionOrigin::Fresh(None),
+            Some("2026-12-01T09:01:00Z"),
+        )
+        .await;
+        runs.done(first, at("2026-12-01T09:30:00Z")).await.unwrap();
+        let second = begun(&runs, Some(43), "2026-12-02T09:00:00Z").await;
+        let earlier = runs
+            .earlier_session(Number(43), "implement", second)
+            .await
+            .unwrap()
+            .unwrap();
+        let continuing = SessionOrigin::Continues(earlier);
+        let stale = SessionOrigin::Fresh(Some(crate::session::FreshReason::Stale {
+            run: first,
+            after: TimeDelta::days(14),
+        }));
+        let other = SessionOrigin::Fresh(Some(crate::session::FreshReason::OtherHarness {
+            run: first,
+            harness: crate::harness::HarnessKind::Antigravity,
+        }));
+        let refused = SessionOrigin::Fresh(Some(crate::session::FreshReason::CannotContinue {
+            run: first,
+            error: "No conversation found".to_owned(),
+        }));
+
+        for (worker, origin) in [
+            ("implement", &continuing),
+            ("design", &stale),
+            ("review", &other),
+            ("triage", &refused),
+        ] {
+            let at_time = (second, worker, "2026-12-02T09:00:00Z");
+            session_of(&runs, at_time, "claude/opus", origin.clone(), None).await;
+
+            assert_eq!(
+                runs.interrupted_origin(second, worker)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(origin),
+                "{worker}"
+            );
+        }
+    }
+
     /// A worker's session, kept in `work_dir`'s record as `worker`'s.
     fn worker_session(work_dir: &Path, worker: &str) -> WorkerSession {
         WorkerSession {
@@ -2210,6 +2464,7 @@ mod tests {
             counted: Duration::from_secs(60),
             ran: ran("opus", Some("claude-opus-5-5"), Some(Effort::High)),
             cost: SessionCost::default(),
+            origin: SessionOrigin::Fresh(None),
         }
     }
 
@@ -2563,6 +2818,7 @@ mod tests {
                 time: Some(Duration::from_secs(600)),
                 spend: Some(figures()),
             },
+            origin: SessionOrigin::Fresh(None),
         };
         let mut later = kept_as_it_goes_on(&runs, run, design, &session).await;
         later.session.counted = Duration::from_mins(15);

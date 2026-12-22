@@ -136,6 +136,23 @@ Claude Code for `claude/`, or Google Antigravity's `agy` for `antigravity/`. A
 worker has one session per run, so a later stage of the same worker goes on in
 it, with what the earlier stage learned.
 
+A worker also keeps its context across the runs on an item. A new run's
+session of a worker continues from a copy of the worker's latest session among
+the earlier runs that held the item, even one that failed in the middle of a
+turn. For example, when a review of a pull request starts a run, the
+`implement` session of that run knows why the session that opened the pull
+request wrote the change as it did. The earlier session's record stays as it
+ended, and the new session is a session of its own: it gets the full
+`session-timeout`, and its cost and transcript cover only its own turns. On
+Antigravity, which cannot copy a conversation, the new session is told the
+earlier session's prompts and responses instead.
+
+A session starts fresh instead, with none of that context, when the worker has
+no earlier session on the item, when the earlier session ran on another
+harness, when it last worked more than 14 days ago, or when the harness cannot
+continue it. Linewright records which run's session each session continues, or
+why it started fresh.
+
 A session works in its own clone of the repository, with the run's branch
 checked out. On Claude Code, it ignores the Claude Code setup of the user that
 Linewright runs as: its settings, skills, plugins, MCP servers, `CLAUDE.md` and
