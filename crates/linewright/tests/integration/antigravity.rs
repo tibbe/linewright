@@ -990,11 +990,19 @@ async fn a_turn_that_streamed_no_message_answers_its_results_response() {
     assert_eq!(turn.message, "From the result.");
 }
 
+#[rstest::rstest]
+#[case::holding_no_antigravity_turn(Some("{\"type\":\"user\",\"uuid\":\"m-1\"}\n"), "no turn")]
+#[case::that_cannot_be_read(None, "reading the copy")]
 #[test_log::test(tokio::test)]
-async fn a_copy_that_holds_no_antigravity_turn_fails_on_its_infrastructure() {
+async fn a_copy_that_cannot_be_continued_runs_no_turn(
+    #[case] copied: Option<&str>,
+    #[case] why: &str,
+) {
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("copy.jsonl");
-    std::fs::write(&copy, "{\"type\":\"user\",\"uuid\":\"m-1\"}\n").unwrap();
+    if let Some(copied) = copied {
+        std::fs::write(&copy, copied).unwrap();
+    }
     let harness = turning(dir.path(), vec![answering(json!({}))]);
 
     let error = harness
@@ -1007,7 +1015,7 @@ async fn a_copy_that_holds_no_antigravity_turn_fails_on_its_infrastructure() {
         .unwrap_err();
 
     assert!(
-        matches!(&error, SessionError::Infrastructure(why) if why.contains("no turn")),
+        matches!(&error, SessionError::CannotContinue(reason) if reason.contains(why)),
         "{error:?}"
     );
     assert!(!dir.path().join("args.log").exists());

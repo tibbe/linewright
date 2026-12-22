@@ -8,7 +8,7 @@ use chrono::TimeDelta;
 
 use crate::domain::Timestamp;
 use crate::harness::HarnessKind;
-use crate::runs::RunId;
+use crate::runs::{RunId, SessionOf};
 
 /// Where a worker's session starts from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct Earlier {
 pub enum EarlierFrom {
     /// The session of an earlier run on the item.
     Run {
-        run: RunId,
+        session: SessionOf,
         harness: HarnessKind,
         last_worked: Timestamp,
     },
@@ -77,6 +77,29 @@ impl fmt::Display for FreshReason {
     }
 }
 
+impl SessionOrigin {
+    /// Where a session from this origin starts from once its harness could
+    /// not continue the earlier session, saying `error`: fresh, for that
+    /// reason, where the earlier session is a run's. `None` where there is
+    /// no such earlier session.
+    pub fn refused(&self, error: &str) -> Option<SessionOrigin> {
+        match self {
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Run { session, .. },
+                ..
+            }) => Some(SessionOrigin::Fresh(Some(FreshReason::CannotContinue {
+                run: session.run,
+                error: error.to_string(),
+            }))),
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Task,
+                ..
+            })
+            | SessionOrigin::Fresh(_) => None,
+        }
+    }
+}
+
 /// How long after it last worked an earlier session may still be continued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Staleness {
@@ -110,7 +133,7 @@ pub fn origin(
         return SessionOrigin::Fresh(None);
     };
     if let EarlierFrom::Run {
-        run,
+        session: SessionOf { run, .. },
         harness: had,
         last_worked,
     } = earlier.from
@@ -132,6 +155,7 @@ mod tests {
     use chrono::{TimeZone as _, Utc};
 
     use super::*;
+    use crate::runs::SessionNumber;
 
     fn now() -> Timestamp {
         Utc.with_ymd_and_hms(2026, 12, 22, 12, 0, 0).unwrap()
@@ -144,7 +168,10 @@ mod tests {
     fn of_run(n: u64, harness: HarnessKind, last_worked: Timestamp) -> Earlier {
         Earlier {
             from: EarlierFrom::Run {
-                run: run(n),
+                session: SessionOf {
+                    run: run(n),
+                    number: SessionNumber(0),
+                },
                 harness,
                 last_worked,
             },
@@ -312,6 +339,34 @@ mod tests {
                 harness: HarnessKind::Antigravity,
             })),
         );
+    }
+
+    #[test_log::test]
+    fn a_session_whose_harness_cannot_continue_a_runs_session_starts_fresh_naming_that_run() {
+        let earlier = of_run(12, HarnessKind::Claude, now());
+
+        assert_eq!(
+            SessionOrigin::Continues(earlier).refused("No conversation found"),
+            Some(SessionOrigin::Fresh(Some(FreshReason::CannotContinue {
+                run: run(12),
+                error: "No conversation found".to_string(),
+            }))),
+        );
+    }
+
+    #[test_log::test]
+    fn a_refused_copy_of_a_tasks_session_or_a_fresh_session_starts_from_nowhere_else() {
+        let stale = SessionOrigin::Fresh(Some(FreshReason::Stale {
+            run: run(3),
+            after: TimeDelta::days(14),
+        }));
+        for origin in [
+            SessionOrigin::Continues(from_task()),
+            SessionOrigin::Fresh(None),
+            stale,
+        ] {
+            assert_eq!(origin.refused("No conversation found"), None, "{origin:?}");
+        }
     }
 
     #[test_log::test]

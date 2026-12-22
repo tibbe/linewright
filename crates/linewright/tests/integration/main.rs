@@ -8,6 +8,7 @@ mod benchmark_run_runs;
 mod benchmark_runs;
 mod benchmarks;
 mod capture;
+mod continuation;
 mod environment_shown;
 mod export;
 mod fake_serve;

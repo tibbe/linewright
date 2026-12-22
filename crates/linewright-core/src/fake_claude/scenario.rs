@@ -23,6 +23,10 @@ pub struct Scenario {
     /// In place of `turn`, the steps for the stage [`STAGE_VARIABLE`] names.
     #[serde(default)]
     pub stages: BTreeMap<String, Vec<Step>>,
+    /// When given, in place of the others, the steps of a turn that forks
+    /// a copied record into a new session, as `--fork-session` asks.
+    #[serde(default)]
+    pub forked: Option<Vec<Step>>,
     /// When given, each event streamed with no `timestamp` gets one, as
     /// Claude Code stamps its events: the time it is streamed, this many
     /// milliseconds on, so that it tells the time of a clock ahead of the
@@ -38,6 +42,7 @@ impl Default for Scenario {
             version: vec![Step::Say("fake claude".into())],
             turn: Vec::new(),
             stages: BTreeMap::new(),
+            forked: None,
             stamped_ahead_millis: None,
         }
     }
@@ -60,6 +65,9 @@ pub enum Step {
     Log { dir: PathBuf },
     /// Appends `entry` as a line to `projects/<session>.jsonl`, the session
     /// being the argument after `--session-id`, or else after `--resume`.
+    /// On a turn that forks a copied record, as `--fork-session` asks, a
+    /// session with no transcript yet starts with the record's lines, as
+    /// Claude Code copies them.
     Keep { projects: PathBuf, entry: Value },
     /// Streams a top-level assistant message that is `result` as JSON text,
     /// then the `result` event of a turn that finished saying the same:

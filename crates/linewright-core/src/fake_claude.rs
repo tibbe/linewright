@@ -24,6 +24,10 @@ const OWN_SESSION: &str = "--fake-claude-own-session";
 /// process left behind that only sleeps.
 const SLEEP: &str = "--fake-claude-sleep";
 
+/// The flag that has Claude Code fork the session it resumes into a new
+/// one: <https://code.claude.com/docs/en/cli-reference>.
+const FORK_SESSION: &str = "--fork-session";
+
 /// How long a process the fake leaves, or the fake hanging, sleeps.
 const LEFT_FOR: Duration = Duration::from_secs(300);
 
@@ -56,10 +60,13 @@ pub fn main() -> anyhow::Result<()> {
         scenario.version
     } else {
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt)?;
-        std::env::var(STAGE_VARIABLE)
+        let forked = scenario
+            .forked
+            .filter(|_| args.iter().any(|arg| arg == FORK_SESSION));
+        let staged = std::env::var(STAGE_VARIABLE)
             .ok()
-            .and_then(|stage| scenario.stages.remove(&stage))
-            .unwrap_or(scenario.turn)
+            .and_then(|stage| scenario.stages.remove(&stage));
+        forked.or(staged).unwrap_or(scenario.turn)
     };
     let turn = Invoked {
         args: &args,
@@ -153,7 +160,12 @@ fn carry_out(
             std::fs::create_dir_all(&projects)?;
             let mut name = session.clone();
             name.push(".jsonl");
-            append(&projects.join(name), format!("{entry}\n").as_bytes())?;
+            let transcript = projects.join(name);
+            if invoked.args.iter().any(|arg| arg == FORK_SESSION) && !transcript.exists() {
+                let record = invoked.after("--resume").context("no --resume")?;
+                std::fs::copy(record, &transcript).context("copying the forked record")?;
+            }
+            append(&transcript, format!("{entry}\n").as_bytes())?;
         }
         Step::WaitFor(gate) => crate::testing::wait_at_turnstile(&gate)
             .with_context(|| format!("waiting at the turnstile {}", gate.display()))?,

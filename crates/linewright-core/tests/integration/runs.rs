@@ -11,6 +11,7 @@ use linewright_core::runs::{
     self, ListError, Listing, Next, NumberedSession, Output, Query, RunId, Runs, StageSession,
     Visit, WorkerSession,
 };
+use linewright_core::session::SessionOrigin;
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
 use linewright_core::work_settings::{Effort, Setting};
@@ -185,6 +186,7 @@ async fn sessions_of_12(runs: &Runs, dir: &Path) {
             counted: Duration::from_secs(60),
             ran,
             cost: SessionCost::default(),
+            origin: SessionOrigin::Fresh(None),
         };
         let number = runs
             .stage_session(run, Visit::new(1).unwrap(), StageSession::New(&session))

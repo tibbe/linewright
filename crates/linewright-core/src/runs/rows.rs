@@ -27,7 +27,10 @@ use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
 use crate::engine::{self, Moved};
 use crate::git::CommitId;
+use crate::harness::HarnessKind;
 use crate::input::Input;
+use crate::session::{Earlier, EarlierFrom, FreshReason, SessionOrigin};
+use crate::work_settings::Model;
 
 /// How a transaction that reads and then writes begins: holding the write
 /// lock from its start, so that another's write between its read and its
@@ -717,9 +720,11 @@ pub(super) async fn keep_session(
     next: Next,
 ) -> Result<()> {
     let keeping = || format!("keeping the session of {} in the run {run}", session.worker);
+    let origin = OriginColumns::of(&session.origin)?;
     let kept = sqlx::query(
         "UPDATE sessions SET dir = ?, ran = ?, cost = ?, worker = ?, harness = ?, counted = ?,
-                goes_on = MAX(goes_on, ?)
+                goes_on = MAX(goes_on, ?), continues_run = ?, continues_seq = ?,
+                fresh_reason = ?
             WHERE run = ? AND seq = ?",
     )
     .bind(relative(work_dir, &session.record)?)
@@ -729,6 +734,9 @@ pub(super) async fn keep_session(
     .bind(&session.harness)
     .bind(session.counted.as_secs_f64())
     .bind(i64::from(next == Next::GoesOnInIt))
+    .bind(origin.continues_run)
+    .bind(origin.continues_seq)
+    .bind(origin.fresh_reason)
     .bind(run.row()?)
     .bind(seq)
     .execute(pool)
@@ -770,9 +778,11 @@ async fn add_session(
     run: RunId,
     session: &WorkerSession,
 ) -> Result<SessionNumber> {
+    let origin = OriginColumns::of(&session.origin)?;
     let seq = sqlx::query_scalar(
-        "INSERT INTO sessions (run, seq, dir, ran, cost, worker, harness, counted, goes_on)
-            SELECT ?1, COALESCE(MAX(seq) + 1, 0), ?2, ?3, ?4, ?5, ?6, ?7, 0
+        "INSERT INTO sessions (run, seq, dir, ran, cost, worker, harness, counted, goes_on,
+                continues_run, continues_seq, fresh_reason)
+            SELECT ?1, COALESCE(MAX(seq) + 1, 0), ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10
                 FROM sessions WHERE run = ?1
             RETURNING seq",
     )
@@ -783,6 +793,9 @@ async fn add_session(
     .bind(&session.worker)
     .bind(&session.harness)
     .bind(session.counted.as_secs_f64())
+    .bind(origin.continues_run)
+    .bind(origin.continues_seq)
+    .bind(origin.fresh_reason)
     .fetch_one(conn)
     .await?;
     Ok(SessionNumber(seq))
@@ -813,16 +826,35 @@ async fn name_stage_session(
     Ok(())
 }
 
+/// A query of each session's columns, as `sessions` holds them, with
+/// those of the session it continues as `continued_dir`, `continued_ran`
+/// and `continued_last_worked_at`, narrowed by the clauses `$rest`.
+macro_rules! with_origins {
+    ($rest:literal) => {
+        concat!(
+            "SELECT sessions.seq, sessions.dir, sessions.ran, sessions.cost,
+                sessions.worker, sessions.harness, sessions.counted, sessions.continues_run,
+                sessions.continues_seq, sessions.fresh_reason,
+                continued.dir AS continued_dir, continued.ran AS continued_ran,
+                continued.last_worked_at AS continued_last_worked_at
+            FROM sessions
+                LEFT JOIN sessions AS continued ON continued.run = sessions.continues_run
+                    AND continued.seq = sessions.continues_seq ",
+            $rest
+        )
+    };
+}
+
 pub(super) async fn session(
     pool: &SqlitePool,
     work_dir: &Path,
     run: RunId,
     worker: &str,
 ) -> Result<Option<NumberedSession>> {
-    let Some(row) = sqlx::query(
-        "SELECT seq, dir, ran, cost, worker, harness, counted FROM sessions
-            WHERE run = ? AND worker = ? AND goes_on ORDER BY seq DESC LIMIT 1",
-    )
+    let Some(row) = sqlx::query(with_origins!(
+        "WHERE sessions.run = ? AND sessions.worker = ? AND sessions.goes_on
+            ORDER BY sessions.seq DESC LIMIT 1"
+    ))
     .bind(run.row()?)
     .bind(worker)
     .fetch_optional(pool)
@@ -839,11 +871,241 @@ pub(super) async fn session(
         counted: Duration::try_from_secs_f64(row.try_get("counted")?)?,
         ran: entry.ran,
         cost: entry.cost,
+        origin: origin_of(&row, work_dir)?,
     };
     Ok(Some(NumberedSession {
         number: SessionNumber(row.try_get("seq")?),
         session,
     }))
+}
+
+/// Where a session starts from, as the columns of `sessions` keep it.
+struct OriginColumns {
+    continues_run: Option<i64>,
+    continues_seq: Option<i64>,
+    fresh_reason: Option<String>,
+}
+
+impl OriginColumns {
+    /// The columns of `origin`.
+    ///
+    /// # Errors
+    ///
+    /// When `origin` names a run beyond what the database keeps.
+    fn of(origin: &SessionOrigin) -> Result<OriginColumns> {
+        Ok(match origin {
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Run { session, .. },
+                ..
+            }) => OriginColumns {
+                continues_run: Some(session.run.row()?),
+                continues_seq: Some(session.number.0),
+                fresh_reason: None,
+            },
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Task,
+                ..
+            })
+            | SessionOrigin::Fresh(None) => OriginColumns {
+                continues_run: None,
+                continues_seq: None,
+                fresh_reason: None,
+            },
+            SessionOrigin::Fresh(Some(reason)) => OriginColumns {
+                continues_run: None,
+                continues_seq: None,
+                fresh_reason: Some(json(&ReasonRow::of(reason))?),
+            },
+        })
+    }
+}
+
+/// Why a session started fresh, as `sessions.fresh_reason` keeps it.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", tag = "reason")]
+enum ReasonRow {
+    OtherHarness { run: RunId, harness: HarnessKind },
+    Stale { run: RunId, days: i64 },
+    CannotContinue { run: RunId, error: String },
+}
+
+impl ReasonRow {
+    fn of(reason: &FreshReason) -> ReasonRow {
+        match reason {
+            FreshReason::OtherHarness { run, harness } => ReasonRow::OtherHarness {
+                run: *run,
+                harness: *harness,
+            },
+            FreshReason::Stale { run, after } => ReasonRow::Stale {
+                run: *run,
+                days: after.num_days(),
+            },
+            FreshReason::CannotContinue { run, error } => ReasonRow::CannotContinue {
+                run: *run,
+                error: error.clone(),
+            },
+        }
+    }
+
+    fn reason(self) -> FreshReason {
+        match self {
+            ReasonRow::OtherHarness { run, harness } => FreshReason::OtherHarness { run, harness },
+            ReasonRow::Stale { run, days } => FreshReason::Stale {
+                run,
+                after: chrono::TimeDelta::days(days),
+            },
+            ReasonRow::CannotContinue { run, error } => FreshReason::CannotContinue { run, error },
+        }
+    }
+}
+
+/// Where the session of `row`, as [`with_origins`] reads it, started from.
+fn origin_of(row: &SqliteRow, work_dir: &Path) -> Result<SessionOrigin> {
+    if let Some(run) = row.try_get::<Option<i64>, _>("continues_run")? {
+        let continued = earlier_of(
+            RunId::of_row(run)?,
+            SessionNumber(row.try_get("continues_seq")?),
+            row.try_get("continued_dir")?,
+            row.try_get("continued_ran")?,
+            row.try_get("continued_last_worked_at")?,
+            work_dir,
+        )?;
+        return Ok(SessionOrigin::Continues(continued));
+    }
+    let reason = row
+        .try_get::<Option<&str>, _>("fresh_reason")?
+        .map(serde_json::from_str::<ReasonRow>)
+        .transpose()
+        .context("reading why a session started fresh")?;
+    Ok(SessionOrigin::Fresh(reason.map(ReasonRow::reason)))
+}
+
+/// The session `number` of `run`, kept in `dir` and run with `ran`, which
+/// last worked at `last_worked`, as a later session continues it.
+fn earlier_of(
+    run: RunId,
+    number: SessionNumber,
+    dir: &str,
+    ran: &str,
+    last_worked: Option<&str>,
+    work_dir: &Path,
+) -> Result<Earlier> {
+    let reading = || format!("reading the session {} of the run {run}", number.0);
+    let ran = serde_json::from_str::<Ran>(ran).with_context(reading)?;
+    let harness = Model::new(&ran.model)
+        .map_err(anyhow::Error::msg)
+        .with_context(reading)?
+        .harness();
+    let last_worked = last_worked
+        .map(parse_time)
+        .transpose()
+        .with_context(reading)?
+        .with_context(|| format!("the session {} of the run {run} never worked", number.0))?;
+    Ok(Earlier {
+        from: EarlierFrom::Run {
+            session: super::SessionOf { run, number },
+            harness,
+            last_worked,
+        },
+        record: work_dir
+            .join(PathBuf::from(dir))
+            .join(crate::task::TRANSCRIPT),
+    })
+}
+
+pub(super) async fn earlier_session(
+    pool: &SqlitePool,
+    work_dir: &Path,
+    item: Number,
+    worker: &str,
+    before: RunId,
+) -> Result<Option<Earlier>> {
+    let reading = || format!("reading the earlier session of {worker} on #{}", item.0);
+    let Some(row) = sqlx::query(
+        "SELECT sessions.run, sessions.seq, sessions.dir, sessions.ran, sessions.last_worked_at
+            FROM sessions JOIN runs ON runs.id = sessions.run
+            WHERE (runs.item = ?1 OR runs.pull = ?1) AND runs.id < ?2
+                AND sessions.worker = ?3 AND sessions.first_turn_at IS NOT NULL
+            ORDER BY sessions.first_turn_at DESC, sessions.run DESC, sessions.seq DESC
+            LIMIT 1",
+    )
+    .bind(number_row(item)?)
+    .bind(before.row()?)
+    .bind(worker)
+    .fetch_optional(pool)
+    .await
+    .with_context(reading)?
+    else {
+        return Ok(None);
+    };
+    earlier_of(
+        RunId::of_row(row.try_get("run")?)?,
+        SessionNumber(row.try_get("seq")?),
+        row.try_get("dir")?,
+        row.try_get("ran")?,
+        row.try_get("last_worked_at")?,
+        work_dir,
+    )
+    .map(Some)
+}
+
+pub(super) async fn interrupted_origin(
+    pool: &SqlitePool,
+    work_dir: &Path,
+    run: RunId,
+    worker: &str,
+) -> Result<Option<SessionOrigin>> {
+    let row = sqlx::query(with_origins!(
+        "WHERE sessions.run = ? AND sessions.worker = ?
+            ORDER BY sessions.seq DESC LIMIT 1"
+    ))
+    .bind(run.row()?)
+    .bind(worker)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("reading where the session of {worker} in the run {run} started"))?;
+    row.map(|row| origin_of(&row, work_dir)).transpose()
+}
+
+pub(super) async fn turn_started(
+    pool: &SqlitePool,
+    run: RunId,
+    SessionNumber(seq): SessionNumber,
+    at: Timestamp,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE sessions SET first_turn_at = COALESCE(first_turn_at, ?1),
+                last_worked_at = MAX(COALESCE(last_worked_at, ?1), ?1)
+            WHERE run = ?2 AND seq = ?3",
+    )
+    .bind(time_text(at))
+    .bind(run.row()?)
+    .bind(seq)
+    .execute(pool)
+    .await
+    .with_context(|| {
+        format!("recording that a turn of the session {seq} of the run {run} started")
+    })?;
+    Ok(())
+}
+
+pub(super) async fn worked(
+    pool: &SqlitePool,
+    run: RunId,
+    SessionNumber(seq): SessionNumber,
+    at: Timestamp,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE sessions SET last_worked_at = MAX(last_worked_at, ?1)
+            WHERE run = ?2 AND seq = ?3 AND last_worked_at IS NOT NULL",
+    )
+    .bind(time_text(at))
+    .bind(run.row()?)
+    .bind(seq)
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording that the session {seq} of the run {run} worked"))?;
+    Ok(())
 }
 
 pub(super) async fn end(

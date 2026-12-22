@@ -166,6 +166,9 @@ pub struct SessionSpec {
     /// The temporary directory for every turn: sessions running at once never
     /// share one.
     pub scratch: PathBuf,
+    /// The session's record, where the harness keeps the session's
+    /// transcript, as [`SessionRef::Record`] takes it, as of the end of
+    /// each turn, whatever ended it.
     pub record: PathBuf,
     /// The session's attachments directory, in its record.
     pub attachments: PathBuf,
@@ -193,7 +196,8 @@ pub enum Reported {
     /// A turn began.
     TurnStarted,
     /// A turn's process ended, whatever the outcome, a timeout included. A
-    /// cancelled turn reports no end.
+    /// cancelled turn reports no end. Its figures are of the session's own
+    /// turns alone, never of the turns of a record it went on from.
     TurnEnded(TurnSpend),
 }
 
@@ -350,6 +354,11 @@ pub enum SessionError {
     /// `why` says.
     #[error("{why}")]
     NoResult { why: String, log_tail: String },
+    /// The harness cannot go on from the copy of a session it was given in
+    /// a [`SessionRef::Record`], for the reason it gives, and ran no turn
+    /// of the new session.
+    #[error("{0}")]
+    CannotContinue(String),
 }
 
 impl SessionError {
@@ -375,6 +384,9 @@ impl SessionError {
                 why: redaction.apply(&why),
                 log_tail: redaction.apply(&log_tail),
             },
+            SessionError::CannotContinue(reason) => {
+                SessionError::CannotContinue(redaction.apply(&reason))
+            }
             error @ SessionError::UsageLimit { .. } => error,
         }
     }
@@ -458,6 +470,11 @@ pub trait Harness: Send + Sync {
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError>;
     /// A turn of the session `from`, sent `prompt`, from `spec`'s directory,
     /// whatever the session's earlier turns had.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::CannotContinue`] when `from` is a copy of a session
+    /// that the harness cannot go on from.
     async fn resume(
         &self,
         spec: &SessionSpec,

@@ -39,8 +39,8 @@ use crate::runs::{
     SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
-    self, Cancellation, Earlier, Ended, Failure, LogTail, RecordsSessions, SessionCtx,
-    SessionOrigin, Sessions, Staleness, Workspace, infra, lock_set_whole,
+    self, Cancellation, CannotContinue, Earlier, Ended, Failure, LogTail, RecordsSessions,
+    SessionCtx, SessionOrigin, Sessions, Staleness, Workspace, infra, lock_set_whole,
     retries_infrastructure_failure,
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
@@ -76,30 +76,16 @@ pub(crate) struct Shell {
     pub trial: Option<Trialled>,
 }
 
-/// The earlier session of each worker that a session of the worker in a
-/// run may continue, where the run has no session of the worker to go on
-/// in, and how long after it last worked it may.
+/// Where the earlier session of each worker that a new session of the
+/// worker in a run may continue comes from.
 #[derive(Clone, Debug)]
-pub(crate) struct EarlierSessions {
-    pub by_worker: BTreeMap<WorkerName, Earlier>,
-    pub staleness: Staleness,
-}
-
-impl EarlierSessions {
-    /// None, so that every session starts fresh.
-    pub fn none() -> EarlierSessions {
-        EarlierSessions {
-            by_worker: BTreeMap::new(),
-            staleness: Staleness::of_runs(),
-        }
-    }
-
-    /// Where a session of `worker` in a run that has none of the worker's
-    /// to go on in, on `harness` and starting at `now`, starts from.
-    fn origin(&self, worker: &WorkerName, harness: HarnessKind, now: Timestamp) -> SessionOrigin {
-        let earlier = self.by_worker.get(worker).cloned();
-        session::origin(earlier, harness, self.staleness, now)
-    }
+pub(crate) enum EarlierSessions {
+    /// The record: the worker's sessions of the earlier runs that held the
+    /// run's item, which go stale 14 days after they last worked. A session
+    /// that a restarted stage starts anew starts as the one it replaces.
+    OfItems,
+    /// These sessions, by worker, which never go stale.
+    Given(BTreeMap<WorkerName, Earlier>),
 }
 
 /// What a trial's run does beside what a run of `serve` does.
@@ -983,19 +969,21 @@ impl Run<'_> {
             .given(&resolved.session_env, resolved.model.value.harness());
         let settings = resolved.settings(given);
         let had = self.shell.runs.session(self.id(), worker).await?;
-        let origin =
-            self.shell
-                .earlier
-                .origin(stage.worker(), settings.model.value.harness(), self.now());
-        let before = match (&had, &origin) {
-            (Some(had), _) => SessionBefore::GoesOn(&had.session.cost),
-            (None, SessionOrigin::Continues(_)) => SessionBefore::Copy,
-            (None, SessionOrigin::Fresh(_)) => SessionBefore::New,
+        let before = match &had {
+            Some(had) => SessionBefore::GoesOn(&had.session.cost),
+            None => SessionBefore::New,
         };
         let stage_spend = Arc::new(Mutex::new(StageSpend::new(before, kept_cost.as_ref())));
         let mut retries = 0;
         loop {
             let earlier = self.shell.runs.session(self.id(), worker).await?;
+            let origin = match &earlier {
+                Some(earlier) => earlier.session.origin.clone(),
+                None => {
+                    self.origin(stage.worker(), settings.model.value.harness())
+                        .await?
+                }
+            };
             let counted = if self.full_timeout {
                 Duration::ZERO
             } else {
@@ -1003,8 +991,14 @@ impl Run<'_> {
                     .as_ref()
                     .map_or(Duration::ZERO, |earlier| earlier.session.counted)
             };
-            let records =
-                StageRecords::new(self, worker, visit, earlier.as_ref(), counted, &stage_spend);
+            let records = StageRecords::new(
+                self,
+                worker,
+                visit,
+                (earlier.as_ref(), &origin),
+                counted,
+                &stage_spend,
+            );
             let went = self
                 .converse(
                     &StageAt {
@@ -1015,7 +1009,7 @@ impl Run<'_> {
                         visit,
                     },
                     earlier.map(|numbered| numbered.session),
-                    &origin,
+                    origin,
                     &records,
                 )
                 .await;
@@ -1119,7 +1113,7 @@ impl Run<'_> {
         &mut self,
         at: &StageAt<'_>,
         earlier: Option<WorkerSession>,
-        origin: &SessionOrigin,
+        mut origin: SessionOrigin,
         records: &StageRecords,
     ) -> Result<Conversed, Failure> {
         let StageAt {
@@ -1195,7 +1189,7 @@ impl Run<'_> {
                 contract.schema(),
             )
         });
-        let mut next = match (&earlier, origin) {
+        let mut next = match (&earlier, &origin) {
             (Some(_), _) => NextTurn::Prompt {
                 session: SessionRef::Id(session_id.clone()),
             },
@@ -1206,9 +1200,27 @@ impl Run<'_> {
         };
         let mut send_backs = session::SendBacks::new(sessions.result_retries);
         let conversed = loop {
-            let turn = match session::take_turn(sessions, ctx, &mut spec, next).await {
+            let took = session::take_turn(sessions, ctx, &mut spec, next).await;
+            if let Err(error) = records.worked(self.now()).await {
+                break Ok(Conversed::Broken(error));
+            }
+            let turn = match took {
                 Ok(turn) => turn,
-                Err(failure) => break Err(failure),
+                Err(failure) => {
+                    let fresh = CannotContinue::of(&failure)
+                        .filter(|_| earlier.is_none())
+                        .and_then(|error| origin.refused(error));
+                    let Some(fresh) = fresh else {
+                        break Err(failure);
+                    };
+                    info!(run = %self.id(), origin = ?fresh, "the session starts fresh");
+                    origin = fresh;
+                    if let Err(error) = records.started_from(&origin).await {
+                        break Ok(Conversed::Broken(error));
+                    }
+                    next = NextTurn::Start;
+                    continue;
+                }
             };
             records.turned_in(&turn.session);
             let checked =
@@ -1293,6 +1305,38 @@ impl Run<'_> {
         };
         session::end(sessions, &spec.record, &spec.report, spec.waits.deadline());
         conversed
+    }
+
+    /// Where a new session of `worker` in the run, on `harness`, starts
+    /// from now.
+    async fn origin(&self, worker: &WorkerName, harness: HarnessKind) -> Result<SessionOrigin> {
+        let runs = &self.shell.runs;
+        match &self.shell.earlier {
+            EarlierSessions::OfItems => {
+                if let Some(origin) = runs.interrupted_origin(self.id(), worker.as_str()).await? {
+                    return Ok(origin);
+                }
+                let earlier = match self.state.item {
+                    Some(item) => {
+                        runs.earlier_session(item, worker.as_str(), self.id())
+                            .await?
+                    }
+                    None => None,
+                };
+                Ok(session::origin(
+                    earlier,
+                    harness,
+                    Staleness::of_runs(),
+                    self.now(),
+                ))
+            }
+            EarlierSessions::Given(by_worker) => Ok(session::origin(
+                by_worker.get(worker).cloned(),
+                harness,
+                Staleness::Never,
+                self.now(),
+            )),
+        }
     }
 
     /// Whether `stage` is the one agent stage that a trial's run does.
@@ -2293,6 +2337,12 @@ struct StageRecords {
     /// The harness's ID of the session as it starts: the earlier session's,
     /// or a new one.
     harness: String,
+    /// Where the session started from.
+    origin: Mutex<SessionOrigin>,
+    /// When the harness last reported a turn of the session started, until
+    /// the record keeps it.
+    turn_began: Arc<Mutex<Option<Timestamp>>>,
+    clock: Arc<dyn crate::clock::Clock>,
     /// What the session's timeout counted before this stage.
     counted: Duration,
     /// `None` until the session is recorded.
@@ -2305,14 +2355,14 @@ struct StageRecords {
 impl StageRecords {
     /// The records of a stage of `worker` in `run`, at the stage's
     /// `visit`, whose session goes on in the one that `earlier` keeps, if
-    /// any, or else is new, its timeout having counted `counted` before
-    /// the stage, and its turns' spend counted in `stage`, which every
-    /// attempt at the stage shares.
+    /// any, or else is new, starting from `origin`, its timeout having
+    /// counted `counted` before the stage, and its turns' spend counted in
+    /// `stage`, which every attempt at the stage shares.
     fn new(
         run: &Run<'_>,
         worker: &str,
         visit: Visit,
-        earlier: Option<&NumberedSession>,
+        (earlier, origin): (Option<&NumberedSession>, &SessionOrigin),
         counted: Duration,
         stage: &Arc<Mutex<StageSpend>>,
     ) -> StageRecords {
@@ -2326,6 +2376,9 @@ impl StageRecords {
                 || uuid::Uuid::new_v4().to_string(),
                 |earlier| earlier.session.harness.clone(),
             ),
+            origin: Mutex::new(origin.clone()),
+            turn_began: Arc::new(Mutex::new(None)),
+            clock: run.shell.sessions.clock.clone(),
             counted,
             earlier: earlier.cloned(),
             reports: Arc::new(Mutex::new(None)),
@@ -2363,6 +2416,40 @@ impl StageRecords {
         lock_set_whole(&self.began)
             .as_ref()
             .is_some_and(|began| began.turned)
+    }
+
+    /// The session's number in the run, once it began.
+    fn number(&self) -> Option<SessionNumber> {
+        lock_set_whole(&self.began)
+            .as_ref()
+            .map(|began| began.number)
+    }
+
+    /// The session worked until `at`: the record keeps the start of each
+    /// turn the harness reported, and that the session last worked then.
+    async fn worked(&self, at: Timestamp) -> Result<()> {
+        let Some(number) = self.number() else {
+            return Ok(());
+        };
+        let began = lock_set_whole(&self.turn_began).take();
+        if let Some(began) = began {
+            self.runs.turn_started(self.run, number, began).await?;
+        }
+        self.runs.worked(self.run, number, at).await
+    }
+
+    /// The session starts from `origin` after all, as the record keeps it
+    /// from now.
+    async fn started_from(&self, origin: &SessionOrigin) -> Result<()> {
+        lock_set_whole(&self.origin).clone_from(origin);
+        match self.kept() {
+            Some(kept) => {
+                self.runs
+                    .keep_session(self.run, &kept, Next::StartsAnew)
+                    .await
+            }
+            None => Ok(()),
+        }
     }
 
     /// What this stage's turns spent, `None` where that is not known.
@@ -2405,6 +2492,7 @@ impl StageRecords {
                 time: Some(counted),
                 ..reports.cost()
             },
+            origin: lock_set_whole(&self.origin).clone(),
         }
     }
 }
@@ -2459,10 +2547,14 @@ impl RecordsSessions for StageRecords {
         });
         let (reports, stage, ended) =
             (self.reports.clone(), self.stage.clone(), self.ended.clone());
+        let (turn_began, clock) = (self.turn_began.clone(), self.clock.clone());
         Ok(Reporter::priced(move |report: Reported| {
             let mut stage = lock_set_whole(&stage);
             match &report {
-                Reported::TurnStarted => stage.turn_started(),
+                Reported::TurnStarted => {
+                    lock_set_whole(&turn_began).get_or_insert_with(|| clock.now());
+                    stage.turn_started();
+                }
                 Reported::TurnEnded(spend) => stage.turn_ended(spend.clone()),
                 Reported::Model(_) => {}
             }
