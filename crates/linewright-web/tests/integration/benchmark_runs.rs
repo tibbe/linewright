@@ -9,7 +9,7 @@ use super::benchmarks::{BOARD_TASKS, edit_form, saved_regions, with_benchmarks};
 use super::*;
 
 /// The files of a configuration setting the model.
-const HAIKU: &[(&str, &str)] = &[("config.yaml", "model: haiku\n")];
+const HAIKU: &[(&str, &str)] = &[("config.yaml", "model: claude/haiku\n")];
 
 /// Keeps through the back door, as `lw benchmark-run launch` leaves it,
 /// benchmark run `id` on the benchmark `board`, 1, of [`with_benchmarks`]'s
@@ -97,7 +97,7 @@ pub(super) async fn with_benchmark_run() -> Pages {
         trial(&work_dir, 1, key, set).await;
     }
     let ran = json!({
-        "model": "claude-opus-5-5",
+        "model": "claude/claude-opus-5-5",
         "effort": "medium",
         "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}},
     });
@@ -940,7 +940,7 @@ async fn a_trial_opens_to_its_score_or_its_reason_and_the_transcripts_that_have_
             "found": true,
             "calls": ["gh pr view 7", "git log origin/7-columns"],
         },
-        "session": {"record": "scorer/20261117T120200Z-scorer", "cost": {}, "model": "claude-opus-5-5", "effort": "medium", "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}}},
+        "session": {"record": "scorer/20261117T120200Z-scorer", "cost": {}, "model": "claude/claude-opus-5-5", "effort": "medium", "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}}},
         "linewright": "0.1.0",
     });
     pages.write(&[
@@ -1527,7 +1527,7 @@ fn running_trial(pages: &Pages) -> &'static str {
             );
             record["sessions"][0].as_object_mut().unwrap().extend(
                 json!({
-                    "model": "claude-opus-5-5",
+                    "model": "claude/claude-opus-5-5",
                     "effort": "medium",
                     "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}},
                 })
@@ -1944,7 +1944,7 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
         MakingShown {
             values: vec![
                 ("c__N__.name", String::new()),
-                ("c__N__.model", "claude-sonnet-5-5".into()),
+                ("c__N__.model", "claude/claude-sonnet-5-5".into()),
                 ("c__N__.effort", "medium".into()),
                 ("c__N__.session-timeout", "6h".into()),
             ],
@@ -2002,7 +2002,10 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     assert_eq!(
         started,
         [
-            ("c__N__.started-model".into(), "claude-sonnet-5-5".into()),
+            (
+                "c__N__.started-model".into(),
+                "claude/claude-sonnet-5-5".into()
+            ),
             ("c__N__.started-effort".into(), "medium".into()),
             ("c__N__.started-session-timeout".into(), "6h".into()),
         ]
@@ -2044,7 +2047,7 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     .unwrap();
     assert_eq!(
         settings,
-        serde_json::json!({"model": "claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
+        serde_json::json!({"model": "claude/claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
     );
 }
 
@@ -2102,7 +2105,7 @@ async fn the_benchmark_pages_stream_sends_the_pipelines_settings_and_its_files()
     .unwrap();
     assert_eq!(
         settings,
-        serde_json::json!({"model": "claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
+        serde_json::json!({"model": "claude/claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
     );
 }
 
@@ -2247,7 +2250,7 @@ async fn a_refused_launch_keeps_every_configuration_with_its_settings() {
         &[
             ("repetitions", "3"),
             ("c1.name", "short"),
-            ("c1.model", "haiku"),
+            ("c1.model", "claude/haiku"),
             ("c1.effort", "high"),
             ("c1.session-timeout", "30m"),
             ("c4.name", "as-is"),
@@ -2262,7 +2265,7 @@ async fn a_refused_launch_keeps_every_configuration_with_its_settings() {
             configurations: vec![
                 ConfigurationShown {
                     name: "short".into(),
-                    model: "haiku".into(),
+                    model: "claude/haiku".into(),
                     effort: "high".into(),
                     session_timeout: "30m".into(),
                     files: vec![],
@@ -2305,7 +2308,7 @@ async fn a_launch_from_another_site_is_refused_keeping_the_form_as_sent() {
         &[
             ("repetitions", "2"),
             ("c1.name", "short"),
-            ("c1.model", "haiku"),
+            ("c1.model", "claude/haiku"),
         ],
     )
     .await;
@@ -2315,7 +2318,7 @@ async fn a_launch_from_another_site_is_refused_keeping_the_form_as_sent() {
         launch_form(&cross_site_answer),
         LaunchShown {
             configurations: vec![ConfigurationShown {
-                model: "haiku".into(),
+                model: "claude/haiku".into(),
                 ..named("short")
             }],
             repetitions: "2".into(),
@@ -2341,7 +2344,7 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
             ("c3.name", "careful"),
             ("c3.effort", "max"),
             ("c1.name", "short"),
-            ("c1.model", "haiku"),
+            ("c1.model", "claude/haiku"),
             ("c1.effort", ""),
             ("c1.session-timeout", "30m"),
         ],
@@ -2386,7 +2389,7 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
     assert_eq!(files("2"), ["config.yaml"]);
     assert_eq!(
         std::fs::read_to_string(kept.join("2/config.yaml")).unwrap(),
-        "model: haiku\nsession-timeout: 30m\n"
+        "model: claude/haiku\nsession-timeout: 30m\n"
     );
     assert_eq!(files("3"), ["config.yaml"]);
     assert!(
@@ -2441,7 +2444,7 @@ async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_pol
     pages.publish_with_settings(
         view(),
         linewright_core::work_settings::Partial {
-            model: Some(model("claude-opus-5-5")),
+            model: Some(model("claude/claude-opus-5-5")),
             effort: Some(linewright_core::work_settings::Effort::Low),
             session_timeout: Some(std::time::Duration::from_hours(2)),
         },
@@ -2479,7 +2482,7 @@ async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_pol
         [
             (
                 "c1.started-model".to_string(),
-                "claude-sonnet-5-5".to_string()
+                "claude/claude-sonnet-5-5".to_string()
             ),
             ("c1.started-effort".to_string(), "medium".to_string()),
             ("c1.started-session-timeout".to_string(), "6h".to_string()),

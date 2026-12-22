@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::cli::REPO;
 use super::clock::FakeClock;
-use super::harness::{ScriptedHarness, VARIABLES};
+use super::harness::{ScriptedHarness, every_harness, programs};
 use crate::api::{Publish, Served};
 use crate::checks::{Check, CheckRun, CommitChecks, NonBlank, Reporter};
 use crate::clock::Clock as _;
@@ -26,14 +26,14 @@ use crate::work_settings::{Environments, Maintenance, Model, Partial, WorkSettin
 pub const LINEWRIGHT: &str = "factory";
 
 /// The model the operator's file of a `World` sets.
-pub const MODEL: &str = "claude-opus-5-5";
+pub const MODEL: &str = "claude/claude-opus-5-5";
 
-/// The model named `name`.
 /// The commit a `World`'s Linewright says it is built from.
 pub const COMMIT: &str = "test";
 
-pub fn model(name: &str) -> Model {
-    Model::new(name.into()).unwrap()
+/// The model `text` gives, as `HARNESS/MODEL`.
+pub fn model(text: &str) -> Model {
+    Model::new(text).unwrap()
 }
 
 /// The label a factory requires when set to require one.
@@ -52,7 +52,7 @@ pub fn secrets_of(variables: &[(&str, &str)]) -> Secrets {
         variables
             .iter()
             .map(|(name, value)| (name.into(), value.into())),
-        &VARIABLES,
+        &programs(),
     )
     .unwrap()
 }
@@ -65,7 +65,7 @@ pub fn secrets_unnamed(variables: &[(&str, &str)]) -> Secrets {
         variables
             .iter()
             .map(|(name, value)| (name.into(), value.into())),
-        &VARIABLES,
+        &programs(),
     )
     .unwrap()
 }
@@ -263,7 +263,13 @@ impl World {
         config.database =
             Database::upgrade(&config.work_dir, &UpgradeSettings::for_tests()).await?;
         let work_dir = config.work_dir.clone();
-        let factory = Factory::start(store.clone(), harness.clone(), clock.clone(), config).await?;
+        let factory = Factory::start(
+            store.clone(),
+            every_harness(&harness),
+            clock.clone(),
+            config,
+        )
+        .await?;
         Ok(World {
             store,
             harness,
@@ -286,7 +292,7 @@ impl World {
         self.work_dir.clone_from(&config.work_dir);
         *self.factory = Factory::start(
             self.store.clone(),
-            self.harness.clone(),
+            every_harness(&self.harness),
             self.clock.clone(),
             config,
         )
@@ -320,9 +326,14 @@ impl World {
         let mut config = config(&work_dir).await;
         config.winding_up = crate::winding_up::WindingUp::new(clock.clone());
         let winding_up = config.winding_up.clone();
-        let factory = Factory::start(store.clone(), harness.clone(), clock.clone(), config)
-            .await
-            .unwrap();
+        let factory = Factory::start(
+            store.clone(),
+            every_harness(&harness),
+            clock.clone(),
+            config,
+        )
+        .await
+        .unwrap();
         World {
             store,
             harness,

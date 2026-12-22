@@ -1395,7 +1395,7 @@ const SCORER: &str = "scorer/20260301T161000Z-scorer";
 /// model and Linewright's own effort.
 fn ran() -> Value {
     json!({
-        "model": "claude-opus-5-5",
+        "model": "claude/claude-opus-5-5",
         "effort": "medium",
         "layers": {
             "settings": {"model": "operator", "effort": "linewright"},
@@ -2760,7 +2760,7 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
 /// worker's effort, and the rest Linewright's own.
 fn walked_ran() -> Value {
     json!({
-        "model": "claude-opus-5-5",
+        "model": "claude/claude-opus-5-5",
         "effort": "high",
         "layers": {
             "settings": {

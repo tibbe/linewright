@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 
-use crate::harness::Variables;
+use crate::harness::{Programs, Variables};
 use crate::layer;
 use crate::secrets::OWN_CREDENTIAL_VARIABLES;
 use crate::store::TOKEN_VARIABLES;
@@ -22,13 +22,39 @@ pub const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 const SET_FOR_EVERY_SESSION: [&str; 3] =
     [TEMPORARY_DIRECTORY, TOKEN_VARIABLES[0], TOKEN_VARIABLES[1]];
 
-/// Every variable Linewright may set for a session of the harness whose
-/// variables are `harness` that `session-env` may not set: all but
+/// Every variable Linewright may set for a session of any of the harnesses
+/// whose programs are `programs` that `session-env` may not set: all but
 /// `GH_CONFIG_DIR`, whose value in a trial replaces `session-env`'s.
-fn not_set_by_operator(harness: &Variables) -> impl Iterator<Item = &'static str> {
-    SET_FOR_EVERY_SESSION
-        .into_iter()
-        .chain(harness.settings.iter().copied())
+fn not_set_by_operator(programs: &Programs) -> impl Iterator<Item = &'static str> {
+    SET_FOR_EVERY_SESSION.into_iter().chain(
+        programs
+            .variables()
+            .flat_map(|variables| variables.settings.iter().copied())
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The whole environment a build of the environment runs in, given
+/// `given`, its temporary directory `scratch` and the GitHub token
+/// `github_token`: `given`, then the variables Linewright sets for every
+/// session over it, and no harness's.
+pub fn for_build(
+    given: &Given,
+    scratch: &std::path::Path,
+    github_token: &str,
+) -> Vec<(OsString, OsString)> {
+    let own: [(OsString, OsString); 3] = [
+        (TEMPORARY_DIRECTORY.into(), scratch.into()),
+        (TOKEN_VARIABLES[0].into(), github_token.into()),
+        (TOKEN_VARIABLES[1].into(), github_token.into()),
+    ];
+    let mut environment: Vec<(OsString, OsString)> = given
+        .iter()
+        .filter(|(name, _)| own.iter().all(|(set, _)| set != *name))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    environment.extend(own);
+    environment
 }
 
 /// The setting naming the variables passed.
@@ -36,8 +62,9 @@ const PASS_SETTING: &str = "session-pass-env";
 /// The setting naming the values set.
 const SET_SETTING: &str = "session-env";
 
-/// The spec's table, but for `PROXY_VARIABLES`: every session is given
-/// these.
+/// The variables every session, and every build of the environment, is
+/// given, beside `PROXY_VARIABLES`; a session is given its harness's own
+/// too.
 const TABLE: &[&str] = &[
     "PATH",
     "HOME",
@@ -58,8 +85,6 @@ const TABLE: &[&str] = &[
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
-    "ANTHROPIC_*",
-    "CLAUDE_*",
 ];
 
 /// The table's proxy variables that hold a URL, which may hold a password.
@@ -79,18 +104,20 @@ fn in_table(name: &str) -> bool {
         .any(|pattern| matches(pattern, name))
 }
 
-/// The variables Linewright sets for a session of the harness whose
-/// variables are `harness`, given whether its `gh` reaches GitHub through a
-/// gate, as in a trial.
-pub fn variables_set_for_sessions(harness: &Variables, gh_through_gate: bool) -> Vec<&'static str> {
-    not_set_by_operator(harness)
+/// The variables Linewright sets for a session of any of the harnesses
+/// whose programs are `programs`, given whether its `gh` reaches GitHub
+/// through a gate, as in a trial.
+pub fn variables_set_for_sessions(programs: &Programs, gh_through_gate: bool) -> Vec<&'static str> {
+    not_set_by_operator(programs)
         .chain(gh_through_gate.then_some(GH_CONFIG_DIR))
         .collect()
 }
 
-/// Whether the table passes the variable `name`.
-pub fn table_passes(name: &str) -> bool {
-    in_table(name)
+/// Whether a session of the harness whose variables are `harness` is given
+/// the variable `name` whatever its settings: the table and the harness's
+/// own pass it.
+pub fn always_passed(name: &str, harness: &Variables) -> bool {
+    in_table(name) || harness.passes(name)
 }
 
 /// A credential the table passes, and the variable it comes from.
@@ -100,24 +127,29 @@ pub struct Credential {
     pub value: String,
 }
 
-/// The credentials the table passes among `environment`, each with the
-/// variable it comes from: the value of a variable the harness reads a
-/// credential from, the password in a proxy variable's URL, as written
-/// and, when it differs and is UTF-8, percent-decoded, and each header's
-/// value in a variable the harness reads request headers from, whole and,
-/// when it opens with a scheme, without it. The harness's variables are
-/// `harness`.
+/// The credentials the table and the harnesses pass among `environment`,
+/// each with the variable it comes from: the value of a variable any
+/// harness reads a credential from, the password in a proxy variable's URL,
+/// as written and, when it differs and is UTF-8, percent-decoded, and each
+/// header's value in a variable any harness reads request headers from,
+/// whole and, when it opens with a scheme, without it. The harnesses'
+/// programs are `programs`.
 pub fn credentials_passed(
     environment: &[(String, String)],
-    harness: &Variables,
+    programs: &Programs,
 ) -> Vec<Credential> {
+    let reads = |name: &str, of: fn(&Variables) -> &'static [&'static str]| {
+        programs
+            .variables()
+            .any(|variables| of(variables).contains(&name))
+    };
     let credential = |variable: &str, value: String| Credential {
         variable: variable.to_string(),
         value,
     };
     let mut credentials = Vec::new();
     for (name, value) in environment {
-        if harness.credentials.contains(&name.as_str()) {
+        if reads(name, |variables| variables.credentials) {
             credentials.push(credential(name, value.clone()));
         } else if PROXY_VARIABLES.contains(&name.as_str())
             && let Some(password) = proxy_password(value)
@@ -128,7 +160,7 @@ pub fn credentials_passed(
             {
                 credentials.push(credential(name, decoded.into_owned()));
             }
-        } else if harness.headers.contains(&name.as_str()) {
+        } else if reads(name, |variables| variables.headers) {
             for header_value in header_values(value) {
                 credentials.push(credential(name, header_value.to_string()));
                 if let Some(rest) = without_scheme(header_value) {
@@ -336,8 +368,12 @@ impl PassEnv {
         self.names.patterns()
     }
 
-    fn passes(&self, name: &str) -> bool {
-        in_table(name) || (!never_passed(name) && self.names.matches(name))
+    /// Whether a session of the harness whose variables are `harness`, or
+    /// a build of the environment where it is `None`, is given `name`.
+    fn passes(&self, name: &str, harness: Option<&Variables>) -> bool {
+        in_table(name)
+            || harness.is_some_and(|harness| harness.passes(name))
+            || (!never_passed(name) && self.names.matches(name))
     }
 }
 
@@ -392,15 +428,15 @@ pub fn held(
 impl SetEnv {
     /// One layer's values. Refuses a name given twice, a name or value an
     /// environment can't hold, and a name Linewright may set itself for
-    /// sessions of the harness whose variables are `harness`.
+    /// sessions of any of the harnesses whose programs are `programs`.
     pub fn new(
         entries: impl IntoIterator<Item = (String, String)>,
-        harness: &Variables,
+        programs: &Programs,
     ) -> Result<SetEnv, String> {
         let values = held(entries)?;
         if let Some(name) = values
             .keys()
-            .find(|name| not_set_by_operator(harness).any(|own| own == name.as_str()))
+            .find(|name| not_set_by_operator(programs).any(|own| own == name.as_str()))
         {
             return Err(format!(
                 "the setting `{SET_SETTING}` sets `{name}`: Linewright sets `{name}` for \
@@ -411,9 +447,9 @@ impl SetEnv {
     }
 
     /// The layer the flag gives, once per entry, each `NAME=value` split at
-    /// its first `=`, for sessions of the harness whose variables are
-    /// `harness`.
-    pub fn from_flags(entries: &[String], harness: &Variables) -> Result<SetEnv, String> {
+    /// its first `=`, for sessions of the harnesses whose programs are
+    /// `programs`.
+    pub fn from_flags(entries: &[String], programs: &Programs) -> Result<SetEnv, String> {
         SetEnv::new(
             entries
                 .iter()
@@ -425,7 +461,7 @@ impl SetEnv {
                     )),
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            harness,
+            programs,
         )
     }
 
@@ -530,14 +566,15 @@ impl OperatorEnv {
         self.set.names()
     }
 
-    /// `environment` split by what a session given the whole pipeline's
-    /// variables is given, as [`SessionEnv::split`] splits it.
+    /// `environment` split by what a build of the environment, given the
+    /// whole pipeline's variables and no harness's, is given, as
+    /// [`SessionEnv::split`] splits it.
     pub fn split(
         &self,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
     ) -> Split {
-        split(&self.pass, &self.set, environment, set_by_linewright)
+        split(&self.pass, &self.set, environment, set_by_linewright, None)
     }
 }
 
@@ -546,33 +583,44 @@ impl SessionEnv {
         SessionEnv { pass, set }
     }
 
-    /// `environment` split by what the session is given, the values set
-    /// replacing variables of the same name passed. `set_by_linewright`
-    /// names the variables Linewright sets for sessions itself, which are
-    /// not withheld whatever their values here.
+    /// `environment` split by what the session, of the harness whose
+    /// variables are `harness`, is given, the values set replacing
+    /// variables of the same name passed. `set_by_linewright` names the
+    /// variables Linewright sets for sessions itself, which are not withheld
+    /// whatever their values here.
     pub fn split(
         &self,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
+        harness: &Variables,
     ) -> Split {
-        split(&self.pass, &self.set, environment, set_by_linewright)
+        split(
+            &self.pass,
+            &self.set,
+            environment,
+            set_by_linewright,
+            Some(harness),
+        )
     }
 }
 
-/// `environment` split by what a session is given: the variables `pass`
-/// passes, then `set`'s values, each replacing a variable of the same
-/// name. `set_by_linewright` names the variables Linewright sets for
-/// sessions itself, which are not withheld.
+/// `environment` split by what a session of the harness whose variables are
+/// `harness`, or a build where it is `None`, is given: the variables the
+/// table, the harness and `pass` pass, then `set`'s values, each replacing
+/// a variable of the same name.
+/// `set_by_linewright` names the variables Linewright sets for sessions
+/// itself, which are not withheld.
 fn split(
     pass: &PassEnv,
     set: &SetEnv,
     environment: impl IntoIterator<Item = (OsString, OsString)>,
     set_by_linewright: &[&str],
+    harness: Option<&Variables>,
 ) -> Split {
     let mut split = Split::default();
     for (name, value) in environment {
         match name.to_str() {
-            Some(text) if pass.passes(text) => split.given.0.push((name, value)),
+            Some(text) if pass.passes(text, harness) => split.given.0.push((name, value)),
             Some(text) if set_by_linewright.contains(&text) => {}
             _ => split.withheld.push(name.to_string_lossy().into_owned()),
         }

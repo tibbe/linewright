@@ -17,7 +17,7 @@ impl Served {
     async fn start(world: World) -> Served {
         let factory = Factory::start(
             world.store.clone(),
-            world.harness.clone(),
+            every_harness(&world.harness),
             world.clock.clone(),
             config(&world.dir.path().join("work")).await,
         )

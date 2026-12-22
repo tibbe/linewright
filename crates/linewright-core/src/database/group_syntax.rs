@@ -50,9 +50,7 @@ fn run_files(conn: &mut SqliteConnection) -> BoxFuture<'_, anyhow::Result<()>> {
 }
 
 /// Rewrites the pipeline file of the run files `id`, `files`, where it has
-/// a loop of the earlier syntax. As the files are kept once by their hash,
-/// files that become those of another row are that row's: the runs of
-/// `id` are given it, and `id` goes.
+/// a loop of the earlier syntax.
 async fn rewrite_run_files(
     conn: &mut SqliteConnection,
     id: i64,
@@ -63,7 +61,18 @@ async fn rewrite_run_files(
         return Ok(());
     };
     files.insert(PIPELINE_FILE.to_owned(), rewritten);
-    let text = serde_json::to_string(&files)?;
+    replace_run_files(conn, id, &files).await
+}
+
+/// Makes `files` the run files `id`. As the files are kept once by their
+/// hash, files that become those of another row are that row's: the runs
+/// of `id` are given it, and `id` goes.
+pub(super) async fn replace_run_files(
+    conn: &mut SqliteConnection,
+    id: i64,
+    files: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    let text = serde_json::to_string(files)?;
     let hash = hex::encode(Sha256::digest(text.as_bytes()));
     let same: Option<i64> =
         sqlx::query_scalar("SELECT id FROM run_files WHERE hash = ? AND id <> ?")

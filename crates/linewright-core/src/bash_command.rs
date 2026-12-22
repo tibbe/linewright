@@ -339,7 +339,7 @@ mod tests {
         let secrets = Secrets::of(
             &VariableNames::new("secrets", ["API_KEY".to_string()]).unwrap(),
             [("API_KEY".into(), secret.into())],
-            &crate::testing::VARIABLES,
+            &crate::testing::programs(),
         )
         .unwrap();
         let dir = tempfile::tempdir().unwrap();

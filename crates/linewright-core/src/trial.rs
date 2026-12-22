@@ -28,7 +28,7 @@ use crate::engine::{After, At, Position, Root, RunState};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
-use crate::harness::{GhReach, Harness};
+use crate::harness::{GhReach, Harnesses};
 use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Shell, Stop, Stopping, Trialled};
@@ -640,7 +640,7 @@ struct StageGone {
 }
 
 /// Runs `task`'s target on the task as `serve` would, with `config` and
-/// `harness`, on the pipeline `pipeline`, the repository's files as the
+/// `harnesses`, on the pipeline `pipeline`, the repository's files as the
 /// benchmark run started, with `configuration`'s files in place of theirs
 /// and its settings over every other layer, with the task in place of
 /// GitHub, and keeps what it did in `out`: the version, the ID of the task's
@@ -661,13 +661,13 @@ struct StageGone {
 pub async fn run(
     task: &Task,
     out: &Output,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: FactoryConfig,
     pipeline: &FilesRead,
     configuration: Option<&Configuration>,
     under: &Under,
 ) -> Result<Ending, Unrun> {
-    let ran = run_unfinished(task, out, harness, config, pipeline, configuration, under).await;
+    let ran = run_unfinished(task, out, harnesses, config, pipeline, configuration, under).await;
     out.finished();
     ran
 }
@@ -676,7 +676,7 @@ pub async fn run(
 async fn run_unfinished(
     task: &Task,
     out: &Output,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: FactoryConfig,
     pipeline: &FilesRead,
     configuration: Option<&Configuration>,
@@ -703,7 +703,7 @@ async fn run_unfinished(
         let trial = Trial {
             task,
             out,
-            harness,
+            harnesses,
             config: &config,
             configuration,
             under,
@@ -934,7 +934,7 @@ fn pull_of(task: &Task, branch: Option<&str>) -> Option<Number> {
 struct Trial<'a> {
     task: &'a Task,
     out: &'a Output,
-    harness: Arc<dyn Harness>,
+    harnesses: Harnesses,
     config: &'a FactoryConfig,
     configuration: Option<&'a Configuration>,
     under: &'a Under,
@@ -952,7 +952,7 @@ async fn run_in(
     let Trial {
         task,
         out,
-        harness,
+        harnesses,
         config,
         configuration,
         under,
@@ -961,7 +961,6 @@ async fn run_in(
         task,
         config,
         &under.clock,
-        harness.clone(),
         &own.path.join("store"),
         &out.path().join(COMMITS),
         |build| write_build(out.path(), build),
@@ -983,7 +982,7 @@ async fn run_in(
         sessions: setting.sessions(
             task,
             store,
-            harness,
+            harnesses,
             config,
             own.clones(),
             &under.usage_limit,
@@ -1184,13 +1183,13 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Prepares the setting of a scorer's session on `task` with `config`
-    /// and `harness`, its clock keeping `base`'s pace from the task's start:
-    /// seeds the model of GitHub at `root`, its repository at
-    /// `repository`, refuses a `config.yaml` on the task's default branch
-    /// that Linewright cannot use, prepares the environment, handing the
-    /// output of its build and its time to `build_log` when this built it,
-    /// and starts the gate of the sessions' `gh`.
+    /// Prepares the setting of a scorer's session on `task` with `config`,
+    /// its clock keeping `base`'s pace from the task's start: seeds the
+    /// model of GitHub at `root`, its repository at `repository`, refuses a
+    /// `config.yaml` on the task's default branch that Linewright cannot
+    /// use, prepares the environment, handing the output of its build and
+    /// its time to `build_log` when this built it, and starts the gate of
+    /// the sessions' `gh`.
     ///
     /// # Errors
     ///
@@ -1202,7 +1201,6 @@ impl Setting {
         task: &Task,
         config: &FactoryConfig,
         base: &Arc<dyn Clock>,
-        harness: Arc<dyn Harness>,
         root: &Path,
         repository: &Path,
         build_log: impl Fn(&BuildLog) -> Result<()>,
@@ -1235,7 +1233,7 @@ impl Setting {
             .context("the task lacks the head of its default branch")?;
         let builder = environment::Builder {
             store: store.clone(),
-            harness,
+            github_token: config.session_token.given().to_string(),
             bash: config.bash.clone(),
             clock: base.clone(),
             redaction: config.secrets.redaction().clone(),
@@ -1288,21 +1286,21 @@ impl Setting {
     }
 
     /// The parts the sessions run on `task` in this setting share, with
-    /// `config` and `harness`: they fetch from and clone `store`, make their
+    /// `config` and `harnesses`: they fetch from and clone `store`, make their
     /// clones in `clones`, and their waits for the usage limit hold runs in
     /// `usage_limit`.
     pub(crate) fn sessions(
         &self,
         task: &Task,
         store: Arc<dyn Store>,
-        harness: Arc<dyn Harness>,
+        harnesses: Harnesses,
         config: &FactoryConfig,
         clones: Clones,
         usage_limit: &UsageLimitWaits,
     ) -> Sessions {
         Sessions {
             store,
-            harness,
+            harnesses,
             bash: config.bash.clone(),
             clock: self.clock.clone(),
             identity: task.properties().identity.clone(),

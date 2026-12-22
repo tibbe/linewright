@@ -54,7 +54,7 @@ pub(crate) async fn ran_trial_with(
     let ended = trial::run(
         &task,
         &output,
-        harness,
+        every_harness(&harness),
         config,
         pipeline,
         configuration,
@@ -512,7 +512,7 @@ async fn a_refused_trial_keeps_the_version_the_task_the_time_and_a_copy_of_its_c
     let (_, task) = triage_task(&mut world).await;
     let under = tempfile::tempdir().unwrap();
     let dir = under.path().join("configuration");
-    write_files(&dir, &[("config.yaml", "model: haiku\n")]);
+    write_files(&dir, &[("config.yaml", "model: claude/haiku\n")]);
     let configuration = Configuration::read(&dir).unwrap();
 
     let ran_trial = ran_trial_with(
@@ -538,7 +538,7 @@ async fn a_refused_trial_keeps_the_version_the_task_the_time_and_a_copy_of_its_c
     assert_eq!(cost["stages"], json!([]), "no stage without a run: {cost}");
     assert_eq!(
         ran_trial.read("configuration/config.yaml"),
-        "model: haiku\n"
+        "model: claude/haiku\n"
     );
 }
 
@@ -607,7 +607,6 @@ async fn a_scorers_setting_refuses_a_task_whose_config_yaml_cannot_be_used() {
         &task,
         &config,
         &(world.clock.clone() as Arc<dyn linewright_core::clock::Clock>),
-        Arc::new(ScriptedHarness::default()),
         &under.path().join("store"),
         &under.path().join("commits.git"),
         |_| Ok(()),
@@ -639,7 +638,7 @@ fn a_configuration_is_refused_naming_its_config_yaml_with_another_key_hidden_fil
     write_files(
         dir.path(),
         &[
-            ("config.yaml", "model: opus\ntemperature: 1\n"),
+            ("config.yaml", "model: claude/opus\ntemperature: 1\n"),
             ("prompts/triage.md", "Triage.\n"),
             (".notes.md", "Mine.\n"),
             ("prompts/.DS_Store", "\0"),

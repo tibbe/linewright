@@ -15,6 +15,116 @@ use crate::trial::GhConfigDir;
 use crate::usage_limit::Waits;
 use crate::work_settings::{Effort, Model};
 
+/// The supported harnesses. They compare by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HarnessKind {
+    Claude,
+}
+
+impl HarnessKind {
+    pub const ALL: [HarnessKind; 1] = [HarnessKind::Claude];
+
+    /// Its name, as a model's prefix gives it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            HarnessKind::Claude => "claude",
+        }
+    }
+
+    /// Their names, in the order they compare, as a list in a message:
+    /// "`a`, `b` and `c`".
+    pub fn listed() -> String {
+        let mut kinds = HarnessKind::ALL;
+        kinds.sort();
+        let names = kinds.map(|kind| format!("`{kind}`"));
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => names.concat(),
+        }
+    }
+
+    fn index(self) -> usize {
+        HarnessKind::ALL
+            .iter()
+            .position(|kind| *kind == self)
+            .expect("`ALL` holds every harness")
+    }
+}
+
+impl Ord for HarnessKind {
+    fn cmp(&self, other: &HarnessKind) -> std::cmp::Ordering {
+        self.name().cmp(other.name())
+    }
+}
+
+impl PartialOrd for HarnessKind {
+    fn partial_cmp(&self, other: &HarnessKind) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for HarnessKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A name that is no harness's.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("`{name}`, which is not a harness: the harnesses are {}", HarnessKind::listed(), name = .0)]
+pub struct UnknownHarness(pub String);
+
+impl std::str::FromStr for HarnessKind {
+    type Err = UnknownHarness;
+
+    fn from_str(name: &str) -> Result<HarnessKind, UnknownHarness> {
+        HarnessKind::ALL
+            .into_iter()
+            .find(|kind| kind.name() == name)
+            .ok_or_else(|| UnknownHarness(name.to_string()))
+    }
+}
+
+/// One value for every harness.
+#[derive(Clone, Debug)]
+pub struct ByHarness<T>([T; HarnessKind::ALL.len()]);
+
+impl<T> ByHarness<T> {
+    /// What `make` makes for each harness, made once each.
+    pub fn new(make: impl FnMut(HarnessKind) -> T) -> ByHarness<T> {
+        ByHarness(HarnessKind::ALL.map(make))
+    }
+
+    /// The value for `kind`.
+    pub fn get(&self, kind: HarnessKind) -> &T {
+        &self.0[kind.index()]
+    }
+
+    /// The values, in the order of [`HarnessKind::ALL`].
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter()
+    }
+}
+
+impl<T: Default> Default for ByHarness<T> {
+    fn default() -> ByHarness<T> {
+        ByHarness::new(|_| T::default())
+    }
+}
+
+/// The harness that runs the sessions of each harness.
+pub type Harnesses = ByHarness<Arc<dyn Harness>>;
+
+/// The program of each harness.
+pub type Programs = ByHarness<Program>;
+
+impl ByHarness<Program> {
+    /// The variables of every harness's program.
+    pub fn variables(&self) -> impl Iterator<Item = &Variables> {
+        self.values().map(|program| &program.variables)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
     /// The scorer of a trial.
@@ -255,14 +365,26 @@ impl SessionError {
 
 /// The variables of a harness's program that Linewright's settings answer
 /// to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Variables {
+    /// Those every session of the harness is given, a name ending in `*`
+    /// standing for every name it begins.
+    pub pass: &'static [&'static str],
     /// Those the harness reads a credential from.
     pub credentials: &'static [&'static str],
     /// Those it reads request headers from, one `Name: value` per line.
     pub headers: &'static [&'static str],
     /// Its settings that Linewright sets for a session itself.
     pub settings: &'static [&'static str],
+}
+
+impl Variables {
+    /// Whether `pass` names the variable `name`.
+    pub fn passes(&self, name: &str) -> bool {
+        self.pass
+            .iter()
+            .any(|pattern| crate::variable_names::matches(pattern, name))
+    }
 }
 
 /// A harness's program.
@@ -298,8 +420,8 @@ pub trait Harness: Send + Sync {
     /// The whole environment a session starts from, given `given`, its
     /// scratch directory, its effort and how its `gh` reaches GitHub:
     /// `given`, then what Linewright sets over it. A variable set twice
-    /// takes its later value. The effort is `None` for a build of the
-    /// environment, which is no session.
+    /// takes its later value. The effort is `None` where Linewright sets
+    /// none for the session.
     fn environment(
         &self,
         given: &Given,

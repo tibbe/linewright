@@ -38,7 +38,7 @@ variable, see [Settings](settings.md).
    ```sh
    export GH_TOKEN=...            # Linewright's GitHub token (or GITHUB_TOKEN)
    export ANTHROPIC_API_KEY=...   # or use an existing Claude Code login
-   lw --repo owner/name --model opus serve
+   lw --repo owner/name --model claude/opus serve
    ```
 
 Run one `lw serve` process per repository on a host. `lw serve` polls GitHub and
@@ -60,11 +60,13 @@ all options, defaults, and layer precedence.
 
 ```yaml
 repo: owner/name
-model: sonnet
+model: claude/sonnet
 max-runs: 2
 ```
 
-- **Model selection:** `model` is required for `lw serve`. Individual workers
+- **Model selection:** `model` is required for `lw serve`, as `HARNESS/MODEL`:
+  the harness that runs the session, then the model it runs, such as
+  `claude/opus`. The only harness is `claude`, Claude Code. Individual workers
   can override `model`, `effort`, or `session-timeout` under `workers` in
   `.linewright/pipeline.yaml`.
 - **Repository defaults:** A repository can set pipeline-wide session settings,
@@ -126,8 +128,10 @@ fine-grained token, a session reads a failed check's log with
 ### Pass build variables and redact secrets
 
 Sessions automatically receive standard shell variables (`PATH`, `HOME`,
-locale, XDG paths), proxy and TLS certificate variables, and `ANTHROPIC_*` /
-`CLAUDE_*`. To expose any other host variable to agent sessions:
+locale, XDG paths), proxy and TLS certificate variables, and their harness's
+own variables: `ANTHROPIC_*` / `CLAUDE_*` for Claude Code. The setup command
+belongs to no harness and receives no harness variables. To expose any other
+host variable to agent sessions:
 
 1. Allow the variable in `session-pass-env` in your operator `linewright.yaml`.
 2. Request the variable in `session-pass-env` in the repository's

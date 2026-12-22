@@ -97,16 +97,14 @@ pub fn session(n: usize, worker: &str, ran: Ran) -> SessionEntry {
 /// `MODE` to `mode`.
 pub fn operator_env(pass: &[&str], mode: &str) -> crate::session_env::OperatorEnv {
     use crate::session_env::{OperatorEnv, PassEnv, SetEnv};
-    let harness = crate::harness::Variables {
-        credentials: &[],
-        headers: &[],
-        settings: &[],
-    };
     OperatorEnv::new(
         PassEnv::new(pass.iter().map(ToString::to_string))
             .unwrap_or_else(|e| panic!("the operator's `session-pass-env`: {e}")),
-        SetEnv::new([("MODE".to_owned(), mode.to_owned())], &harness)
-            .unwrap_or_else(|e| panic!("the operator's `session-env`: {e}")),
+        SetEnv::new(
+            [("MODE".to_owned(), mode.to_owned())],
+            &super::harness::programs(),
+        )
+        .unwrap_or_else(|e| panic!("the operator's `session-env`: {e}")),
     )
 }
 

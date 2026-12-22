@@ -70,8 +70,10 @@ const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
 /// (2.1.339, 2.1.341):
 /// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
 const ACCOUNT_DIALOG: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
-/// The variables Claude Code reads a credential from, of those in the
-/// namespaces the table of sessions' variables passes. Docs:
+/// Claude Code's namespaces, whose variables every session is given.
+const PASSED: [&str; 2] = ["ANTHROPIC_*", "CLAUDE_*"];
+/// The variables Claude Code reads a credential from, of those in
+/// `PASSED`. Docs:
 /// <https://code.claude.com/docs/en/env-vars>.
 const CREDENTIAL_VARIABLES: [&str; 8] = [
     "ANTHROPIC_API_KEY",
@@ -84,8 +86,7 @@ const CREDENTIAL_VARIABLES: [&str; 8] = [
     "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
 ];
 /// The variables Claude Code reads request headers from, one `Name: value`
-/// per line, of those in the namespaces the table of sessions' variables
-/// passes. Docs: <https://code.claude.com/docs/en/env-vars>.
+/// per line, of those in `PASSED`. Docs: <https://code.claude.com/docs/en/env-vars>.
 const HEADER_VARIABLES: [&str; 1] = ["ANTHROPIC_CUSTOM_HEADERS"];
 
 /// A variable Linewright sets for sessions itself.
@@ -165,6 +166,7 @@ const SETTINGS: [&str; 8] = [
 pub const PROGRAM: Program = Program {
     name: "claude",
     variables: Variables {
+        pass: &PASSED,
         credentials: &CREDENTIAL_VARIABLES,
         headers: &HEADER_VARIABLES,
         settings: &SETTINGS,
@@ -699,7 +701,7 @@ fn isolation_args(clone: &Path, model: &Model, effort: Effort) -> [String; 4] {
         "disableArtifact": true,
         "skillOverrides": BTreeMap::from(UNUSED_SKILLS.map(|skill| (skill, "off"))),
         "permissions": { "deny": UNUSED_TOOLS },
-        "model": model.as_str(),
+        "model": model.name().as_str(),
     });
     if effort != Effort::Max {
         settings["effortLevel"] = effort.name().into();
@@ -877,7 +879,7 @@ impl ClaudeCode {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .args(["--model", spec.model.as_str()])
+            .args(["--model", spec.model.name().as_str()])
             .args(["--effort", spec.effort.name()]);
         let mut child = match command.spawn().await {
             Ok(child) => child,
@@ -1210,21 +1212,21 @@ impl Harness for ClaudeCode {
 mod tests {
     use std::os::unix::process::ExitStatusExt;
 
-    use linewright_core::session_env::table_passes;
+    use linewright_core::session_env::always_passed;
 
     use super::*;
 
     #[test_log::test]
-    fn the_table_passes_every_variable_claude_code_reads_a_credential_from() {
+    fn every_session_is_given_every_variable_claude_code_reads_a_credential_from() {
         for name in CREDENTIAL_VARIABLES {
-            assert!(table_passes(name), "{name}");
+            assert!(always_passed(name, &PROGRAM.variables), "{name}");
         }
     }
 
     #[test_log::test]
-    fn the_table_passes_every_variable_claude_code_reads_request_headers_from() {
+    fn every_session_is_given_every_variable_claude_code_reads_request_headers_from() {
         for name in HEADER_VARIABLES {
-            assert!(table_passes(name), "{name}");
+            assert!(always_passed(name, &PROGRAM.variables), "{name}");
         }
     }
 

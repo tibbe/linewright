@@ -8,7 +8,7 @@ use aho_corasick::AhoCorasick;
 
 use crate::access::providers;
 use crate::git::Addition;
-use crate::harness::Variables;
+use crate::harness::Programs;
 use crate::redaction::Redaction;
 use crate::session_env;
 use crate::store::{SESSION_TOKEN_VARIABLE, TOKEN_VARIABLES};
@@ -28,13 +28,10 @@ pub const OWN_CREDENTIAL_VARIABLES: [&str; 6] = [
     providers::GITHUB_SECRET_VARIABLE,
 ];
 
-/// The variable the harness reads its Anthropic API key from.
-const ANTHROPIC_API_KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
-
 /// Whether `name` is one of the variables Linewright reads a credential
-/// from.
+/// of its own from.
 fn reads_a_credential_from(name: &str) -> bool {
-    OWN_CREDENTIAL_VARIABLES.contains(&name) || name == ANTHROPIC_API_KEY_VARIABLE
+    OWN_CREDENTIAL_VARIABLES.contains(&name)
 }
 
 /// A variable of Linewright's environment whose value is a secret, and
@@ -78,8 +75,9 @@ pub struct Secrets {
 impl Secrets {
     /// The secrets among `vars`, Linewright's environment as
     /// [`std::env::vars_os`] gives it, `names` being the `secrets` setting,
-    /// and the credentials the table of sessions' variables passes, each
-    /// named by the variable it comes from.
+    /// and the credentials the table of sessions' variables and the
+    /// built-in variables of every harness whose program is among
+    /// `programs` pass, each named by the variable it comes from.
     /// Empty values are skipped, as every text holds the empty string, and
     /// so are names or values that are not UTF-8, which no text Linewright
     /// handles holds as they are. A secret shorter than `SHORTEST`
@@ -91,7 +89,7 @@ impl Secrets {
     pub fn of(
         names: &VariableNames,
         vars: impl IntoIterator<Item = (OsString, OsString)>,
-        harness: &Variables,
+        programs: &Programs,
     ) -> Result<Secrets, String> {
         let vars: Vec<(OsString, OsString)> = vars.into_iter().collect();
         if let Some(name) = names.exact().find(|name| {
@@ -108,7 +106,7 @@ impl Secrets {
             .into_iter()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
             .collect();
-        let credentials_passed = session_env::credentials_passed(&vars, harness);
+        let credentials_passed = session_env::credentials_passed(&vars, programs);
         let mut all: Vec<Secret> = vars
             .into_iter()
             .filter(|(name, _)| reads_a_credential_from(name) || names.matches(name))

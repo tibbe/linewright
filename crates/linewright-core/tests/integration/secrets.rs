@@ -256,11 +256,11 @@ fn a_header_value_of_1_to_5_characters_is_set_aside_by_its_variable() {
 
 #[test_log::test]
 fn a_file_s_bytes_hold_a_secret_even_among_bytes_that_are_not_text() {
-    let secrets = secrets_unnamed(&[("ANTHROPIC_API_KEY", "harness-s3cr3t")]);
+    let secrets = secrets_unnamed(&[("CLAUDE_SCRIPTED_TOKEN", "harness-s3cr3t")]);
     let mut bytes = vec![0x89, b'P', b'N', b'G', 0xff, 0x00];
     bytes.extend_from_slice(b"harness-s3cr3t");
     bytes.extend_from_slice(&[0xfe, 0x00]);
-    assert_eq!(secrets.held_in(&bytes), Some("ANTHROPIC_API_KEY"));
+    assert_eq!(secrets.held_in(&bytes), Some("CLAUDE_SCRIPTED_TOKEN"));
     assert_eq!(secrets.held_in(&[0x89, b'P', b'N', b'G', 0xff]), None);
 }
 

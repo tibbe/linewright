@@ -25,7 +25,7 @@ async fn board(work_dir: &Path) -> PathBuf {
 fn short(dir: &Path) -> PathBuf {
     let configuration = dir.join("short");
     std::fs::create_dir_all(&configuration).unwrap();
-    std::fs::write(configuration.join("config.yaml"), "model: haiku\n").unwrap();
+    std::fs::write(configuration.join("config.yaml"), "model: claude/haiku\n").unwrap();
     configuration
 }
 
@@ -109,7 +109,7 @@ async fn lw_benchmark_run_launch_keeps_a_copy_of_each_task_and_configuration() {
     );
     assert_eq!(
         std::fs::read_to_string(kept.join("configurations/2/config.yaml")).unwrap(),
-        "model: haiku\n"
+        "model: claude/haiku\n"
     );
     let shown = serve.lw(&["benchmark-run", "show", "1", "--json"]).await;
     let shown: serde_json::Value = serde_json::from_str(&shown.stdout).unwrap();
@@ -756,7 +756,7 @@ async fn lw_benchmark_run_launch_gives_serve_a_relative_configurations_directory
     assert_eq!(
         std::fs::read_to_string(repo.join("benchmark-runs/1/.kept/configurations/2/config.yaml"))
             .unwrap(),
-        "model: haiku\n"
+        "model: claude/haiku\n"
     );
 }
 

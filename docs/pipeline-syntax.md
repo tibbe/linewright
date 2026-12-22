@@ -8,7 +8,7 @@ and result schema files it references. For concepts, see
 ```yaml
 workers:
   implement:
-    model: opus
+    model: claude/opus
 
 on:
   - event: issue_labeled
@@ -79,7 +79,7 @@ Maps each worker ID to its session settings.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | string | pipeline `model` | Model identifier for this worker's sessions. |
+| `model` | `HARNESS/MODEL` | pipeline `model` | Harness and model for this worker's sessions, such as `claude/opus`. |
 | `effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | pipeline `effort` | Reasoning effort for this worker's sessions. |
 | `session-timeout` | duration | pipeline `session-timeout` | Maximum active working time across all stages using this worker in one run. |
 | `session-env` | mapping of string to string | `{}` | Literal environment variables set in this worker's sessions. |
@@ -97,7 +97,7 @@ environment-variable rules. Use `{}` to inherit all pipeline defaults.
 ```yaml
 workers:
   design:
-    model: opus
+    model: claude/opus
     effort: high
     session-timeout: 2h
   implement: {}

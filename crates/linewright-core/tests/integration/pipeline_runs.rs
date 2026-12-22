@@ -1661,6 +1661,7 @@ fn operator_settings(
     config.linewright_env = linewright_core::run::LinewrightEnv {
         variables: Arc::new(vec![("CARGO_HOME".into(), "/cargo".into())]),
         set_by_linewright: vec![],
+        harnesses: linewright_core::harness::ByHarness::default(),
     };
 }
 

@@ -19,6 +19,7 @@ mod benchmark_ids;
 mod benchmark_names;
 mod clean_names;
 mod group_syntax;
+mod model_harnesses;
 mod moves;
 mod numbered_runs;
 mod operator_env_column;
@@ -164,6 +165,8 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(NO_PUSH_ID_MARKS),
     Migration::Sql(CI_WATCHED_MARKS),
     session_records::OUTPUTS,
+    model_harnesses::IN_DATABASE,
+    model_harnesses::IN_WORK_DIR,
 ];
 
 /// Keeps, of the commits that earlier releases watched for CI, each that a

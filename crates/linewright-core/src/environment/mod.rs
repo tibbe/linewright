@@ -22,9 +22,8 @@ use crate::clock::Clock;
 use crate::database::Database;
 use crate::domain::Timestamp;
 use crate::git::{self, CommitId};
-use crate::harness::{GhReach, Harness};
 use crate::redaction::Redaction;
-use crate::session_env::Given;
+use crate::session_env::{self, Given};
 use crate::store::Store;
 use crate::transcript::MaintenanceEnded;
 use crate::tree;
@@ -44,7 +43,8 @@ pub fn dir(work_dir: &Path) -> PathBuf {
 /// What a build needs of Linewright.
 pub struct Builder {
     pub store: Arc<dyn Store>,
-    pub harness: Arc<dyn Harness>,
+    /// The GitHub token a build is given.
+    pub github_token: String,
     /// The `bash` that runs the setup command.
     pub bash: PathBuf,
     pub clock: Arc<dyn Clock>,
@@ -65,8 +65,7 @@ impl Builder {
     /// The whole environment a build runs in, its temporary directory being
     /// `tmp`.
     fn variables(&self, tmp: &Path) -> Vec<(OsString, OsString)> {
-        self.harness
-            .environment(&self.given, tmp, None, &GhReach::Direct)
+        session_env::for_build(&self.given, tmp, &self.github_token)
     }
 
     /// The fingerprint of `settings`' command and the variables it runs

@@ -105,7 +105,11 @@ async fn a_rebuild_that_fails_leaves_the_last_good_environment() {
 fn greeting(config: &mut FactoryConfig, greeting: &str) {
     let operator_env = OperatorEnv::new(
         PassEnv::default(),
-        SetEnv::new([("GREETING".to_string(), greeting.to_string())], &VARIABLES).unwrap(),
+        SetEnv::new(
+            [("GREETING".to_string(), greeting.to_string())],
+            &programs(),
+        )
+        .unwrap(),
     );
     config.environments = config
         .work
@@ -139,6 +143,39 @@ async fn a_variable_changed_while_serve_was_down_rebuilds_the_environment() {
     assert_eq!(installed_in(&world).await, Some("v1\nhi\n".to_string()));
 }
 
+#[test_log::test(tokio::test)]
+async fn a_build_is_given_the_session_token_and_none_of_a_harnesss_variables() {
+    let marks = Marks::new();
+    let mut world = World::with(|config| {
+        config.environments = config
+            .work
+            .layers()
+            .environments(
+                &OperatorEnv::default(),
+                [
+                    ("CLAUDE_SCRIPTED_MODE".into(), "fast".into()),
+                    ("ANTHROPIC_API_KEY".into(), "sk-1".into()),
+                ],
+                &[],
+            )
+            .environments;
+    })
+    .await;
+    let command = format!(
+        "{}; echo \"$GH_TOKEN ${{CLAUDE_SCRIPTED_MODE-none}} ${{ANTHROPIC_API_KEY-none}}\" \
+         >> node_modules/x",
+        marks.installing("v1")
+    );
+    set_up_with(&world, &command).await;
+
+    world.poll().await;
+
+    assert_eq!(
+        installed_in(&world).await,
+        Some("v1\nsession-token none none\n".to_string())
+    );
+}
+
 /// Every file under `dir`, but in the environment's clones.
 fn kept_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = vec![];
@@ -164,7 +201,7 @@ async fn no_secret_is_kept_in_a_builds_record_its_output_or_the_environments_sta
             PassEnv::default(),
             SetEnv::new(
                 [("REGISTRY_TOKEN".to_string(), secret.to_string())],
-                &VARIABLES,
+                &programs(),
             )
             .unwrap(),
         );

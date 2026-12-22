@@ -4,15 +4,15 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use linewright::COMMIT;
-use linewright_claude::{ClaudeCode, PROGRAM};
+use linewright_claude::ClaudeCode;
 use linewright_core::cli::{self, Systems};
 use linewright_core::domain::Repo;
-use linewright_core::harness::{Harness, HarnessSettings, Program};
+use linewright_core::harness::{Harness, HarnessKind, HarnessSettings, Program};
 use linewright_core::serving::UiRouter;
 use linewright_core::store::Store;
 use linewright_github::GitHub;
 
-/// GitHub, Claude Code and the web UI.
+/// GitHub, the harnesses and the web UI.
 struct Real;
 
 #[async_trait(?Send)]
@@ -21,12 +21,16 @@ impl Systems for Real {
         Ok(Arc::new(GitHub::connect(repo, token).await?))
     }
 
-    fn harness_program(&self) -> Program {
-        PROGRAM
+    fn program(&self, kind: HarnessKind) -> Program {
+        match kind {
+            HarnessKind::Claude => linewright_claude::PROGRAM,
+        }
     }
 
-    fn harness(&self, settings: HarnessSettings) -> Arc<dyn Harness> {
-        Arc::new(ClaudeCode(settings))
+    fn harness(&self, kind: HarnessKind, settings: HarnessSettings) -> Arc<dyn Harness> {
+        match kind {
+            HarnessKind::Claude => Arc::new(ClaudeCode(settings)),
+        }
     }
 
     fn ui(&self) -> UiRouter {

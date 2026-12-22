@@ -27,7 +27,7 @@ use crate::environment::shown::{self, Followed, FollowingBuild};
 use crate::environment::{self, BuildEnded, BuildId, RebuildSaid, RebuildTaken};
 use crate::export::{self, ExportError};
 use crate::factory::{Factory, SessionToken};
-use crate::harness::{Harness, HarnessSettings, Program, Variables};
+use crate::harness::{Harness, HarnessKind, HarnessSettings, Harnesses, Program, Programs};
 use crate::logs::{self, FollowQuery, Following, Which};
 use crate::name::Name;
 use crate::pipeline::StageName;
@@ -62,11 +62,11 @@ pub trait Systems {
     /// When the store does not answer, or refuses the token.
     async fn store(&self, repo: &Repo, token: String) -> Result<Arc<dyn Store>>;
 
-    /// The harness's program.
-    fn harness_program(&self) -> Program;
+    /// The program of the harness `kind`.
+    fn program(&self, kind: HarnessKind) -> Program;
 
-    /// The harness that runs its sessions with `settings`.
-    fn harness(&self, settings: HarnessSettings) -> Arc<dyn Harness>;
+    /// The harness `kind`, running its sessions with `settings`.
+    fn harness(&self, kind: HarnessKind, settings: HarnessSettings) -> Arc<dyn Harness>;
 
     /// The router of the web UI.
     fn ui(&self) -> UiRouter;
@@ -95,17 +95,12 @@ impl Lw<'_> {
         ends: Ends,
         winding_up: &WindingUp,
     ) -> Result<Factory> {
-        let program = self.systems.harness_program();
-        let starting = Starting::new(
-            config,
-            program.name,
-            &program.variables,
-            self.commit,
-            session_token,
-        )
-        .await?;
-        let settings = starting.harness(own_program()?, Arc::new(SystemClock));
-        let harness = self.systems.harness(settings);
+        let starting = Starting::new(config, self.programs(), self.commit, session_token).await?;
+        let container = own_program()?;
+        let harnesses = Harnesses::new(|kind| {
+            let settings = starting.harness(kind, container.clone(), Arc::new(SystemClock));
+            self.systems.harness(kind, settings)
+        });
         let github = self.connect(config, token()?).await?;
         let factory_config = starting.factory_config(
             config,
@@ -113,9 +108,20 @@ impl Lw<'_> {
             database,
             ends,
             winding_up.clone(),
-            UpgradeSettings::of(config, program.translator),
+            self.upgrade(config),
         );
-        Factory::start(github, harness, Arc::new(SystemClock), factory_config).await
+        Factory::start(github, harnesses, Arc::new(SystemClock), factory_config).await
+    }
+
+    /// The program of every harness.
+    fn programs(self) -> Programs {
+        Programs::new(|kind| self.systems.program(kind))
+    }
+
+    /// What upgrades a database under `config`, reading what earlier
+    /// releases kept of sessions as Claude Code's.
+    fn upgrade(self, config: &Config) -> UpgradeSettings {
+        UpgradeSettings::of(config, self.systems.program(HarnessKind::Claude).translator)
     }
 }
 
@@ -135,7 +141,7 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
         Invocation::Command(Command::Validate { dir }) => return ExitCode::from(validate(&dir)),
         Invocation::Command(command) => command,
     };
-    let config = match resolve(&cli.settings, &systems.harness_program().variables) {
+    let config = match resolve(&cli.settings, &lw.programs()) {
         Ok(config) => config,
         Err(status) => return ExitCode::from(status),
     };
@@ -151,14 +157,14 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
 }
 
 /// The config `settings` give, or else, having said why not, the exit status.
-fn resolve(settings: &Settings, harness: &Variables) -> Result<Config, u8> {
+fn resolve(settings: &Settings, programs: &Programs) -> Result<Config, u8> {
     let cwd = std::env::current_dir().unwrap_or_default();
     Config::resolve(
         settings,
         &cwd,
         &|key| std::env::var(key).ok(),
         std::io::stderr().is_terminal(),
-        harness,
+        programs,
     )
     .map_err(|e| {
         complain(&e);
@@ -1011,7 +1017,7 @@ async fn work(
         Command::Validate { .. } => unreachable!("`main` validates before it reads settings"),
         Command::Serve => {
             log.begin();
-            let upgrade = UpgradeSettings::of(&config, lw.systems.harness_program().translator);
+            let upgrade = lw.upgrade(&config);
             serving::serve(
                 &config,
                 &upgrade,

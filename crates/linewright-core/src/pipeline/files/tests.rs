@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::session_env::{PassEnv, SetEnv};
-use crate::testing::VARIABLES;
+use crate::testing::programs;
 
 /// The pipeline of one agent stage, `a`, of the worker `w`, which sends
 /// `p.md` and takes `r.json`, with `next` as given.
@@ -79,7 +79,10 @@ fn schema_problems(schema: &str, next: &str) -> Vec<String> {
 
 #[test_log::test]
 fn files_without_problems_give_the_pipeline_its_prompts_and_a_contract_per_agent_stage() {
-    let read = with(&[("config.yaml", "model: opus\n"), (".hidden/notes.md", "x")]);
+    let read = with(&[
+        ("config.yaml", "model: claude/opus\n"),
+        (".hidden/notes.md", "x"),
+    ]);
 
     let files = check(&read, None).unwrap();
 
@@ -785,7 +788,18 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         ),
         (
             "model: \"\"\n",
-            "the setting `model` is empty: specify a model".to_string(),
+            "the setting `model` is empty: specify `HARNESS/MODEL`".to_string(),
+        ),
+        (
+            "model: opus\n",
+            "the setting `model` is \"opus\": specify `HARNESS/MODEL`, such as `claude/opus`"
+                .to_string(),
+        ),
+        (
+            "model: codex/gpt\n",
+            "the setting `model` specifies the harness `codex`, which is not a harness: the \
+             harnesses are `claude`"
+                .to_string(),
         ),
     ] {
         assert_eq!(
@@ -801,7 +815,7 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
 fn operator() -> OperatorEnv {
     OperatorEnv::new(
         PassEnv::new(["A".to_string(), "B_*".to_string()]).unwrap(),
-        SetEnv::new([("SET".to_string(), "1".to_string())], &VARIABLES).unwrap(),
+        SetEnv::new([("SET".to_string(), "1".to_string())], &programs()).unwrap(),
     )
 }
 

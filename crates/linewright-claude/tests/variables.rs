@@ -2,9 +2,15 @@
 //! Claude Code reads: <https://code.claude.com/docs/en/env-vars>.
 
 use linewright_claude::PROGRAM;
+use linewright_core::harness::Programs;
 use linewright_core::secrets::Secrets;
 use linewright_core::session_env::SetEnv;
 use linewright_core::variable_names::VariableNames;
+
+/// Claude Code's program, as every harness's.
+fn claude_code() -> Programs {
+    Programs::new(|_| PROGRAM)
+}
 
 /// The secrets of an environment holding `name` as `value`, with no
 /// `secrets` setting.
@@ -12,7 +18,7 @@ fn secrets_of(name: &str, value: &str) -> Secrets {
     Secrets::of(
         &VariableNames::default(),
         [(name.into(), value.into())],
-        &PROGRAM.variables,
+        &claude_code(),
     )
     .unwrap()
 }
@@ -82,8 +88,7 @@ fn session_env_setting_a_setting_of_claude_codes_that_linewright_sets_is_an_erro
         "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
         "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG",
     ] {
-        let error =
-            SetEnv::new([(name.to_string(), "x".to_string())], &PROGRAM.variables).unwrap_err();
+        let error = SetEnv::new([(name.to_string(), "x".to_string())], &claude_code()).unwrap_err();
 
         assert!(error.contains(&format!("`{name}`")), "{error}");
         assert!(error.contains("Linewright sets"), "{error}");

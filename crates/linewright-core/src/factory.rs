@@ -30,7 +30,7 @@ use crate::engine::{
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
-use crate::harness::Harness;
+use crate::harness::Harnesses;
 use crate::holds::{Drain, InForce, Memory};
 use crate::pipeline::{
     self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor,
@@ -370,7 +370,7 @@ struct Kept {
 impl Factory {
     pub async fn start(
         store: Arc<dyn Store>,
-        harness: Arc<dyn Harness>,
+        harnesses: Harnesses,
         clock: Arc<dyn Clock>,
         config: FactoryConfig,
     ) -> Result<Factory> {
@@ -399,7 +399,7 @@ impl Factory {
                 default_branch: settings.default_branch.clone(),
             },
             clock.clone(),
-            harness.clone(),
+            harnesses.clone(),
             FactoryConfig {
                 environments: config.trial_environments.clone(),
                 linewright_env: config.trial_linewright_env.clone(),
@@ -412,7 +412,7 @@ impl Factory {
             environment::dir(config.database.work_dir()),
             environment::Builder {
                 store: store.clone(),
-                harness: harness.clone(),
+                github_token: config.session_token.given().to_string(),
                 bash: config.bash.clone(),
                 clock: clock.clone(),
                 redaction: config.secrets.redaction().clone(),
@@ -438,7 +438,7 @@ impl Factory {
         let shell = Shell {
             sessions: Sessions {
                 store: store.clone(),
-                harness: harness.clone(),
+                harnesses: harnesses.clone(),
                 bash: config.bash.clone(),
                 clock: clock.clone(),
                 identity: identity.clone(),

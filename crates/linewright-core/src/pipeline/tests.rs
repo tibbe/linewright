@@ -47,7 +47,7 @@ fn with_on(on: &str) -> String {
 const SPEC_EXAMPLES: &str = r#"
 workers:
   design:
-    model: opus
+    model: claude/opus
     effort: high
   implement: {}
   fix-ci: {}
@@ -148,7 +148,7 @@ fn the_specs_examples_check_with_no_problem() {
     );
     let design = WorkerName::new("design").unwrap();
     let settings = &pipeline.workers().get(&design).unwrap().settings;
-    assert_eq!(settings.model.as_ref().unwrap().as_str(), "opus");
+    assert_eq!(settings.model.as_ref().unwrap().to_string(), "claude/opus");
     assert_eq!(settings.effort, Some(Effort::High));
 
     let events: Vec<EventName> = pipeline.on().iter().map(Entry::event).collect();
@@ -435,7 +435,7 @@ stages:
 const EVERY_KIND: &str = r#"
 workers:
   triage:
-    model: sonnet
+    model: claude/sonnet
     effort: low
     session-timeout: 30m
     session-env:
