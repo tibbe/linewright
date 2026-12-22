@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::domain::{ItemKind, Login, Number, Openness, Timestamp};
+use crate::git::CommitId;
 use crate::harness::HarnessKind;
 use crate::pipeline::{Entry, Overlap, Pipeline, Trigger};
 use crate::runs::RunId;
@@ -16,7 +17,7 @@ use super::{Event, Observed, RunState};
 /// What the store shows of an item, as an event's start reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemObserved {
-    pub kind: ItemKind,
+    pub kind: ObservedKind,
     pub openness: Openness,
     pub labels: Vec<String>,
     pub assignees: Vec<Login>,
@@ -24,6 +25,34 @@ pub struct ItemObserved {
     pub open_blockers: Vec<Number>,
     /// Who opened it.
     pub author: Login,
+}
+
+/// Whether an item is an issue or a pull request, with what the store shows
+/// of a pull request alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObservedKind {
+    Issue,
+    PullRequest {
+        /// Its head commit.
+        head: CommitId,
+    },
+}
+
+impl ObservedKind {
+    pub fn item_kind(&self) -> ItemKind {
+        match self {
+            ObservedKind::Issue => ItemKind::Issue,
+            ObservedKind::PullRequest { .. } => ItemKind::PullRequest,
+        }
+    }
+
+    /// Its head commit, where it is a pull request.
+    pub fn head(&self) -> Option<&CommitId> {
+        match self {
+            ObservedKind::Issue => None,
+            ObservedKind::PullRequest { head } => Some(head),
+        }
+    }
 }
 
 /// A hold, ranked as the variants are listed, the usage limits by their
@@ -334,6 +363,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         .iter()
         .map(|waited| (Some(waited.since), waited.event.clone()))
         .chain(input.new.iter().map(|event| (None, event.clone())))
+        .filter(|(_, event)| on_its_head(input.observed, event))
         .collect();
     let Some(pipeline) = input.pipeline else {
         events.sort_by_key(|(_, event)| event.at);
@@ -405,7 +435,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         };
         let kept = match item {
             Some((_, observed))
-                if observed.kind == ItemKind::Issue && !observed.open_blockers.is_empty() =>
+                if observed.kind == ObservedKind::Issue && !observed.open_blockers.is_empty() =>
             {
                 Some(Why::Blocked(observed.open_blockers.clone()))
             }
@@ -434,7 +464,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         let (number, pull) = match item {
             Some((n, observed)) => (
                 Some(n),
-                (observed.kind == ItemKind::PullRequest).then_some(n),
+                (observed.kind.item_kind() == ItemKind::PullRequest).then_some(n),
             ),
             None => (None, None),
         };
@@ -453,6 +483,18 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         });
     }
     out
+}
+
+/// Whether `event` is about no head commit, or about its pull request's
+/// head commit as `observed` shows it: once another commit is the head, an
+/// event about the head that it replaced starts no run.
+fn on_its_head(observed: &Observed, event: &Event) -> bool {
+    let (Some(head), Some(item)) = (&event.facts.head, event.item) else {
+        return true;
+    };
+    observed
+        .get(&item)
+        .is_some_and(|item| item.kind.head() == Some(head))
 }
 
 /// The first by rank of `holds` that holds a run whose next step is `next`:

@@ -548,6 +548,79 @@ async fn two_comments_on_an_item_that_a_working_run_holds_start_one_run_once_it_
     );
 }
 
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_conflict_on_a_pull_request_that_a_working_run_holds_starts_its_run_once_that_one_ends() {
+    let mut world = World::new().await;
+    let pipeline = PIPELINE
+        .replacen(
+            "stages:\n",
+            "  - event: pull_request_conflicted\n    then: polish\nstages:\n",
+            1,
+        )
+        .replace(
+            "      done: {}\n",
+            "      done:\n        then: polish\n  polish:\n    worker: builder\n    \
+             prompt: prompts/implement.md\n    result: results/implement.schema.json\n    \
+             next:\n      done: {}\n",
+        );
+    commit_pipeline(&world, &pipeline).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .harness
+        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world.harness.on_stage("implement", |call| {
+        commit_in(&call.spec.dir);
+        Ok(json!({
+            "outcome": "done",
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
+        })
+        .into())
+    });
+    let (mut gate, post) = gate();
+    let post = Arc::new(post);
+    let polished = Arc::new(AtomicUsize::new(0));
+    world.harness.on_stage("polish", move |_| {
+        if polished.fetch_add(1, Ordering::SeqCst) == 0 {
+            post.wait();
+        }
+        Ok(json!({ "outcome": "done" }).into())
+    });
+    ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[("src/report.txt", "reported elsewhere\n")],
+            "Report elsewhere",
+        )
+        .await
+        .unwrap();
+    world.factory.cycle().await.unwrap();
+
+    let runs = runs_of(&world).await;
+    assert!(
+        runs.get(run(2)).await.unwrap().is_none(),
+        "the conflict waits while the first run works"
+    );
+
+    gate.release();
+    world.factory.settle().await;
+
+    let second = runs.get(run(2)).await.unwrap().unwrap();
+    assert_eq!(
+        second.started_by.event_name(),
+        Some("pull_request_conflicted"),
+        "the conflict is still about the pull request's head"
+    );
+}
+
 #[test_log::test(tokio::test)]
 async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_item() {
     let mut world = with_the_pipeline().await;
