@@ -19,6 +19,11 @@ path = "src/bin/fake-claude.rs"
 required-features = ["fake-claude"]
 
 [[bin]]
+name = "fake-agy"
+path = "src/bin/fake-agy.rs"
+required-features = ["fake-claude"]
+
+[[bin]]
 name = "serve-fake"
 path = "src/bin/serve-fake/main.rs"
 required-features = ["fake-claude"]
