@@ -355,7 +355,7 @@ async fn a_usage_limit_in_force_is_a_hold_on_every_page_linking_to_the_server_pa
     let html = pages.page("/items/1").await;
 
     let held = [(
-        "usage limit: in force until 2026-10-13 07:50:00 UTC".to_string(),
+        "claude usage limit: in force until 2026-10-13 07:50:00 UTC".to_string(),
         "/server".to_string(),
     )];
     assert_eq!(holds(&html), held);
@@ -369,7 +369,7 @@ async fn a_usage_limit_in_force_is_a_hold_on_every_page_linking_to_the_server_pa
         facts.get(2),
         Some(&ServerFact {
             label: "Usage limit".into(),
-            value: "in force until 2026-10-13 07:50:00 UTC".into(),
+            value: "claude: in force until 2026-10-13 07:50:00 UTC".into(),
             status: Some(StatusShown {
                 tone: "base-content/60".into(),
                 reads_as: "paused".into(),

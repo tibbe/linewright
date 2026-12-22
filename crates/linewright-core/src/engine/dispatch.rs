@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::domain::{ItemKind, Login, Number, Openness, Timestamp};
+use crate::harness::HarnessKind;
 use crate::pipeline::{Entry, Overlap, Pipeline, Trigger};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
@@ -25,11 +26,15 @@ pub struct ItemObserved {
     pub author: Login,
 }
 
-/// A hold, ranked as the variants are listed.
+/// A hold, ranked as the variants are listed, the usage limits by their
+/// harnesses' names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hold {
     Drain,
+    /// The usage limit of `harness`, which holds only the runs whose next
+    /// session is on it.
     UsageLimit {
+        harness: HarnessKind,
         resets_at: Option<Timestamp>,
     },
     Environment,
@@ -43,6 +48,23 @@ impl Hold {
     pub fn holds_going_on(self) -> bool {
         !matches!(self, Hold::Files)
     }
+
+    /// Whether it holds a run whose next step is `next`.
+    pub fn applies(self, next: Next) -> bool {
+        match self {
+            Hold::UsageLimit { harness, .. } => next == Next::Session(harness),
+            Hold::Drain | Hold::Environment | Hold::Files => true,
+        }
+    }
+}
+
+/// What a run's next step is, as far as the holds go: a session, which
+/// starts or goes on, on a harness, or a step that starts no session, such
+/// as a wait, the run's end or outputs to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Session(HarnessKind),
+    NoSession,
 }
 
 /// A schedule of the pipeline: the entry of `on`, from 1, with its cron
@@ -57,11 +79,12 @@ pub struct ScheduleKey {
 pub type LastTimes = BTreeMap<ScheduleKey, Timestamp>;
 
 /// A run that is about to go on: at a wait that ended, or failed and asked
-/// to resume, since `at`.
+/// to resume, since `at`, to `next`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ready {
     pub run: RunId,
     pub at: Timestamp,
+    pub next: Next,
 }
 
 /// What a dispatch decides from.
@@ -84,6 +107,9 @@ pub struct Dispatching<'a> {
     pub observed: &'a Observed,
     /// The holds in force.
     pub holds: &'a [Hold],
+    /// What a run of each entry of `on`, from 1, does first. A run of an
+    /// entry it lacks starts no session first.
+    pub first_steps: &'a BTreeMap<NonZeroU32, Next>,
     /// The label that `require-label` names.
     pub require_label: Option<&'a str>,
     pub max_runs: usize,
@@ -111,7 +137,7 @@ pub struct Dispatched {
 /// Why a run that a person asked to resume does not go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldBack {
-    /// The first hold in force, by rank, that keeps a run from going on.
+    /// The first hold in force, by rank, that keeps the run from going on.
     Hold(Hold),
     /// `max-runs` runs work.
     Queued,
@@ -127,11 +153,12 @@ pub struct Start {
     pub pull: Option<Number>,
 }
 
-/// An event that waits, and why.
+/// An event that waits, and why, with what its run would do first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waits {
     pub event: Event,
     pub why: Why,
+    pub next: Next,
 }
 
 /// Why an event waits: the first of these, in the order listed.
@@ -143,7 +170,7 @@ pub enum Why {
     Turn(Holder),
     /// These open issues block its item.
     Blocked(Vec<Number>),
-    /// The first hold in force, by rank.
+    /// The first hold in force, by rank, that holds its run.
     Hold(Hold),
     /// `max-runs` runs work.
     Queued,
@@ -215,8 +242,8 @@ pub fn holder(runs: &[RunState], run: RunId, held: &[Number]) -> Option<(RunId, 
 /// What happens to the runs and events of `input`.
 pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
     let mut out = Dispatched::default();
-    let hold_start = first_hold(input.holds.iter().copied());
-    let hold_going_on = first_hold(input.holds.iter().copied().filter(|h| h.holds_going_on()));
+    let hold_start = |next| first_hold(input.holds, next, false);
+    let hold_going_on = |next| first_hold(input.holds, next, true);
 
     let mut counted: Vec<Counted> = input
         .runs
@@ -246,7 +273,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
                     .flatten()
                     .any(|n| c.holds(n))
         });
-        let held_back = match hold_going_on {
+        let held_back = match hold_going_on(ready.next) {
             Some(hold) => Some(HeldBack::Hold(hold)),
             None => (working >= input.max_runs).then_some(HeldBack::Queued),
         };
@@ -276,6 +303,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             .map(|event| Waits {
                 event,
                 why: Why::Hold(Hold::Files),
+                next: Next::NoSession,
             })
             .collect();
         return out;
@@ -298,6 +326,11 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
                 .iter()
                 .find(|c| c.holding() && c.item.is_none() && c.entry == entry),
         };
+        let next = input
+            .first_steps
+            .get(&entry)
+            .copied()
+            .unwrap_or(Next::NoSession);
         let waits_for = |id| match item {
             Some(_) => Why::Held(id),
             None => Why::Turn(id),
@@ -315,13 +348,13 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             }
             Some(_) | None => None,
         }
-        .or_else(|| hold_start.map(Why::Hold))
+        .or_else(|| hold_start(next).map(Why::Hold))
         .or_else(|| {
             let working = counted.iter().filter(|c| c.working()).count();
             (working >= input.max_runs).then_some(Why::Queued)
         });
         if let Some(why) = held.or(kept) {
-            out.wait.push(Waits { event, why });
+            out.wait.push(Waits { event, why, next });
             continue;
         }
         let (number, pull) = match item {
@@ -348,8 +381,15 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
     out
 }
 
-fn first_hold(holds: impl Iterator<Item = Hold>) -> Option<Hold> {
-    holds.min()
+/// The first by rank of `holds` that holds a run whose next step is `next`:
+/// from going on after a wait, a resume or a restart where `going_on`, and
+/// from starting otherwise.
+pub fn first_hold(holds: &[Hold], next: Next, going_on: bool) -> Option<Hold> {
+    holds
+        .iter()
+        .copied()
+        .filter(|hold| (!going_on || hold.holds_going_on()) && hold.applies(next))
+        .min()
 }
 
 /// The entry of `pipeline`'s `on` that `event` starts a run of, with its item, or

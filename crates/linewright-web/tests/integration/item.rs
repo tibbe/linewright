@@ -483,6 +483,7 @@ pub(super) async fn with_waits(usage_limit: Hold) -> Pages {
         item: Some(linewright_core::domain::Number(1)),
         at: at("2026-10-01T11:30:00Z"),
         why,
+        next: linewright_core::engine::Next::Session(linewright_core::harness::HarnessKind::Claude),
     };
     let number = linewright_core::domain::Number;
     publish_items(
@@ -508,6 +509,7 @@ pub(super) async fn with_waits(usage_limit: Hold) -> Pages {
 #[test_log::test(tokio::test)]
 async fn waiting_for_is_a_table_of_a_row_for_each_thing_in_the_order_of_the_waits() {
     let pages = with_waits(Hold::UsageLimit {
+        harness: linewright_core::harness::HarnessKind::Claude,
         resets_at: Some(at("2026-10-01T13:00:00Z")),
     })
     .await;
@@ -522,7 +524,7 @@ async fn waiting_for_is_a_table_of_a_row_for_each_thing_in_the_order_of_the_wait
             row("Fix the build #2", "the issue is closed"),
             row("#3", "the issue is closed"),
             row("The drain", "`serve` restarts"),
-            row("The usage limit", "2026-10-01 13:00:00 UTC"),
+            row("The claude usage limit", "2026-10-01 13:00:00 UTC"),
             row("The environment", "the environment is built"),
             row(
                 "The repository's files",
@@ -564,15 +566,19 @@ async fn waiting_for_is_a_table_of_a_row_for_each_thing_in_the_order_of_the_wait
 /// an item that waits for nothing has no Waiting for.
 #[test_log::test(tokio::test)]
 async fn the_usage_limit_without_a_reset_time_waits_until_no_session_waits_for_it() {
-    let pages = with_waits(Hold::UsageLimit { resets_at: None }).await;
+    let pages = with_waits(Hold::UsageLimit {
+        harness: linewright_core::harness::HarnessKind::Claude,
+        resets_at: None,
+    })
+    .await;
     let waiting_for_nothing = with_the_thing(view()).await;
 
     let html = pages.page("/items/1").await;
     let nothing = waiting_for_nothing.page("/items/1").await;
 
     assert!(waits_shown(&html).contains(&[
-        "The usage limit".to_string(),
-        "no session waits for the usage limit".to_string()
+        "The claude usage limit".to_string(),
+        "no session waits for the claude usage limit".to_string()
     ]));
     assert_eq!(select(&nothing, "#waiting-for"), [] as [ElementRef<'_>; 0]);
     assert_eq!(

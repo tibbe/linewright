@@ -184,6 +184,7 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
     assert_eq!(bill.get("waiting_for"), None);
 
     let waits = super::super::item::with_waits(linewright_core::engine::Hold::UsageLimit {
+        harness: linewright_core::harness::HarnessKind::Claude,
         resets_at: None,
     })
     .await;
@@ -203,8 +204,8 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
             { "thing": { "kind": "issue", "number": 3 }, "until": "the issue is closed" },
             { "thing": { "kind": "named", "name": "The drain" }, "until": "`serve` restarts" },
             {
-                "thing": { "kind": "named", "name": "The usage limit" },
-                "until": "no session waits for the usage limit"
+                "thing": { "kind": "named", "name": "The claude usage limit" },
+                "until": "no session waits for the claude usage limit"
             },
             {
                 "thing": { "kind": "named", "name": "The environment" },
@@ -223,6 +224,7 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
     assert_eq!(waiting["status"]["form"], "status", "{waiting}");
 
     let reset = super::super::item::with_waits(linewright_core::engine::Hold::UsageLimit {
+        harness: linewright_core::harness::HarnessKind::Claude,
         resets_at: Some(at("2026-10-01T13:00:00Z")),
     })
     .await;
@@ -234,7 +236,7 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
     assert_eq!(
         with_a_reset["waiting_for"][4],
         json!({
-            "thing": { "kind": "named", "name": "The usage limit" },
+            "thing": { "kind": "named", "name": "The claude usage limit" },
             "until": "2026-10-01 13:00:00 UTC"
         })
     );

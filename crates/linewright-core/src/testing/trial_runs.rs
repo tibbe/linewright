@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::session::Cancellation;
 use crate::testing::{FakeClock, write_files};
 use crate::trial::{Configuration, Under};
-use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
+use crate::usage_limit::{UsageLimitWaits, UsageLimitsHeld};
 
 /// What the benchmark runner runs a trial or a scorer under: a cancellation
 /// that nothing else holds, and sessions whose waits for the usage limit
@@ -19,7 +19,7 @@ pub fn under_reporting(clock: Arc<FakeClock>) -> (Under, Held) {
         let held = held.clone();
         async move {
             while watched.changed().await.is_ok() {
-                let now = *watched.borrow_and_update();
+                let now = watched.borrow_and_update().clone();
                 held.0.send_modify(|values| values.push(now));
             }
         }
@@ -32,18 +32,18 @@ pub fn under_reporting(clock: Arc<FakeClock>) -> (Under, Held) {
     (under, held)
 }
 
-/// The values a usage limit's hold took, in order.
+/// The values the usage limits' holds took, in order.
 #[derive(Clone, Debug, Default)]
-pub struct Held(Arc<tokio::sync::watch::Sender<Vec<Option<UsageLimitHeld>>>>);
+pub struct Held(Arc<tokio::sync::watch::Sender<Vec<UsageLimitsHeld>>>);
 
 impl Held {
     /// The values so far.
-    pub fn values(&self) -> Vec<Option<UsageLimitHeld>> {
+    pub fn values(&self) -> Vec<UsageLimitsHeld> {
         self.0.borrow().clone()
     }
 
     /// Returns once the values so far are `done`.
-    pub async fn until(&self, done: impl FnMut(&Vec<Option<UsageLimitHeld>>) -> bool) {
+    pub async fn until(&self, done: impl FnMut(&Vec<UsageLimitsHeld>) -> bool) {
         self.0
             .subscribe()
             .wait_for(done)

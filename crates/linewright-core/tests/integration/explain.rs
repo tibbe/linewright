@@ -9,8 +9,9 @@ use linewright_core::board::{
 use linewright_core::domain::{
     IssueCloseReason, Login, Mergeability, Number, PullState, UndoneCloses,
 };
-use linewright_core::engine::{Hold, Holder, Why};
+use linewright_core::engine::{Hold, Holder, Next, Why};
 use linewright_core::explain::{Explanation, explain, render};
+use linewright_core::harness::HarnessKind;
 use linewright_core::repo_files::FileError;
 use linewright_core::runs::{
     AfterFailing, Outcome, Output, Recorded, RunId, StageVisit, StageVisits, State, VisitKind,
@@ -408,12 +409,15 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_a_line() {
 )]
 #[case::the_drain(Why::Hold(Hold::Drain), "the drain, until `serve` restarts")]
 #[case::the_usage_limit_with_a_reset_time(
-    Why::Hold(Hold::UsageLimit { resets_at: Some(at("2026-10-01T14:30:00Z")) }),
-    "the usage limit, until 2026-10-01 14:30:00 UTC"
+    Why::Hold(Hold::UsageLimit {
+        harness: HarnessKind::Claude,
+        resets_at: Some(at("2026-10-01T14:30:00Z")),
+    }),
+    "the claude usage limit, until 2026-10-01 14:30:00 UTC"
 )]
 #[case::the_usage_limit_with_no_reset_time(
-    Why::Hold(Hold::UsageLimit { resets_at: None }),
-    "the usage limit, until no session waits for it"
+    Why::Hold(Hold::UsageLimit { harness: HarnessKind::Claude, resets_at: None }),
+    "the claude usage limit, until no session waits for it"
 )]
 #[case::the_environment(Why::Hold(Hold::Environment), "the environment, until it is built")]
 #[case::the_files(
@@ -431,6 +435,7 @@ fn each_thing_it_waits_for_is_a_line(#[case] why: Why, #[case] line: &str) {
         item: Some(Number(42)),
         at: at("2026-10-01T11:30:00Z"),
         why,
+        next: Next::Session(HarnessKind::Claude),
     };
     let view = view_of(vec![read.clone()], vec![waiting]);
 

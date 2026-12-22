@@ -10,11 +10,13 @@ use tokio::task::{Id, JoinError, JoinSet};
 use tracing::{error, info, warn};
 
 use super::plan::{Gate, Step, plan};
+use crate::benchmarks::TrialState;
 use crate::benchmarks::{
     BenchmarkRunId, BenchmarkRunRecord, BenchmarkRunState, BenchmarkRuns, ConfigurationId,
     ScoreFigures, Shown, TaskId, TrialChange, TrialFigures, TrialRef,
 };
 use crate::clock::Clock;
+use crate::engine::Next;
 use crate::factory::FactoryConfig;
 use crate::harness::Harnesses;
 use crate::pipeline::FilesRead;
@@ -96,6 +98,18 @@ pub struct BenchmarkRunsRunner {
     /// start.
     stopping: bool,
     shown: BTreeMap<BenchmarkRunId, Shown>,
+    /// What each step that was to start does first, once worked out.
+    first_steps: HashMap<FirstStepOf, Next>,
+}
+
+/// What a step's first session depends on: its trial's task and
+/// configuration in its benchmark run, and whether it is the scorer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct FirstStepOf {
+    benchmark_run: BenchmarkRunId,
+    task: TaskId,
+    configuration: ConfigurationId,
+    scorer: bool,
 }
 
 impl BenchmarkRunsRunner {
@@ -128,15 +142,17 @@ impl BenchmarkRunsRunner {
             taken_back: false,
             stopping: false,
             shown: BTreeMap::new(),
+            first_steps: HashMap::new(),
         }
     }
 
-    /// Starts what the plan says of the open benchmark runs once `gate` is
-    /// open, and cancels the steps of the benchmark runs
+    /// Starts what the plan says of the open benchmark runs, each step once
+    /// `gate` is open for what it does first, and cancels the steps of the
+    /// benchmark runs
     /// cancelled. The first tick first takes back the trials a stop left in
     /// flight, and each records the changes earlier ones could not. What
     /// fails is logged, for the next tick to try again.
-    pub async fn tick(&mut self, gate: Gate) {
+    pub async fn tick(&mut self, gate: impl Fn(Next) -> Gate) {
         if self.stopping {
             return;
         }
@@ -173,7 +189,10 @@ impl BenchmarkRunsRunner {
                 step.cancel.cancel();
             }
         }
-        let planned = plan(&open, self.in_flight.len(), self.max_trials, gate);
+        let first_steps = self.first_steps(&open).await;
+        let planned = plan(&open, self.in_flight.len(), self.max_trials, |step| {
+            gate(first_steps.get(&step).copied().unwrap_or(Next::NoSession))
+        });
         for (id, shown) in &planned.shown {
             if *shown == Shown::Ended
                 && let Err(e) = self
@@ -197,6 +216,47 @@ impl BenchmarkRunsRunner {
                 self.start(step, record).await;
             }
         }
+    }
+
+    /// What each step of `open` that is to start does first: a scorer of
+    /// each trial that ran, and each pending trial. A step whose task, files
+    /// or configuration cannot be read now, which fails as it starts, starts
+    /// no session; it is worked out again at the next tick.
+    async fn first_steps(&mut self, open: &[BenchmarkRunRecord]) -> HashMap<Step, Next> {
+        let mut first_steps = HashMap::new();
+        for record in open {
+            for (key, state) in &record.trials {
+                let trial = TrialRef {
+                    benchmark_run: record.id,
+                    key: *key,
+                };
+                let step = match state {
+                    TrialState::Pending => Step::Trial(trial),
+                    TrialState::Ran { .. } => Step::Scorer(trial),
+                    TrialState::Running | TrialState::Scoring { .. } | TrialState::Ended(_) => {
+                        continue;
+                    }
+                };
+                let Some(at) = StepAt::of(record, trial) else {
+                    continue;
+                };
+                let of = FirstStepOf {
+                    benchmark_run: record.id,
+                    task: at.task,
+                    configuration: at.configuration,
+                    scorer: matches!(step, Step::Scorer(_)),
+                };
+                let next = match self.first_steps.get(&of) {
+                    Some(next) => Some(*next),
+                    None => self.context.first(&at, of.scorer).await,
+                };
+                if let Some(next) = next {
+                    self.first_steps.insert(of, next);
+                }
+                first_steps.insert(step, next.unwrap_or(Next::NoSession));
+            }
+        }
+        first_steps
     }
 
     /// Records that `step` of `record` starts, and starts it.
@@ -465,6 +525,30 @@ impl StepContext {
             under,
         )
         .await
+    }
+
+    /// What `at`'s scorer, where `scorer`, or else its trial, does first,
+    /// `None` where its task, files or configuration cannot be read now.
+    async fn first(&self, at: &StepAt, scorer: bool) -> Option<Next> {
+        let task = self.task(at).await.ok()?;
+        if scorer {
+            return scorer::first_session(&task, &self.config).await;
+        }
+        let pipeline = self.pipeline(at.trial.benchmark_run).await.ok()?;
+        let configuration = if at.configuration == ConfigurationId::AS_IS {
+            None
+        } else {
+            let dir = self
+                .benchmark_runs
+                .configuration_dir(at.trial.benchmark_run, at.configuration);
+            Some(Configuration::read(&dir).ok()?)
+        };
+        Some(trial::first_session(
+            &task,
+            &self.config,
+            &pipeline,
+            configuration.as_ref(),
+        ))
     }
 
     /// The repository's files of the benchmark run `id`: those it kept, or,

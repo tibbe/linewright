@@ -5,6 +5,7 @@ use crate::domain::{
     Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
     SubIssueState, UndoneCloses, label,
 };
+use crate::harness::HarnessKind;
 use crate::holds::{Drain, Memory};
 use crate::status::{Polls, View};
 use crate::store::AnyItem;
@@ -133,9 +134,13 @@ pub fn unassigning_linewright(when: &str) -> IssueEvent {
 
 pub fn limited_until(resets_at: &str) -> Memory {
     Memory {
-        usage_limit: Some(UsageLimitHeld {
-            resets_at: Some(at(resets_at)),
-        }),
+        usage_limits: [(
+            HarnessKind::Claude,
+            UsageLimitHeld {
+                resets_at: Some(at(resets_at)),
+            },
+        )]
+        .into(),
         ..Memory::default()
     }
 }

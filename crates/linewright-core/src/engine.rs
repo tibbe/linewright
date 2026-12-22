@@ -14,12 +14,12 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub use advance::{
-    Advance, Happened, Kept, Mismatch, Moved, Stood, Waited, advance, at_restart, come_to, waited,
-    waits_for,
+    Advance, Happened, Kept, Mismatch, Moved, Stood, Waited, advance, at_restart, come_to,
+    entry_stage, next_stage, waited, waits_for,
 };
 pub use dispatch::{
-    Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,
-    Start, Waits, Why, dispatch, first_entry, holder,
+    Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Next, Ready,
+    ScheduleKey, Start, Waits, Why, dispatch, first_entry, first_hold, holder,
 };
 pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};

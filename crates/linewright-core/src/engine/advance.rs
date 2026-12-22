@@ -89,6 +89,52 @@ pub struct Mismatch {
     what: String,
 }
 
+/// The agent stage of `pipeline` where `run` next has a session after
+/// `happened` at `now`: `None` where its next step starts no session, being a
+/// wait, its end or the outputs of an agent stage's result to make, or where
+/// `happened` does not fit where it is.
+pub fn next_stage(
+    run: &RunState,
+    pipeline: &Pipeline,
+    happened: Happened,
+    now: Timestamp,
+) -> Option<StageName> {
+    let mut run = run.clone();
+    let mut step = advance(&run, pipeline, happened, now).ok()?;
+    loop {
+        match step {
+            Advance::Work { position, .. } => return Some(position.stage),
+            Advance::Make { after } => {
+                if let After::Outcome { position, .. } = &after
+                    && matches!(pipeline.stage(&position.stage), Some(Stage::Agent(_)))
+                {
+                    return None;
+                }
+                run.at = At::Acting(after);
+                run.failed = false;
+                step = advance(&run, pipeline, Happened::OutputsMade, now).ok()?;
+            }
+            Advance::Wait { .. }
+            | Advance::Done { .. }
+            | Advance::Fail(_)
+            | Advance::Cancelled
+            | Advance::Discard => return None,
+        }
+    }
+}
+
+/// The agent stage of `pipeline` where a run of its entry `entry` of `on`,
+/// from 1, first has a session: `None` where it first comes to a wait, or
+/// `pipeline` has no such entry.
+pub fn entry_stage(pipeline: &Pipeline, entry: std::num::NonZeroU32) -> Option<StageName> {
+    let then = pipeline
+        .on()
+        .get(usize::try_from(entry.get() - 1).ok()?)?
+        .then();
+    let stage = pipeline.entering(then)?.stage();
+    matches!(pipeline.stage(stage), Some(Stage::Agent(_))).then(|| stage.clone())
+}
+
 /// The next step of `run`, by its pipeline, after `happened` at `now`.
 ///
 /// # Errors

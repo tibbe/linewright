@@ -23,7 +23,7 @@ use crate::domain::{
     CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, ReviewDecision,
     Timestamp, label,
 };
-use crate::engine::{Hold, Why};
+use crate::engine::{Hold, Next, Why};
 use crate::runs::{Output, Recorded, RunId, StageVisit, State};
 
 /// A status of an item, each a column of the board, in the board's order,
@@ -75,7 +75,7 @@ pub struct Work {
     pub holds: Vec<Hold>,
     /// Each failed run that a person resumed and that waits to go on, with
     /// what holds it back, as the dispatch last decided.
-    pub held_back: BTreeMap<RunId, Held>,
+    pub held_back: BTreeMap<RunId, HeldBackRun>,
     pub linewright: Login,
     pub default_branch: String,
     /// The label that `require-label` names.
@@ -84,13 +84,22 @@ pub struct Work {
     pub done_window: TimeDelta,
 }
 
-/// An event that waits to start a run, and why.
+/// An event that waits to start a run, and why, with what its run would do
+/// first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     /// `None` for an event without an item.
     pub item: Option<Number>,
     pub at: Timestamp,
     pub why: Why,
+    pub next: Next,
+}
+
+/// What holds back a resumed run, with what it does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldBackRun {
+    pub held: Held,
+    pub next: Next,
 }
 
 /// The board, its lanes in the board's order.
@@ -932,9 +941,13 @@ fn standing(
             None
         }
     });
-    let held_back = runs
-        .iter()
-        .find_map(|run| known.work.held_back.get(&run.id).copied());
+    let held_back = runs.iter().find_map(|run| {
+        known
+            .work
+            .held_back
+            .get(&run.id)
+            .map(|held_back| held_back.held)
+    });
     let labeled = on
         .iter()
         .filter_map(|&n| known.item(n))

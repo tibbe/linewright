@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use linewright_core::board::{IssueSeen, ItemSeen, SubIssueSeen};
 use linewright_core::domain::Number;
 use linewright_core::environment::shown::{BuiltShown, EnvironmentShown};
+use linewright_core::harness::HarnessKind;
 use linewright_core::holds::Memory;
 use linewright_core::repo_files::FileError;
 use linewright_core::runs::{
@@ -145,7 +146,7 @@ fn unusable(path: &str, error: &str) -> FileError {
 fn with_unusable_files() -> View {
     View {
         memory: Memory {
-            usage_limit: limited_until("2026-10-01T14:30:00Z").usage_limit,
+            usage_limits: limited_until("2026-10-01T14:30:00Z").usage_limits,
             ..draining_since("2026-10-01T12:00:20Z")
         },
         unusable: vec![
@@ -170,7 +171,7 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_shown_with_its_error_af
     assert_eq!(
         lines[3..],
         [
-            "usage limit: in force until 2026-10-01 14:30:00 UTC",
+            "claude usage limit: in force until 2026-10-01 14:30:00 UTC",
             "repository file Linewright cannot use: `.linewright/automations/weekly.md`: \
              not one of Linewright's files",
             "repository file Linewright cannot use: `.linewright/config.yaml`: the setting \
@@ -294,7 +295,7 @@ fn a_drain_with_a_deadline_shows_it_in_text_and_json() {
 fn a_usage_limit_in_force_with_no_reset_time_is_shown_without_one() {
     let view = View {
         memory: Memory {
-            usage_limit: Some(UsageLimitHeld { resets_at: None }),
+            usage_limits: [(HarnessKind::Claude, UsageLimitHeld { resets_at: None })].into(),
             ..Memory::default()
         },
         ..view()
@@ -304,7 +305,30 @@ fn a_usage_limit_in_force_with_no_reset_time_is_shown_without_one() {
 
     assert_eq!(
         lines[3..],
-        ["usage limit: in force", "working runs: 0 of 4"]
+        ["claude usage limit: in force", "working runs: 0 of 4"]
+    );
+}
+
+#[test_log::test]
+fn each_harness_held_is_in_the_json_with_its_reset_time() {
+    let view = View {
+        memory: limited_until("2026-10-01T14:30:00Z"),
+        ..view()
+    };
+    let answer = answer(StatusSources {
+        serving: &serving(),
+        webhooks: None,
+        polling: None,
+        view: Some(&view),
+        environment: None,
+        trials: TrialsInFlight::default(),
+        drain_deadline: None,
+        working_runs: 0,
+    });
+
+    assert_eq!(
+        serde_json::to_value(&answer).unwrap()["linewright"]["usage_limits"],
+        serde_json::json!([{"harness": "claude", "resets_at": "2026-10-01T14:30:00Z"}])
     );
 }
 
@@ -464,7 +488,7 @@ fn the_runs_in_flight_and_the_items_that_need_a_person_are_in_the_json_and_read_
 fn on_a_terminal_a_line_that_shows_a_problem_is_red_and_one_that_shows_a_hold_yellow() {
     let view = View {
         memory: Memory {
-            usage_limit: limited_until("2026-10-01T14:30:00Z").usage_limit,
+            usage_limits: limited_until("2026-10-01T14:30:00Z").usage_limits,
             ..draining_since("2026-10-01T12:00:20Z")
         },
         unusable: vec![unusable(".linewright/config.yaml", "it is not YAML")],
@@ -501,7 +525,7 @@ fn on_a_terminal_a_line_that_shows_a_problem_is_red_and_one_that_shows_a_hold_ye
             "last poll: 2026-10-01 12:00:00 UTC",
             "next poll: 2026-10-01 12:01:00 UTC",
             "\x1b[31mpolls failed: 1 at 2026-10-01 11:59:00 UTC: GitHub is down\x1b[0m",
-            "\x1b[33musage limit: in force until 2026-10-01 14:30:00 UTC\x1b[0m",
+            "\x1b[33mclaude usage limit: in force until 2026-10-01 14:30:00 UTC\x1b[0m",
             "\x1b[31mrepository file Linewright cannot use: `.linewright/config.yaml`: it is not \
              YAML\x1b[0m",
             "\x1b[33mdrain: under way since 2026-10-01 12:00:20 UTC\x1b[0m",

@@ -8,15 +8,15 @@ use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
 use linewright_core::fake_claude::scenario;
 use linewright_core::harness::{
-    GhReach, Harness, HarnessSettings, Purpose, Reported, Reporter, SessionError, SessionRef,
-    SessionSpec, Turn,
+    GhReach, Harness, HarnessKind, HarnessSettings, Purpose, Reported, Reporter, SessionError,
+    SessionRef, SessionSpec, Turn,
 };
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::*;
 use linewright_core::transcript::{self, Course, End, EntryAt, Prompt, Wait, WaitPlace, What};
 use linewright_core::trial::{Gate, Upstream};
-use linewright_core::usage_limit::{UsageLimitHeld, UsageLimitWaits};
+use linewright_core::usage_limit::{UsageLimitHeld, UsageLimitWaits, UsageLimitsHeld};
 use linewright_core::work_settings::Effort;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -87,7 +87,11 @@ async fn timed_out_once_said(
     said: &str,
 ) -> SessionError {
     let clock = Arc::new(FakeClock::new());
-    session.waits = UsageLimitWaits::default().session(clock.clone(), Duration::from_hours(1));
+    session.waits = UsageLimitWaits::default().session(
+        clock.clone(),
+        Duration::from_hours(1),
+        HarnessKind::Claude,
+    );
     let record = session.record.clone();
     let turn = tokio::spawn(async move { harness.start(&session).await });
     until_said(&record, said).await;
@@ -148,8 +152,11 @@ fn scorer_session(dir: &Path) -> SessionSpec {
         effort: Effort::Medium,
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
-        waits: UsageLimitWaits::default()
-            .session(Arc::new(FakeClock::new()), Duration::from_secs(30)),
+        waits: UsageLimitWaits::default().session(
+            Arc::new(FakeClock::new()),
+            Duration::from_secs(30),
+            HarnessKind::Claude,
+        ),
         report: Reporter::new(|_| {}),
     }
 }
@@ -1659,15 +1666,24 @@ fn started_held(
     harness: ClaudeCode,
     dir: &Path,
 ) -> (
-    tokio::sync::watch::Receiver<Option<UsageLimitHeld>>,
+    tokio::sync::watch::Receiver<UsageLimitsHeld>,
     tokio::task::JoinHandle<Result<Turn, SessionError>>,
 ) {
     let waits = UsageLimitWaits::default();
     let held = waits.held();
     let mut session = scorer_session(dir);
-    session.waits = waits.session(Arc::new(FakeClock::new()), Duration::from_hours(1));
+    session.waits = waits.session(
+        Arc::new(FakeClock::new()),
+        Duration::from_hours(1),
+        HarnessKind::Claude,
+    );
     let turn = tokio::spawn(async move { harness.start(&session).await });
     (held, turn)
+}
+
+/// The hold of Claude Code's usage limit, as `held` gives it now.
+fn claude_held(held: &tokio::sync::watch::Receiver<UsageLimitsHeld>) -> Option<UsageLimitHeld> {
+    held.borrow().get(&HarnessKind::Claude).copied()
 }
 
 /// The one wait of `session`, which has ended.
@@ -1740,13 +1756,13 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
     let (mut held, turn) = started_held(harness, dir.path());
 
     until_said(dir.path(), "Reading.").await;
-    let before = *held.borrow();
+    let before = claude_held(&held);
     refuse.turn();
-    held.wait_for(Option::is_some).await.unwrap();
-    let during = *held.borrow();
+    held.wait_for(|limits| !limits.is_empty()).await.unwrap();
+    let during = claude_held(&held);
     lift.turn();
     until_said(dir.path(), "Carried on.").await;
-    let after = *held.borrow();
+    let after = claude_held(&held);
     finish.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
@@ -1775,11 +1791,11 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     let registry = UsageLimitWaits::default();
     let mut held = registry.held();
     let mut session = scorer_session(dir.path());
-    session.waits = registry.session(clock.clone(), Duration::from_secs(2));
+    session.waits = registry.session(clock.clone(), Duration::from_secs(2), HarnessKind::Claude);
     let deadline = session.waits.deadline().clone();
     let turn = tokio::spawn(async move { harness.start(&session).await });
 
-    held.wait_for(Option::is_some).await.unwrap();
+    held.wait_for(|limits| !limits.is_empty()).await.unwrap();
     clock.advance(chrono::TimeDelta::seconds(3));
     lift.turn();
 
@@ -1831,13 +1847,13 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
     );
     let (mut held, turn) = started_held(harness, dir.path());
 
-    held.wait_for(Option::is_some).await.unwrap();
-    let during = *held.borrow();
+    held.wait_for(|limits| !limits.is_empty()).await.unwrap();
+    let during = claude_held(&held);
     lift.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
     assert_eq!(during, Some(UsageLimitHeld { resets_at: None }));
-    assert_eq!(*held.borrow(), None);
+    assert_eq!(claude_held(&held), None);
     assert_eq!(the_ended_wait(&transcript_of(dir.path())).until, None);
 }
 

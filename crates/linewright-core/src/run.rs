@@ -2149,6 +2149,48 @@ fn texts(reasons: &NonEmpty<Reason>) -> NonEmpty<String> {
     reasons.map(ToString::to_string)
 }
 
+/// What a run of `files` under `shell`, its sessions given the operator's
+/// `operator_env`, does next where it next has a session at `stage`, if
+/// anywhere, as [`next_session_at`] says.
+pub(crate) fn next_at(
+    shell: &Shell,
+    files: &Files,
+    operator_env: &OperatorEnv,
+    stage: Option<&StageName>,
+) -> engine::Next {
+    let configuration = shell
+        .trial
+        .as_ref()
+        .and_then(|trial| trial.configuration.as_ref());
+    next_session_at(&shell.work, files, operator_env, configuration, stage)
+}
+
+/// What a run of `files`, its sessions given the operator's `operator_env`
+/// and resolved by `work` under the trial's `configuration` where one is
+/// given, does next where it next has a session at `stage`, if anywhere: a
+/// session on the harness of the model its worker resolves to. A stage that
+/// is no agent stage, or whose settings do not resolve, so that its session
+/// fails as it starts, starts none.
+pub(crate) fn next_session_at(
+    work: &SessionWork,
+    files: &Files,
+    operator_env: &OperatorEnv,
+    configuration: Option<&Partial>,
+    stage: Option<&StageName>,
+) -> engine::Next {
+    let resolved = stage
+        .and_then(|stage| agent(files, stage))
+        .and_then(|stage| files.pipeline().workers().get(stage.worker()))
+        .and_then(|worker| {
+            work.for_worker(worker, files.settings(), operator_env, configuration)
+                .ok()
+        });
+    match resolved {
+        Some(resolved) => engine::Next::Session(resolved.model.value.harness()),
+        None => engine::Next::NoSession,
+    }
+}
+
 /// The agent stage `name` of the pipeline of `files`, at any depth.
 fn agent<'a>(files: &'a Files, name: &StageName) -> Option<&'a AgentStage> {
     match files.pipeline().stage(name) {

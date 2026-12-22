@@ -343,6 +343,7 @@ async fn a_waiting_benchmark_runs_heading_and_facts_say_what_it_waits_for() {
         &pages,
         linewright_core::benchmarks::Shown::Waiting(linewright_core::benchmarks::WaitingFor::Hold(
             linewright_core::holds::BenchmarkRunHold::UsageLimit {
+                harness: linewright_core::harness::HarnessKind::Claude,
                 resets_at: Some("2026-11-17T14:30:00Z".parse().unwrap()),
             },
         )),
@@ -351,7 +352,7 @@ async fn a_waiting_benchmark_runs_heading_and_facts_say_what_it_waits_for() {
     .await;
     assert_eq!(
         benchmark_run_facts(&limited).last().unwrap().1,
-        "the usage limit, until 2026-11-17 14:30:00 UTC"
+        "the claude usage limit, until 2026-11-17 14:30:00 UTC"
     );
 }
 

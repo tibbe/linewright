@@ -26,8 +26,7 @@ use linewright_core::domain::{Repo, Timestamp};
 use linewright_core::environment::shown::{Attention, EnvironmentShown};
 use linewright_core::phrase::{Phrase, Status};
 use linewright_core::repo_files::FileError;
-use linewright_core::status::{self, DrainShown, FailedPolls, Linewright};
-use linewright_core::usage_limit::UsageLimitHeld;
+use linewright_core::status::{self, DrainShown, FailedPolls, Linewright, UsageLimitShown};
 
 /// The screen of the navigation that an area starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,9 +407,7 @@ impl Account {
 
 /// A hold on Linewright's work, shown on every page while it lasts.
 pub(super) enum Hold {
-    UsageLimit {
-        resets_at: Option<Timestamp>,
-    },
+    UsageLimit(UsageLimitShown),
     Drain(DrainShown),
     /// A webhook delivery refused, with none accepted since.
     WebhooksRefused {
@@ -427,14 +424,15 @@ pub(super) enum Hold {
 
 impl Hold {
     /// The notices of `linewright`: the holds first, in their rank (a drain,
-    /// the usage limit, no environment yet), then the problems (the files
-    /// Linewright cannot use, a refused webhook delivery, failed polls and a
-    /// failed latest build).
+    /// the usage limits by harness, no environment yet), then the problems
+    /// (the files Linewright cannot use, a refused webhook delivery, failed
+    /// polls and a failed latest build).
     pub(super) fn of(linewright: &Linewright) -> Vec<Hold> {
         let drain = linewright.drain.map(Hold::Drain);
-        let usage_limit = linewright
-            .usage_limit
-            .map(|UsageLimitHeld { resets_at }| Hold::UsageLimit { resets_at });
+        let usage_limits = linewright
+            .usage_limits
+            .iter()
+            .map(|limit| Hold::UsageLimit(*limit));
         let environment = linewright.environment.as_ref();
         let no_environment = environment
             .and_then(EnvironmentShown::missing)
@@ -451,9 +449,10 @@ impl Hold {
             .and_then(|received| received.refused_since_accepted())
             .map(|last_refused| Hold::WebhooksRefused { last_refused });
         let failed_polls = linewright.failed_polls.clone().map(Hold::PollsFailed);
-        [drain, usage_limit, no_environment]
+        drain
             .into_iter()
-            .flatten()
+            .chain(usage_limits)
+            .chain(no_environment)
             .chain(unusable)
             .chain([refused, failed_polls, failed_build].into_iter().flatten())
             .collect()
@@ -462,7 +461,7 @@ impl Hold {
     pub(super) fn phrase(&self) -> Phrase {
         match self {
             Hold::PollsFailed(failed) => status::polls_failed_since(failed),
-            Hold::UsageLimit { resets_at } => status::usage_limit(*resets_at),
+            Hold::UsageLimit(limit) => status::usage_limit(*limit),
             Hold::Drain(drain) => status::drain_under_way(*drain),
             Hold::WebhooksRefused { last_refused } => Phrase::from("webhook delivery refused: ")
                 .time(*last_refused)
@@ -481,7 +480,7 @@ impl Hold {
     /// Its status.
     pub(super) fn status(&self) -> Status {
         match self {
-            Hold::UsageLimit { .. } | Hold::Drain(_) => Status::Paused,
+            Hold::UsageLimit(_) | Hold::Drain(_) => Status::Paused,
             Hold::Environment(Attention::FirstBuilding(_)) => Status::InFlight,
             Hold::Environment(Attention::NoneYet) => Status::Paused,
             Hold::Environment(Attention::LatestFailed(_)) => Status::Failed,
@@ -495,7 +494,7 @@ impl Hold {
     pub(super) fn href(&self) -> String {
         match self {
             Hold::PollsFailed(_)
-            | Hold::UsageLimit { .. }
+            | Hold::UsageLimit(_)
             | Hold::Drain(_)
             | Hold::WebhooksRefused { .. }
             | Hold::UnusableFile(_)
@@ -695,7 +694,7 @@ mod tests {
             serving_since: at("2026-10-01T12:00:00Z"),
             polls: None,
             failed_polls: None,
-            usage_limit: None,
+            usage_limits: vec![],
             unusable_files: vec![],
             drain: None,
             environment: Some(environment),
@@ -789,7 +788,10 @@ mod tests {
                 last_at: at("2026-10-01T11:59:00Z"),
                 last_error: "GitHub is down".into(),
             }),
-            usage_limit: Some(UsageLimitHeld { resets_at: None }),
+            usage_limits: vec![UsageLimitShown {
+                harness: linewright_core::harness::HarnessKind::Claude,
+                resets_at: None,
+            }],
             unusable_files: vec![FileError {
                 path: ".linewright/pipeline.yaml".into(),
                 error: "`on` is not a list of entries".into(),
@@ -826,7 +828,7 @@ mod tests {
             notices(none_yet),
             [
                 "drain: under way since 2026-10-01 11:58:00 UTC -> /server",
-                "usage limit: in force -> /server",
+                "claude usage limit: in force -> /server",
                 "environment: none yet -> /server",
                 "repository file Linewright cannot use: `.linewright/pipeline.yaml`: `on` is not \
                  a list of entries -> /server",

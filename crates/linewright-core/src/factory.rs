@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,8 +26,8 @@ use crate::database::{Database, UpgradeSettings};
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, HeldBack, HeldRead, Hold, LastTimes, Position, Ready, Root,
-    RunState, Start, WaitRead, Waited,
+    self, After, At, Dispatching, Happened, HeldBack, HeldRead, Hold, LastTimes, Next, Position,
+    Ready, Root, RunState, Start, WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -56,7 +57,7 @@ use crate::store::json::EventJson;
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
 use crate::store::{RepoSettings, RequestFailed, SESSION_TOKEN_VARIABLE, Store};
-use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
+use crate::usage_limit::{UsageLimitWaits, UsageLimitsHeld};
 use crate::webhook::{Ci, Delivered, Pending};
 use crate::winding_up::WindingUp;
 use crate::work_settings::{Environments, ScorerSettings, SessionWork};
@@ -180,8 +181,8 @@ pub struct Factory {
     work: SessionWork,
     /// The trials and scorers of benchmark runs in flight.
     benchmark_runs: BenchmarkRunsRunner,
-    /// The usage limit's hold, as the sessions' waits make it.
-    usage_limit: tokio::sync::watch::Receiver<Option<UsageLimitHeld>>,
+    /// The usage limits' holds, as the sessions' waits make them.
+    usage_limit: tokio::sync::watch::Receiver<UsageLimitsHeld>,
     memory: Memory,
     ends: Ends,
     winding_up: WindingUp,
@@ -241,8 +242,9 @@ struct Resumed {
     state: RunState,
     begun: run::Begun,
     at: Timestamp,
-    /// Why the last dispatch held it back, `None` before any dispatch.
-    held_back: Option<HeldBack>,
+    /// Why the last dispatch held it back, and what it does next by then,
+    /// `None` before any dispatch.
+    held_back: Option<(HeldBack, Next)>,
 }
 
 /// What a run in flight goes on from, as the record keeps it.
@@ -883,8 +885,11 @@ impl Factory {
         if self.memory.drain.is_some() {
             holds.push(Hold::Drain);
         }
-        if let Some(UsageLimitHeld { resets_at }) = self.memory.usage_limit {
-            holds.push(Hold::UsageLimit { resets_at });
+        for (harness, held) in &self.memory.usage_limits {
+            holds.push(Hold::UsageLimit {
+                harness: *harness,
+                resets_at: held.resets_at,
+            });
         }
         if self.memory.awaits_environment {
             holds.push(Hold::Environment);
@@ -964,22 +969,24 @@ impl Factory {
                 item: waits.event.item,
                 at: waits.event.at,
                 why: waits.why.clone(),
+                next: waits.next,
             })
             .collect()
     }
 
     /// The resumed runs that the last dispatch held back, and what holds
     /// each back.
-    fn held_back(&self) -> BTreeMap<RunId, Held> {
+    fn held_back(&self) -> BTreeMap<RunId, board::HeldBackRun> {
         self.pipeline
             .resumes
             .iter()
             .filter_map(|(run, resumed)| {
-                let held = match resumed.held_back? {
+                let (held_back, next) = resumed.held_back?;
+                let held = match held_back {
                     HeldBack::Hold(hold) => Held::Paused(hold),
                     HeldBack::Queued => Held::Queued,
                 };
-                Some((*run, held))
+                Some((*run, board::HeldBackRun { held, next }))
             })
             .collect()
     }
@@ -1144,11 +1151,13 @@ impl Factory {
         ServeEnd::Stop
     }
 
-    /// Starts what the plan says of the benchmark runs, none while a drain or
-    /// the usage limit holds them.
+    /// Starts what the plan says of the benchmark runs, but for the steps
+    /// that a drain or a usage limit holds.
     async fn tick_benchmark_runs(&mut self) {
         let in_force = InForce::of(&self.memory);
-        self.benchmark_runs.tick(Gate::at(&in_force, false)).await;
+        self.benchmark_runs
+            .tick(|next| Gate::at(&in_force, false, next))
+            .await;
     }
 
     /// Takes a drain asked for into memory, once.
@@ -1358,20 +1367,30 @@ impl Factory {
         self.settle().await;
     }
 
-    /// Takes the usage limit's hold as the sessions' waits make it now.
+    /// Takes the usage limits' holds as the sessions' waits make them now.
     fn take_usage_limit(&mut self) {
-        let held = *self.usage_limit.borrow_and_update();
-        if held == self.memory.usage_limit {
+        let held = self.usage_limit.borrow_and_update().clone();
+        if held == self.memory.usage_limits {
             return;
         }
-        self.memory.usage_limit = held;
-        match held {
-            Some(UsageLimitHeld { resets_at }) => info!(
-                resets_at = resets_at.map(|at| at.to_rfc3339()),
-                "usage limit in force; no session starts while a session waits for it"
-            ),
-            None => info!("no session waits for the usage limit; sessions start again"),
+        for (harness, limit) in &held {
+            if self.memory.usage_limits.get(harness) != Some(limit) {
+                info!(
+                    %harness,
+                    resets_at = limit.resets_at.map(|at| at.to_rfc3339()),
+                    "usage limit in force; no session on its harness starts while a session waits for it"
+                );
+            }
         }
+        for harness in self.memory.usage_limits.keys() {
+            if !held.contains_key(harness) {
+                info!(
+                    %harness,
+                    "no session waits for the usage limit; sessions on its harness start again"
+                );
+            }
+        }
+        self.memory.usage_limits = held;
     }
 }
 
@@ -1472,13 +1491,38 @@ impl Pipelines {
         Ok(())
     }
 
+    /// What the run `state`, of `files` and the operator's `operator_env`,
+    /// does next after `happened` at `now`.
+    fn next_of(
+        &self,
+        state: &RunState,
+        files: &Files,
+        operator_env: &OperatorEnv,
+        happened: Happened,
+        now: Timestamp,
+    ) -> Next {
+        let stage = engine::next_stage(state, files.pipeline(), happened, now);
+        run::next_at(&self.shell, files, operator_env, stage.as_ref())
+    }
+
     /// Hands the events that are new or wait to the engine under `holds` at
     /// `now`, and does what it decides.
     async fn dispatch(&mut self, holds: &[Hold], now: Timestamp, reads: &WaitReads) -> Result<()> {
-        if !holds.iter().any(|hold| hold.holds_going_on()) {
-            for restart in std::mem::take(&mut self.restarts) {
-                self.spawn(restart);
-            }
+        let (held, go_on): (Vec<run::Begun>, Vec<run::Begun>) = std::mem::take(&mut self.restarts)
+            .into_iter()
+            .partition(|restart| {
+                let next = self.next_of(
+                    &restart.state,
+                    &restart.files,
+                    &restart.operator_env,
+                    Happened::Restarted,
+                    now,
+                );
+                engine::first_hold(holds, next, true).is_some()
+            });
+        self.restarts = held;
+        for restart in go_on {
+            self.spawn(restart);
         }
         for recorded in self.runs.in_flight().await? {
             if let Some(run) = self.in_flight.get_mut(&recorded.id) {
@@ -1500,16 +1544,47 @@ impl Pipelines {
             .iter()
             .filter_map(|(run, waiter)| {
                 let ended = waiter.ended.as_ref()?;
+                let state = self.in_flight.get(run)?;
                 Some(Ready {
                     run: *run,
                     at: ended.at,
+                    next: self.next_of(
+                        state,
+                        &waiter.parked.files,
+                        &waiter.parked.operator_env,
+                        Happened::WaitEnded(ended.outcome.clone()),
+                        now,
+                    ),
                 })
             })
             .chain(self.resumes.iter().map(|(run, resumed)| Ready {
                 run: *run,
                 at: resumed.at,
+                next: self.next_of(
+                    &resumed.state,
+                    &resumed.begun.files,
+                    &resumed.begun.operator_env,
+                    Happened::Resumed,
+                    now,
+                ),
             }))
             .collect();
+        let first_steps: BTreeMap<NonZeroU32, Next> =
+            files.as_ref().map_or_else(BTreeMap::new, |files| {
+                (1..=files.pipeline().on().len())
+                    .filter_map(|n| NonZeroU32::new(u32::try_from(n).ok()?))
+                    .map(|entry| {
+                        let stage = engine::entry_stage(files.pipeline(), entry);
+                        let next = run::next_at(
+                            &self.shell,
+                            files,
+                            &self.shell.operator_env,
+                            stage.as_ref(),
+                        );
+                        (entry, next)
+                    })
+                    .collect()
+            });
         let dispatched = engine::dispatch(&Dispatching {
             pipeline: files.as_ref().map(|files| files.pipeline()),
             new: &new,
@@ -1518,6 +1593,7 @@ impl Pipelines {
             ready: &ready,
             observed: &self.items,
             holds,
+            first_steps: &first_steps,
             require_label: self.require_label.as_deref(),
             max_runs: self.max_runs,
             schedules: &self.schedules,
@@ -1527,7 +1603,11 @@ impl Pipelines {
         self.waiting = dispatched.wait;
         let held_back: BTreeMap<RunId, HeldBack> = dispatched.held_back.into_iter().collect();
         for (id, resumed) in &mut self.resumes {
-            resumed.held_back = held_back.get(id).copied();
+            let next = ready
+                .iter()
+                .find(|ready| ready.run == *id)
+                .map_or(Next::NoSession, |ready| ready.next);
+            resumed.held_back = held_back.get(id).map(|why| (*why, next));
         }
         for id in dispatched.go_on {
             match self.resumes.remove(&id) {
@@ -1538,14 +1618,16 @@ impl Pipelines {
         if let Some(files) = files {
             let mut starts = dispatched.start.into_iter();
             while let Some(start) = starts.next() {
-                let event = start.event.clone();
+                let (event, entry) = (start.event.clone(), start.entry);
                 if let Err(error) = self.start(&files, start, now).await {
-                    let queued = |waits| engine::Waits {
+                    let queued = |waits, of| engine::Waits {
                         event: waits,
                         why: engine::Why::Queued,
+                        next: first_steps.get(&of).copied().unwrap_or(Next::NoSession),
                     };
-                    self.waiting.push(queued(event));
-                    self.waiting.extend(starts.map(|later| queued(later.event)));
+                    self.waiting.push(queued(event, entry));
+                    self.waiting
+                        .extend(starts.map(|later| queued(later.event, later.entry)));
                     self.waiting.sort_by_key(|waits| waits.event.at);
                     return Err(error);
                 }

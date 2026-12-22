@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use linewright_core::harness::{
-    GhReach, Harness, Purpose, Reporter, SessionRef, SessionSpec, UsageLimit,
+    GhReach, Harness, HarnessKind, Purpose, Reporter, SessionRef, SessionSpec, UsageLimit,
 };
 use linewright_core::session_env::Given;
 use linewright_core::testing::*;
@@ -44,6 +44,7 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
         waits: UsageLimitWaits::default().session(
             Arc::new(linewright_core::testing::FakeClock::new()),
             Duration::from_hours(1),
+            HarnessKind::Claude,
         ),
         report: Reporter::new(|_| {}),
     }

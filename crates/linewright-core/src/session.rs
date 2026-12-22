@@ -716,9 +716,11 @@ pub(crate) async fn open_session<'a, T>(
         .session(&record, settings)
         .await
         .map_err(infra)?;
-    let waits = sessions
-        .usage_limit
-        .session(sessions.clock.clone(), settings.session_timeout.value);
+    let waits = sessions.usage_limit.session(
+        sessions.clock.clone(),
+        settings.session_timeout.value,
+        settings.model.value.harness(),
+    );
     let opened = open_in(
         sessions,
         ctx,
@@ -800,6 +802,7 @@ pub(crate) async fn open_in_run<'a>(
     let waits = sessions.usage_limit.session(
         sessions.clock.clone(),
         settings.session_timeout.value.saturating_sub(counted),
+        settings.model.value.harness(),
     );
     let begun = Begun {
         record: record.clone(),

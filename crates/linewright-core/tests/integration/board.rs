@@ -6,15 +6,16 @@ use std::num::NonZeroU32;
 
 use linewright_core::actions::{Named, StatusStat, StatusValue, WaitRow, Waited};
 use linewright_core::board::{
-    self, Board, BoardItems, CardStatus, Column, Held, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
-    LaneHead, Placed, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work,
-    status_detail,
+    self, Board, BoardItems, CardStatus, Column, Held, HeldBackRun, IssueClosed, IssueSeen,
+    ItemFacts, ItemSeen, LaneHead, Placed, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor,
+    Waiting, Work, status_detail,
 };
 use linewright_core::domain::{
     Check, CheckState, IssueCloseReason, Login, Mergeability, Number, OpenChange, PullState,
     Requirement, ReviewDecision, Timestamp, UndoneCloses,
 };
-use linewright_core::engine::{Hold, Holder, Why};
+use linewright_core::engine::{Hold, Holder, Next, Why};
+use linewright_core::harness::HarnessKind;
 use linewright_core::runs::{
     AfterFailing, AtStart, Output, Recorded, RunId, StageVisit, StageVisits, StartedItem, State,
     VisitKind,
@@ -103,12 +104,22 @@ fn visit(stage: &str, started: &str, ended: Option<&str>, outputs: Vec<Output>) 
     }
 }
 
-/// An event on #`item` that has waited since 11:30, for `why`.
+/// An event on #`item` that has waited since 11:30, for `why`, whose run
+/// would start with a session on Claude Code.
 fn waits(item: u64, why: Why) -> Waiting {
     Waiting {
         item: Some(Number(item)),
         at: at("2026-10-01T11:30:00Z"),
         why,
+        next: Next::Session(HarnessKind::Claude),
+    }
+}
+
+/// The usage limit of Claude Code, until `resets_at` where one is known.
+fn claude_limit(resets_at: Option<Timestamp>) -> Hold {
+    Hold::UsageLimit {
+        harness: HarnessKind::Claude,
+        resets_at,
     }
 }
 
@@ -131,7 +142,7 @@ struct Scene {
     items: Vec<ItemSeen>,
     runs: Vec<Recorded>,
     waiting: Vec<Waiting>,
-    held_back: BTreeMap<RunId, Held>,
+    held_back: BTreeMap<RunId, HeldBackRun>,
 }
 
 impl Scene {
@@ -222,7 +233,7 @@ fn last_run_failed_with_an_event_waiting() -> Scene {
 }
 
 /// Issue #1, whose failed run 1 a person resumed at 11:20, and which the
-/// dispatch holds back as `held`.
+/// dispatch holds back as `held`, its next session on Claude Code.
 fn resumed_and_held_back(held: Held) -> Scene {
     let mut scene = Scene::of(
         vec![issue_with(|_| {})],
@@ -239,7 +250,13 @@ fn resumed_and_held_back(held: Held) -> Scene {
         )],
         vec![],
     );
-    scene.held_back = BTreeMap::from([(RunId::new(1).unwrap(), held)]);
+    scene.held_back = BTreeMap::from([(
+        RunId::new(1).unwrap(),
+        HeldBackRun {
+            held,
+            next: Next::Session(HarnessKind::Claude),
+        },
+    )]);
     scene
 }
 
@@ -2019,7 +2036,7 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
         )
     };
     let work = Work {
-        holds: vec![Hold::Drain, Hold::UsageLimit { resets_at: None }],
+        holds: vec![Hold::Drain, claude_limit(None)],
         ..scene.work()
     };
     let facts = board::item_facts(&work, &scene.runs, &scene.items[0], &[], at(NOW));
@@ -2034,7 +2051,7 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
             "run 3, until it ends or comes to a wait",
             "#7 and #8, until they are closed",
             "the drain, until `serve` restarts",
-            "the usage limit, until no session waits for it",
+            "the claude usage limit, until no session waits for it",
             "the environment, until it is built",
             "a place among the working runs, until fewer than `max-runs` runs work",
         ]
@@ -2096,14 +2113,12 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
             WaitFor::Queued,
             WaitFor::Hold(Hold::Files),
             WaitFor::Blocked(vec![Number(8), Number(7)]),
-            WaitFor::Hold(Hold::UsageLimit {
-                resets_at: Some(resets),
-            }),
+            WaitFor::Hold(claude_limit(Some(resets))),
             WaitFor::Hold(Hold::Environment),
             WaitFor::Run(RunId::new(3).unwrap()),
             WaitFor::Hold(Hold::Drain),
             WaitFor::Blocked(vec![Number(7)]),
-            WaitFor::Hold(Hold::UsageLimit { resets_at: None }),
+            WaitFor::Hold(claude_limit(None)),
         ],
         &items,
     );
@@ -2135,7 +2150,10 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
                 "the issue is closed".into()
             ),
             (named(Named::Drain), "`serve` restarts".into()),
-            (named(Named::UsageLimit), "2026-10-01 13:00:00 UTC".into()),
+            (
+                named(Named::UsageLimit(HarnessKind::Claude)),
+                "2026-10-01 13:00:00 UTC".into()
+            ),
             (named(Named::Environment), "the environment is built".into()),
             (
                 named(Named::Files),
@@ -2148,13 +2166,33 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
         ]
     );
     assert_eq!(
-        WaitRow::rows(
-            &[WaitFor::Hold(Hold::UsageLimit { resets_at: None })],
-            &items
-        )[0]
-        .until
-        .to_string(),
-        "no session waits for the usage limit"
+        WaitRow::rows(&[WaitFor::Hold(claude_limit(None))], &items)[0]
+            .until
+            .to_string(),
+        "no session waits for the claude usage limit"
+    );
+}
+
+#[test_log::test]
+fn waiting_for_leaves_out_a_usage_limit_that_holds_no_run_of_the_item() {
+    let starts_no_session = Waiting {
+        next: Next::NoSession,
+        ..waits(1, Why::Hold(Hold::Drain))
+    };
+    let scene = Scene::of(vec![issue_with(|_| {})], vec![], vec![starts_no_session]);
+    let work = Work {
+        holds: vec![Hold::Drain, claude_limit(None)],
+        ..scene.work()
+    };
+    let facts = board::item_facts(&work, &scene.runs, &scene.items[0], &[], at(NOW));
+
+    assert_eq!(
+        facts
+            .waiting_for
+            .iter()
+            .map(|wait| board::waiting_for_line(wait).to_string())
+            .collect::<Vec<_>>(),
+        ["the drain, until `serve` restarts"]
     );
 }
 

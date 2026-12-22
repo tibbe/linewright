@@ -1,5 +1,6 @@
-//! The waits for the usage limit under way: which sessions wait, the hold they
-//! make, and the pause of each waiting session's timeout.
+//! The waits for the harnesses' usage limits under way: which sessions wait,
+//! the hold each harness's waits make, and the pause of each waiting
+//! session's timeout.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -11,25 +12,31 @@ use tokio::sync::watch;
 use crate::clock::{Clock, Instant};
 
 use crate::domain::Timestamp;
+use crate::harness::HarnessKind;
 use crate::session::lock_set_whole;
 use crate::transcript;
 
-/// The waits for the usage limit under way in one process, `serve`'s or
-/// `lw`'s: its clones share them.
+/// The waits for the harnesses' usage limits under way in one process,
+/// `serve`'s or `lw`'s: its clones share them.
 #[derive(Clone)]
 pub struct UsageLimitWaits(Arc<Registry>);
 
 struct Registry {
     live: Mutex<Live>,
-    held: watch::Sender<Option<UsageLimitHeld>>,
+    held: watch::Sender<UsageLimitsHeld>,
 }
 
-/// The waits that live, each with the reset time it stated last, if any.
+/// The usage limits in force: one for each harness that a session waits
+/// for.
+pub type UsageLimitsHeld = BTreeMap<HarnessKind, UsageLimitHeld>;
+
+/// The waits that live, each with its harness and the reset time it stated
+/// last, if any.
 #[derive(Default)]
 struct Live {
     /// How many begins and statements of waits there have been.
     events: u64,
-    waits: BTreeMap<WaitId, Option<Stated>>,
+    waits: BTreeMap<WaitId, (HarnessKind, Option<Stated>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,23 +64,29 @@ impl Live {
         }
     }
 
-    fn held(&self) -> Option<UsageLimitHeld> {
-        (!self.waits.is_empty()).then(|| UsageLimitHeld {
-            resets_at: self
-                .waits
-                .values()
-                .flatten()
-                .max_by_key(|stated| stated.event)
-                .map(|stated| stated.resets_at),
-        })
+    fn held(&self) -> UsageLimitsHeld {
+        let mut held = UsageLimitsHeld::new();
+        for (harness, _) in self.waits.values() {
+            held.entry(*harness).or_insert_with(|| UsageLimitHeld {
+                resets_at: self
+                    .waits
+                    .values()
+                    .filter(|(waiting, _)| waiting == harness)
+                    .filter_map(|(_, stated)| *stated)
+                    .max_by_key(|stated| stated.event)
+                    .map(|stated| stated.resets_at),
+            });
+        }
+        held
     }
 }
 
-/// The usage limit's hold, in force while a session waits for the usage limit.
+/// A harness's usage limit's hold, in force while a session on the harness
+/// waits for its usage limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UsageLimitHeld {
-    /// The reset time stated last by a session that waits now, if any of
-    /// them stated one.
+    /// The reset time stated last by a session on the harness that waits
+    /// now, if any of them stated one.
     pub resets_at: Option<Timestamp>,
 }
 
@@ -81,7 +94,7 @@ impl Default for UsageLimitWaits {
     fn default() -> UsageLimitWaits {
         UsageLimitWaits(Arc::new(Registry {
             live: Mutex::default(),
-            held: watch::Sender::new(None),
+            held: watch::Sender::new(UsageLimitsHeld::new()),
         }))
     }
 }
@@ -95,18 +108,19 @@ impl std::fmt::Debug for UsageLimitWaits {
 }
 
 impl UsageLimitWaits {
-    /// The waits of a session that starts now on `clock`, with the session
-    /// timeout `timeout` counted on it.
-    pub fn session(&self, clock: Arc<dyn Clock>, timeout: Duration) -> Waits {
+    /// The waits of a session on `harness` that starts now on `clock`, with
+    /// the session timeout `timeout` counted on it.
+    pub fn session(&self, clock: Arc<dyn Clock>, timeout: Duration, harness: HarnessKind) -> Waits {
         Waits {
             registry: self.clone(),
             deadline: Deadline::after(clock, timeout),
+            harness,
         }
     }
 
-    /// The hold, `Some` while any session waits, changing as waits begin,
-    /// restate their reset time and end.
-    pub fn held(&self) -> watch::Receiver<Option<UsageLimitHeld>> {
+    /// The holds, one for each harness that a session waits for, changing
+    /// as waits begin, restate their reset time and end.
+    pub fn held(&self) -> watch::Receiver<UsageLimitsHeld> {
         self.0.held.subscribe()
     }
 
@@ -130,6 +144,7 @@ impl UsageLimitWaits {
 pub struct Waits {
     registry: UsageLimitWaits,
     deadline: Deadline,
+    harness: HarnessKind,
 }
 
 impl Waits {
@@ -139,14 +154,15 @@ impl Waits {
     }
 
     /// Begins a wait `at`, with the reset time `stated`, if one was: until the
-    /// [`Waiting`] is dropped, the session's deadline is paused and the hold
-    /// is in force. Gives the line to append to the session's transcript.
+    /// [`Waiting`] is dropped, the session's deadline is paused and its
+    /// harness's hold is in force. Gives the line to append to the session's
+    /// transcript.
     pub fn begin(&self, at: Timestamp, stated: Option<Timestamp>) -> (Waiting, String) {
         self.deadline.pause();
         let id = self.registry.change(|live| {
             let id = WaitId(live.event());
             let stated = stated.map(|resets_at| live.stated(resets_at));
-            live.waits.insert(id, stated);
+            live.waits.insert(id, (self.harness, stated));
             id
         });
         let waiting = Waiting {
@@ -169,9 +185,10 @@ impl Waiting {
     /// line to append to the session's transcript.
     pub fn restate(&mut self, at: Timestamp, resets_at: Timestamp) -> String {
         let id = self.id;
+        let harness = self.waits.harness;
         self.waits.registry.change(|live| {
             let stated = live.stated(resets_at);
-            live.waits.insert(id, Some(stated));
+            live.waits.insert(id, (harness, Some(stated)));
         });
         transcript::usage_limit_waiting(at, Some(resets_at))
     }
