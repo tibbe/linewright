@@ -14,6 +14,10 @@ use url::Url;
 
 use crate::git::CommitId;
 
+mod settle;
+
+pub use settle::{ChecksLack, Settled, Settlement, settle};
+
 /// GitHub's answers about the checks on a commit, unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckAnswers {
