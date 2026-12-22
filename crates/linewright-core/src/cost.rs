@@ -1,5 +1,6 @@
 //! What sessions and runs cost: their time, their tokens for each model and
-//! the harness's estimate of what those cost.
+//! the estimate of what those cost, the harness's or, where it gives none,
+//! the pricing catalog's.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -38,7 +39,7 @@ impl Tokens {
     }
 }
 
-/// A finite, non-negative amount in US dollars, as the harness estimates it.
+/// A finite, non-negative amount in US dollars.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(into = "f64", try_from = "f64")]
 pub struct Usd(f64);
@@ -80,8 +81,8 @@ impl TryFrom<f64> for Usd {
 }
 
 /// What one model used, or a sum of it. `None` where a figure is absent:
-/// the harness left out a kind of tokens or could not price the model, or
-/// a part of the sum was absent.
+/// the harness left out a kind of tokens, neither the harness nor the
+/// pricing catalog priced the model, or a part of the sum was absent.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +149,19 @@ impl Figures {
             .fold(Spend::ZERO, |all, &spend| all.plus(spend))
     }
 
+    /// The same figures, except that a model whose tokens are known and whose
+    /// cost is absent costs [`crate::pricing::estimate`] of its tokens. A cost
+    /// already there stays.
+    #[must_use]
+    pub fn priced(mut self) -> Figures {
+        for (model, spend) in &mut self.0 {
+            if let (Some(tokens), None) = (spend.tokens, spend.usd) {
+                spend.usd = crate::pricing::estimate(model, tokens);
+            }
+        }
+        self
+    }
+
     /// The sum of the two, model by model.
     #[must_use]
     pub(crate) fn plus(mut self, other: &Figures) -> Figures {
@@ -191,6 +205,18 @@ pub enum TurnSpend {
     None,
 }
 
+impl TurnSpend {
+    /// The same spend, its figures [`Figures::priced`].
+    #[must_use]
+    pub fn priced(self) -> TurnSpend {
+        match self {
+            TurnSpend::OfTurn(turn) => TurnSpend::OfTurn(turn.priced()),
+            TurnSpend::OfSessionSoFar(so_far) => TurnSpend::OfSessionSoFar(so_far.priced()),
+            TurnSpend::None => TurnSpend::None,
+        }
+    }
+}
+
 /// A session's spend as its turns start and end.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionSpend {
@@ -215,10 +241,10 @@ impl SessionSpend {
     }
 
     /// A session that goes on from what its earlier turns spent, `so_far`,
-    /// `None` where one of them gave no figures.
+    /// `None` where one of them gave no figures, [`Figures::priced`].
     pub fn resumed(so_far: Option<Figures>) -> SessionSpend {
         SessionSpend {
-            so_far,
+            so_far: so_far.map(Figures::priced),
             in_flight: false,
         }
     }
@@ -275,15 +301,15 @@ pub struct StageSpend {
 
 impl StageSpend {
     /// A stage of a session that had spent as `session` says, whose turns
-    /// before a restart spent `kept`, if any.
+    /// before a restart spent `kept`, if any, each [`Figures::priced`].
     pub fn new(session: SessionBefore<'_>, kept: Option<&Figures>) -> StageSpend {
         StageSpend {
             before: match session {
                 SessionBefore::New => Some(Figures::default()),
-                SessionBefore::GoesOn(cost) => cost.spend.clone(),
+                SessionBefore::GoesOn(cost) => cost.spend.clone().map(Figures::priced),
                 SessionBefore::Copy => None,
             },
-            kept: kept.cloned().unwrap_or_default(),
+            kept: kept.cloned().unwrap_or_default().priced(),
             spent: Some(Figures::default()),
             in_flight: false,
         }
@@ -463,6 +489,49 @@ mod tests {
     }
 
     #[test_log::test]
+    fn tokens_without_a_cost_are_priced_from_the_catalog_and_a_reported_cost_stays() {
+        let unpriced = Spend {
+            tokens: Some(tokens(1_000_000, 0, 0, 0)),
+            usd: None,
+        };
+        let reported = spent(tokens(1_000_000, 0, 0, 0), 0.5);
+
+        let priced = figures(&[
+            ("claude-opus-5-5", unpriced),
+            ("claude-sonnet-5-5", reported),
+        ])
+        .priced();
+
+        assert_eq!(
+            priced,
+            figures(&[
+                ("claude-opus-5-5", spent(tokens(1_000_000, 0, 0, 0), 4.0)),
+                ("claude-sonnet-5-5", reported),
+            ])
+        );
+    }
+
+    #[test_log::test]
+    fn a_model_the_catalog_lacks_or_without_tokens_keeps_an_absent_cost_and_absent_sums() {
+        let unknown = Spend {
+            tokens: Some(tokens(10, 20, 0, 0)),
+            usd: None,
+        };
+        let no_tokens = Spend::UNKNOWN;
+
+        let priced = figures(&[
+            ("claude-judge-1", unknown),
+            ("claude-opus-5-5", no_tokens),
+            ("claude-haiku-4-5", spent(tokens(1, 1, 0, 0), 0.25)),
+        ])
+        .priced();
+
+        assert_eq!(priced.0["claude-judge-1"], unknown);
+        assert_eq!(priced.0["claude-opus-5-5"], no_tokens);
+        assert_eq!(priced.all().usd, None);
+    }
+
+    #[test_log::test]
     fn a_session_with_no_turn_used_no_tokens() {
         assert_eq!(SessionSpend::new().figures(), Some(&Figures::default()));
     }
@@ -633,6 +702,36 @@ mod tests {
             stage.figures(),
             Some(figures(&[("opus", spent(tokens(1, 2, 0, 0), 0.5))]))
         );
+    }
+
+    #[test_log::test]
+    fn a_stage_and_its_session_going_on_from_tokens_kept_without_a_cost_are_priced_alike() {
+        let unpriced = |input| Spend {
+            tokens: Some(tokens(input, 0, 0, 0)),
+            usd: None,
+        };
+        let kept = figures(&[("claude-opus-5-5", unpriced(1_000_000))]);
+        let had = going_on(kept.clone());
+        let mut stage = StageSpend::new(SessionBefore::GoesOn(&had), Some(&kept));
+        let mut session = SessionSpend::resumed(had.spend);
+        let so_far =
+            TurnSpend::OfSessionSoFar(figures(&[("claude-opus-5-5", unpriced(3_000_000))]))
+                .priced();
+
+        stage.turn_started();
+        stage.turn_ended(so_far.clone());
+        session.turn_started();
+        session.turn_ended(so_far);
+
+        let dollars = |figures: Option<&Figures>| {
+            figures.and_then(|figures| figures.0["claude-opus-5-5"].usd.map(Usd::dollars))
+        };
+        assert_eq!(
+            dollars(stage.figures().as_ref()),
+            Some(4.0 + 8.0),
+            "its kept million input tokens and the two million since cost Claude Opus 5.5's $4 a million"
+        );
+        assert_eq!(dollars(session.figures()), Some(12.0));
     }
 
     #[test_log::test]

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::TimeDelta;
-use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
+use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
@@ -564,6 +564,41 @@ async fn a_stage_whose_result_went_back_once_costs_both_its_turns_and_a_later_st
         .map(|stage| (stage.stage.as_str(), stage_dollars(stage)))
         .collect();
     assert_eq!(costs, [("design", Some(0.75)), ("implement", Some(1.25))]);
+}
+
+#[test_log::test(tokio::test)]
+async fn tokens_the_harness_gives_without_a_cost_cost_the_pricing_catalogs_estimate() {
+    let mut world = with_the_pipeline().await;
+    let designer = world.harness.clone();
+    world.harness.on_stage("design", move |_| {
+        designer.reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
+            "claude-opus-5-5".to_string(),
+            Spend {
+                tokens: Some(Tokens {
+                    input: 1_000_000,
+                    output: 100_000,
+                    cache_write: 0,
+                    cache_read: 0,
+                }),
+                usd: None,
+            },
+        )]))));
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    let stage = recorded.stages.top()[0].cost().unwrap();
+    let dollars = |model: &str| stage.0[model].usd.map(Usd::dollars);
+    assert_eq!(
+        dollars("claude-opus-5-5"),
+        Some(2.0 * (4.0 + 2.0)),
+        "both turns of the stage cost Claude Opus 5.5's $4 and $20 per million input and output tokens"
+    );
+    let total = recorded.cost().spend.unwrap().all.usd.map(Usd::dollars);
+    assert_eq!(total, Some(12.0));
 }
 
 #[test_log::test(tokio::test)]

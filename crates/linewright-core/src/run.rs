@@ -2431,7 +2431,7 @@ impl RecordsSessions for StageRecords {
         });
         let (reports, stage, ended) =
             (self.reports.clone(), self.stage.clone(), self.ended.clone());
-        Ok(Reporter::new(move |report: Reported| {
+        Ok(Reporter::priced(move |report: Reported| {
             let mut stage = lock_set_whole(&stage);
             match &report {
                 Reported::TurnStarted => stage.turn_started(),
