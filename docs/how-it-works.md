@@ -140,6 +140,13 @@ A session gets only the environment variables that it needs: a shell's basic
 ones, Claude Code's own, and those that the
 [session settings](settings.md#session-settings) let through.
 
+A session's cost is its time, its tokens for each model and what those tokens
+cost in US dollars. The dollar cost is Claude Code's own estimate. Where Claude
+Code counts a model's tokens but gives no dollar cost, Linewright estimates it
+from a pricing catalog built into Linewright, at each vendor's standard API
+rates. A model missing from the catalog has no dollar cost. Either estimate can
+differ from what you pay, such as under a subscription.
+
 ## The environment
 
 Linewright can install the project's dependencies once, in the environment,

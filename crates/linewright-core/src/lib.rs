@@ -52,6 +52,7 @@ pub mod name;
 pub mod outputs;
 pub mod phrase;
 pub mod pipeline;
+pub mod pricing;
 pub mod prompts;
 mod records;
 pub mod redaction;

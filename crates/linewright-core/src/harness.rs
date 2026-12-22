@@ -212,6 +212,17 @@ impl Reporter {
         }
     }
 
+    /// Takes the harness's reports to `report`, each turn's figures
+    /// [`TurnSpend::priced`], and the session's end nowhere.
+    pub fn priced(report: impl Fn(Reported) + Send + Sync + 'static) -> Reporter {
+        Reporter::new(move |reported| {
+            report(match reported {
+                Reported::TurnEnded(spend) => Reported::TurnEnded(spend.priced()),
+                other @ (Reported::Model(_) | Reported::TurnStarted) => other,
+            });
+        })
+    }
+
     /// Takes the session's end, once it is reported, to `end`.
     #[must_use]
     pub fn ending(self, end: impl Fn(Duration) + Send + Sync + 'static) -> Reporter {
