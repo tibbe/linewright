@@ -269,9 +269,22 @@ fn a_model_without_a_harness_and_a_model_name_is_an_error_saying_how_to_give_one
 }
 
 #[test_log::test]
+fn an_antigravity_model_names_its_harness_and_its_model_wherever_it_is_set() {
+    let flagged = session(&resolve(&["--model", "antigravity/gemini-4-neon"], &[], None).unwrap())
+        .model
+        .value;
+    let in_repo = RepoSettings::parse("model: antigravity/gemini-pro-orchestrator\n");
+
+    assert_eq!(flagged.harness(), HarnessKind::Antigravity);
+    assert_eq!(flagged.name().as_str(), "gemini-4-neon");
+    assert_eq!(flagged.to_string(), "antigravity/gemini-4-neon");
+    assert!(in_repo.is_ok(), "{in_repo:?}");
+}
+
+#[test_log::test]
 fn a_model_of_an_unknown_harness_is_an_error_listing_the_harnesses() {
     let expected = "the setting `model` specifies the harness `codex`, which is not a harness: \
-                    the harnesses are `claude`";
+                    the harnesses are `antigravity` and `claude`";
     let in_repo = RepoSettings::parse("model: codex/gpt\n")
         .unwrap_err()
         .join("; ");

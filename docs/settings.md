@@ -58,7 +58,7 @@ In a trial, a configuration's settings override every layer.
 | `max-runs` | `4` | how many runs work at once; a run that waits does not count |
 | `max-trials` | `1` | how many trials and scorers of benchmark runs are in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | where Linewright keeps its database, clones, transcripts, the environment and tasks |
-| `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus`; the harness is `claude` |
+| `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus` or `antigravity/gemini-4-neon`; the harnesses are `antigravity` and `claude` |
 | `effort` | `medium` | a session setting: `low`, `medium`, `high`, `xhigh` or `max`; a model that lacks the level gets its nearest one, the lower of two as near, and a model without effort gets none |
 | `session-timeout` | `6h` | a session setting: how long a session may work, summed over every stage of its worker in the run; waits between stages do not count |
 | `session-env` | none | a session setting: a mapping of variables' values, set in every session |
@@ -80,7 +80,9 @@ Credentials come from environment variables only, never a flag or a file.
 | Variable | What it is |
 | --- | --- |
 | `GH_TOKEN` or `GITHUB_TOKEN` | Linewright's GitHub token, as `gh` reads it; `serve` needs it |
-| `ANTHROPIC_API_KEY` | the Anthropic API key, which sessions are given |
+| `ANTHROPIC_API_KEY` | the Anthropic API key, which Claude Code sessions are given |
+| `GEMINI_API_KEY` | the Gemini API key, which Antigravity sessions are given and sign in with unless `AGY_ADC_AUTH` is set |
+| `AGY_ADC_AUTH` | set, Antigravity sessions sign in with Google Cloud's Application Default Credentials |
 | `LINEWRIGHT_SESSION_GITHUB_TOKEN` | the GitHub token that sessions are given in place of Linewright's |
 | `LINEWRIGHT_WEBHOOK_SECRET` | the secret that the webhook signs its deliveries with; with it set, `serve` listens for deliveries |
 | `LINEWRIGHT_GOOGLE_CLIENT_SECRET` | the secret of `google-client-id` |
@@ -100,7 +102,10 @@ in
 - **A model or effort that Linewright sets** overrides `ANTHROPIC_MODEL`,
   `CLAUDE_CODE_EFFORT_LEVEL` and the repository's Claude Code settings. A
   session whose model has no effort is given no `CLAUDE_CODE_EFFORT_LEVEL`.
-  Linewright sets no model or effort for a session's sub-agents.
+  An Antigravity session is given its model and effort as `agy`'s `--model`
+  and `--effort`, and no `--effort` when its model has none, such as an
+  Orchestrator model. Linewright sets no model or effort for a session's
+  sub-agents.
 - **`session-pass-env`.** The operator's setting lists the variables of
   Linewright's environment that a session may be given. The repository's
   setting, in `config.yaml` or a worker, lists the ones that it is given. If the
@@ -192,10 +197,10 @@ clone of its branch. A worker cannot set `setup` or
 ## Secrets
 
 A secret is a credential that Linewright reads or passes to a session, such as
-Claude Code's login or a proxy's password, or the value of a variable that
-`secrets` names. Before Linewright keeps, logs or posts
-what it or its sessions produce, it replaces each secret with `[redacted]`. It
-refuses to push a commit, or upload an attachment, that holds a secret.
+Claude Code's login, `GEMINI_API_KEY` or a proxy's password, or the value of a
+variable that `secrets` names. Before Linewright keeps, logs or posts what it or
+its sessions produce, it replaces each secret with `[redacted]`. It refuses to
+push a commit, or upload an attachment, that holds a secret.
 
 - A secret of 1 to 5 characters is neither redacted nor refused. Linewright
   warns about it at startup and names the variable.

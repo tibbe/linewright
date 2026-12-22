@@ -8,6 +8,7 @@
 //! - `fake_claude_saying`: a stand-in `claude` that streams, keeps and writes errors.
 //! - `fake_claude_running`: the one fake `claude`, carrying out a `Scenario`
 //!   of `Step`s; `fake_claude_turning`, carrying out `Step`s on each turn.
+//! - `fake_agy_running`: the one fake `agy`, carrying out its own `Scenario`.
 
 use std::path::Path;
 
@@ -114,5 +115,21 @@ pub fn fake_claude_running(dir: &Path, scenario: &Scenario) -> std::path::PathBu
     )
     .unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-claude"), &program).unwrap();
+    program
+}
+
+/// The one fake `agy`, as `dir/agy`, carrying out `scenario`, which it
+/// finds beside it, as `dir/agy.json`.
+pub fn fake_agy_running(
+    dir: &Path,
+    scenario: &linewright_core::fake_agy::scenario::Scenario,
+) -> std::path::PathBuf {
+    let program = dir.join("agy");
+    std::fs::write(
+        dir.join("agy.json"),
+        serde_json::to_string(scenario).unwrap(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-agy"), &program).unwrap();
     program
 }

@@ -41,6 +41,7 @@ used_underscore_binding = "allow"
 wildcard_enum_match_arm = "warn"
 
 [workspace.dependencies]
+linewright-antigravity = { path = "crates/linewright-antigravity" }
 linewright-claude = { path = "crates/linewright-claude" }
 linewright-core = { path = "crates/linewright-core" }
 linewright-github = { path = "crates/linewright-github" }

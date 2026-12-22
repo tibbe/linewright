@@ -20,15 +20,17 @@ use crate::work_settings::{Effort, Model, ModelName};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessKind {
+    Antigravity,
     Claude,
 }
 
 impl HarnessKind {
-    pub const ALL: [HarnessKind; 1] = [HarnessKind::Claude];
+    pub const ALL: [HarnessKind; 2] = [HarnessKind::Antigravity, HarnessKind::Claude];
 
     /// Its name, as a model's prefix gives it.
     pub const fn name(self) -> &'static str {
         match self {
+            HarnessKind::Antigravity => "antigravity",
             HarnessKind::Claude => "claude",
         }
     }
@@ -276,8 +278,8 @@ pub enum SessionRef {
     /// worked in.
     Id(String),
     /// A copy of a session's transcript, as a session's record keeps it: the
-    /// turn goes on from it in a new session, of the spec's ID, and leaves
-    /// the copy and the session it was copied from as they are.
+    /// turn goes on from it in a new session, and leaves the copy and the
+    /// session it was copied from as they are.
     Record(PathBuf),
 }
 

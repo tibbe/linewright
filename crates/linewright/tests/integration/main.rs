@@ -3,6 +3,7 @@
     reason = "`test_log::test` puts its setup before each test's body, so a `use` at the top of a test comes after a statement the test never wrote"
 )]
 
+mod antigravity;
 mod benchmark_run_runs;
 mod benchmark_runs;
 mod benchmarks;

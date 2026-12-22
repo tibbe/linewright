@@ -38,6 +38,7 @@ workspace = true
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
+linewright-antigravity = { workspace = true }
 linewright-claude = { workspace = true }
 linewright-core = { workspace = true }
 linewright-github = { workspace = true }
