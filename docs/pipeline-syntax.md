@@ -866,8 +866,11 @@ Posts `body` as a comment on a pull request and closes it without merging.
 Merges the checked head commit of a pull request. Fails if the repository
 disallows `merge_method`; treats an already-merged pull request as succeeded.
 Skips the merge (and records why) if the pull request is a draft, has conflicts,
-has a review requesting changes, has unresolved review threads, or fails the
-output's settings.
+has a review requesting changes, has unresolved review threads, fails the
+output's settings, or GitHub does not report that it can merge under its base
+branch's rules (for example, while it is behind a base branch that requires it
+up to date, lacks a required review, or GitHub has not yet worked out whether
+it can merge).
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

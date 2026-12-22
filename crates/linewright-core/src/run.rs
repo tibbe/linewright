@@ -28,8 +28,8 @@ use crate::harness::{
 };
 use crate::input;
 use crate::outputs::{
-    self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
-    Required, ReviewStep, Shown, Step,
+    self, Asked, Can, ItemShown, Made, MergeShown, Needs, OutputError, OutputName, Planned,
+    PullShown, Reads, Required, ReviewStep, Shown, Step,
 };
 use crate::pipeline::{AgentStage, Files, Outcome, Stage, StageName, WorkerName};
 use crate::prompts;
@@ -1860,6 +1860,20 @@ impl Run<'_> {
                 Ok(Some(ItemRead::Issue(_)) | None) => unread.push(OutputError::Store {
                     error: format!("there is no pull request {number}"),
                 }),
+                Err(error) => unread.push(store_error(error)),
+            }
+        }
+        for &number in &reads.merges {
+            match self.store().pull(number).await {
+                Ok(pull) => {
+                    shown.merges.insert(
+                        number,
+                        MergeShown {
+                            head: pull.head_sha,
+                            mergeability: pull.mergeability,
+                        },
+                    );
+                }
                 Err(error) => unread.push(store_error(error)),
             }
         }

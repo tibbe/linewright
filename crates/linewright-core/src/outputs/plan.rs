@@ -13,7 +13,7 @@ use super::asked::{
 use super::names::{Needs, OutputName, SettingName};
 use super::settings::{Settings, Target};
 use crate::checks::CommitChecks;
-use crate::domain::{Item, Login, MergeMethod, Number, UpdateMethod};
+use crate::domain::{Item, Login, MergeMethod, Mergeability, Number, UpdateMethod};
 use crate::store::branch_glob::BranchGlob;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
@@ -276,6 +276,8 @@ pub struct Reads {
     pub pulls: Vec<Number>,
     /// The review threads to read, by their IDs.
     pub threads: Vec<String>,
+    /// The pull requests whose merges to read.
+    pub merges: Vec<Number>,
 }
 
 /// What the store shows, as [`Reads`] asks for it.
@@ -289,6 +291,15 @@ pub struct Shown {
     /// Each review thread read, by its ID: `None` where it is no thread of
     /// a pull request of the repository.
     pub threads: BTreeMap<String, Option<ThreadShown>>,
+    pub merges: BTreeMap<Number, MergeShown>,
+}
+
+/// Whether the store permits merging a pull request, as it shows it of the
+/// pull request's head `head`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeShown {
+    pub head: String,
+    pub mergeability: Mergeability,
 }
 
 /// A pull request as the store shows it, as [`plan`] reads it.
@@ -315,8 +326,14 @@ pub struct PullShown {
 }
 
 impl PullShown {
-    /// Why it may not be merged by an output of `settings`, if it may not.
-    fn why_unmergeable(&self, number: Number, settings: &Settings) -> Option<String> {
+    /// Why it may not be merged by an output of `settings`, where the store
+    /// shows `merge` of it, if it may not.
+    fn why_unmergeable(
+        &self,
+        number: Number,
+        settings: &Settings,
+        merge: &MergeShown,
+    ) -> Option<String> {
         if self.draft {
             return Some(format!("{number} is a draft"));
         }
@@ -389,7 +406,38 @@ impl PullShown {
                 named.join(", ")
             ));
         }
-        None
+        self.why_not_permitted(number, merge)
+    }
+
+    /// Why the store does not permit merging it, as it shows `merge` of it,
+    /// if it does not.
+    fn why_not_permitted(&self, number: Number, merge: &MergeShown) -> Option<String> {
+        if merge.head != self.head_commit {
+            return Some(format!(
+                "GitHub has not said whether the head `{}` of {number} can merge",
+                self.head_commit
+            ));
+        }
+        match &merge.mergeability {
+            Mergeability::Clean => None,
+            Mergeability::Conflicting => Some(format!("{number} conflicts with its base branch")),
+            Mergeability::Behind => Some(format!(
+                "{number} is behind its base branch, which requires it up to date"
+            )),
+            Mergeability::Blocked { requires } if requires.is_empty() => Some(format!(
+                "GitHub does not permit merging {number} under its base branch's rules"
+            )),
+            Mergeability::Blocked { requires } => {
+                let names: Vec<String> = requires.iter().map(ToString::to_string).collect();
+                Some(format!(
+                    "GitHub requires {} to merge {number}",
+                    names.join(" and ")
+                ))
+            }
+            Mergeability::Unknown => {
+                Some(format!("GitHub has not said whether {number} can merge"))
+            }
+        }
     }
 
     /// The thread that holds the review comment `id`.
@@ -455,7 +503,15 @@ pub fn reads(
             },
             ..Reads::default()
         },
-        Output::MergePullRequest(_) | Output::ReplyToPullRequestReviewComment(_) => Reads {
+        Output::MergePullRequest(_) => {
+            let pull = item()?;
+            Reads {
+                pulls: vec![pull],
+                merges: vec![pull],
+                ..Reads::default()
+            }
+        }
+        Output::ReplyToPullRequestReviewComment(_) => Reads {
             pulls: vec![item()?],
             ..Reads::default()
         },
@@ -776,7 +832,8 @@ pub fn plan(
                 }
                 PullState::Open => {}
             }
-            if let Some(why) = pull.why_unmergeable(number, settings) {
+            let permits = shown_merge(shown, number)?;
+            if let Some(why) = pull.why_unmergeable(number, settings, permits) {
                 return Ok(Planned::Skip(why));
             }
             let method = merge.merge_method.unwrap_or(MergeMethod::Merge);
@@ -1093,6 +1150,16 @@ fn shown_item(shown: &Shown, number: Number) -> Result<&ItemShown, OutputError> 
 fn shown_pull(shown: &Shown, number: Number) -> Result<&PullShown, OutputError> {
     shown
         .pulls
+        .get(&number)
+        .ok_or_else(|| OutputError::Refused {
+            reason: format!("there is no pull request {number}"),
+        })
+}
+
+/// The merge of the pull request #`number` as `shown` holds it.
+fn shown_merge(shown: &Shown, number: Number) -> Result<&MergeShown, OutputError> {
+    shown
+        .merges
         .get(&number)
         .ok_or_else(|| OutputError::Refused {
             reason: format!("there is no pull request {number}"),
