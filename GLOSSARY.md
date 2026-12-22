@@ -31,8 +31,8 @@ share one session within a run.
 
 **Harness**:
 The program that runs an agent in a session, providing the loop, tools, context
-and permission gating around the model (such as Claude Code). Refers to the
-agent harness, not an evaluation harness.
+and permission gating around the model (such as Claude Code or Antigravity).
+Refers to the agent harness, not an evaluation harness.
 _Avoid_: agent runtime, runtime, scaffold, engine, CLI, binary, coding agent,
 coding tool, framework, platform, assistant
 
@@ -226,7 +226,7 @@ the limit lifts.
 _Avoid_: rate limit, session limit, quota
 
 **Hold**:
-A temporary condition under which Linewright starts no runs.
+A temporary condition under which Linewright starts no affected runs.
 _Avoid_: quiet mode, freeze, gate
 
 ### Operation

@@ -103,7 +103,7 @@ holds:
 | how long `serve` has been running | always |
 | the last poll and next scheduled poll | always |
 | consecutive failed polls since the last successful poll, with the latest error | while there are any |
-| the active usage limit and its reset time | while a usage limit is in force |
+| each active harness usage limit and its reset time ([Holds](runs.md#holds)) | while any usage limit is in force |
 | any invalid repository file and its error ([Linewright's files](repository.md#linewrights-files)) | while there is such a file |
 | an active drain, its start time, and its deadline if set | while a drain is under way |
 | the environment: its source commit and build time, any build in progress with its start time, and a failed latest build with its failure time ([Environment](sessions.md#environment)) | with a setup command |
@@ -132,7 +132,7 @@ lines render in yellow.
 | how long `serve` has run | "serving since: TIME" |
 | last and next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" |
 | failed polls | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more |
-| usage limit | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known |
+| usage limit | "HARNESS usage limit: in force until TIME", or "HARNESS usage limit: in force" when no reset time is known; one line per held harness |
 | invalid repository file | "repository file Linewright cannot use: FILE: PROBLEM" |
 | drain | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set |
 | environment | "environment: built from COMMIT TIME", or "environment: none yet", followed by "environment build: in progress since TIME" and "environment build: the latest failed TIME" while applicable |
@@ -246,7 +246,7 @@ repository's value is evaluated separately from the operator's value
 | `max-runs` | 4 |
 | `max-trials` | 1 |
 | `work-dir` | `linewright/` under the user's data directory |
-| `model` | required for `serve` |
+| `model` (`HARNESS/MODEL`, [Harnesses](sessions.md#harnesses)) | required for `serve` |
 | `effort` (`low`, `medium`, `high`, `xhigh`, `max`) | medium |
 | `session-env` (variables set in every session) | none |
 | `session-pass-env` (variable names Linewright may forward to a session) | none |
@@ -307,10 +307,10 @@ repository's value is evaluated separately from the operator's value
   sub-agents' model and effort unset.
 - **Credentials.** Credentials come exclusively from environment variables,
   reusing standard variables where available so Linewright picks up existing
-  host variables: `GITHUB_TOKEN` or `GH_TOKEN` (matching `gh`) and
-  `ANTHROPIC_API_KEY`. Linewright-specific credentials use
-  `LINEWRIGHT_WEBHOOK_SECRET`, `LINEWRIGHT_SESSION_GITHUB_TOKEN` for the
-  dedicated session GitHub token
+  host variables: `GITHUB_TOKEN` or `GH_TOKEN` (matching `gh`) and each
+  supported harness's credential variables ([Harnesses](sessions.md#harnesses)).
+  Linewright-specific credentials use `LINEWRIGHT_WEBHOOK_SECRET`,
+  `LINEWRIGHT_SESSION_GITHUB_TOKEN` for the dedicated session GitHub token
   ([Session capabilities](sessions.md#session-capabilities)), and
   `LINEWRIGHT_GOOGLE_CLIENT_SECRET` and `LINEWRIGHT_GITHUB_CLIENT_SECRET` for
   identity providers ([Signing in](access.md#signing-in)).
@@ -395,7 +395,9 @@ as the operator's config file.
   | `session-env` sets a variable already set by the operator's `session-env` | "the setting `session-env` sets `NAME`, which the operator's `session-env` sets" |
   | Duration setting cannot be parsed | "the setting `KEY` is \"TEXT\": ERROR", where ERROR is the parser's error |
   | `effort` is not a valid effort value | "the setting `effort` is \"TEXT\": it is `low`, `medium`, `high`, `xhigh` or `max`" |
-  | `model` is empty | "the setting `model` is empty: specify a model" |
+  | `model` is empty | "the setting `model` is empty: specify `HARNESS/MODEL`" |
+  | `model` omits `/` or leaves the harness or model name empty | "the setting `model` is \"TEXT\": specify `HARNESS/MODEL`, such as `claude/opus`" |
+  | `model` specifies an unknown harness | "the setting `model` specifies the harness `HARNESS`, which is not a harness: the harnesses are LIST" |
 - **Loading and error handling.** `config.yaml` follows the same loading and
   fallback rules as every other file under `.linewright/`
   ([Linewright's files](repository.md#linewrights-files)).
@@ -413,7 +415,8 @@ sessions.
   nor blocks secrets of 1 to 5 characters, logging a startup warning that lists
   each such variable, and ignores empty secrets.
 - **Secret sources.** A secret is any credential Linewright reads
-  ([Configuration](#configuration)) or forwards to a session
+  ([Configuration](#configuration)), any credential carried by any supported
+  harness's built-in pass-through variables
   ([Environment variables](sessions.md#environment-variables)), or the value of
   any variable matched by `secrets`.
 - **`secrets` setting.** `secrets` lists environment variable names whose values
@@ -424,12 +427,13 @@ sessions.
 ## Running
 
 Linewright runs either directly on a machine or inside a container on any host
-where `git`, `bash`, the harness and the project's toolchain are on `PATH`. For
-container deployments, the operator builds an image containing those tools.
+where `git`, `bash`, each harness the configuration and pipeline use
+([Harnesses](sessions.md#harnesses)) and the project's toolchain are on `PATH`.
+For container deployments, the operator builds an image containing those tools.
 
 - **Base image.** A published base image serves as the starting point for an
-  operator's container image and includes `lw`, the harness, and standard tools
-  agents expect, such as `git`, `gh`, `jq`, `python3` and `ripgrep`.
+  operator's container image and includes `lw` and standard tools agents expect,
+  such as `git`, `gh`, `jq`, `python3` and `ripgrep`.
 - **TLS.** Linewright listens over plain HTTP; operators who want TLS place a
   reverse proxy in front of it.
 - **Certificate authorities.** Linewright trusts only the host's configured
@@ -477,7 +481,7 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
 | "Started" | when `serve` started | |
 | "Polls" | "last TIME, next TIME", using "none yet" before the first poll and "due now" instead of "next TIME" while the first poll has not ended | |
 | "Failed polls" | "1, TIME: ERROR" for one failed poll, or "N, the first TIME, the last TIME: ERROR" for more | failed |
-| "Usage limit" | "in force until TIME", or "in force" when no reset time is known | paused |
+| "Usage limit" | "HARNESS: in force until TIME", or "HARNESS: in force" when no reset time is known; one row per held harness | paused |
 | "Repository file" | "FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) ([Pipeline errors](pipeline.md#pipeline-errors)); one row per unusable file | failed |
 | "Drain" | "started TIME", followed by ", deadline TIME" when a deadline is set | paused |
 | "Environment" | summary lines and kept builds, as detailed below | active state line only |

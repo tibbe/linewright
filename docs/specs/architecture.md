@@ -28,6 +28,7 @@ Linewright is a Cargo workspace.
 | `linewright-web` | Everything `serve` serves at the public URL | `linewright-core` |
 | `linewright-github` | GitHub implementation of the store interface | `linewright-core` |
 | `linewright-claude` | Claude Code implementation of the harness interface | `linewright-core` |
+| `linewright-antigravity` | Antigravity implementation of the harness interface | `linewright-core` |
 | `linewright` | Entry point joining the workspace crates into `lw`, plus helper programs run by its tests | every other crate |
 
 - **Root manifest.** The root `Cargo.toml` is a virtual manifest.
@@ -136,9 +137,10 @@ everything else.
 
 ## Agent sessions
 
-Linewright uses Claude Code as its harness and runs agents in headless
-sessions. An agent's behavior depends solely on its prompt, the repository and
-what it reads during the session.
+Linewright runs each agent in a headless session through its configured harness
+([Harnesses](sessions.md#harnesses)), behind a single harness interface. An
+agent's behavior depends solely on its prompt, the repository and what it reads
+during the session.
 
 - **Shared run clone.** All sessions of a run work in the run's clone
   ([Clones and branches](runs.md#clones-and-branches)) behind a single harness

@@ -880,7 +880,7 @@ treated as nonexistent.
   | Trials | Number of ended trials out of all trials in the benchmark run. A trial counts as ended once its run ends or its environment build fails, whether or not its scorer has ended. | always |
   | Cost | Total token cost across all trials and scorers in the benchmark run ([Cost](runs.md#cost)), followed by the count of ended trials without a cost if any lack one | always |
   | Scorers | Total token cost of the benchmark run's scorers ([Results](#results)) | always |
-  | Waiting for | What the benchmark run is waiting for, such as "the usage limit, until 14:30" | while the benchmark run is `waiting` |
+  | Waiting for | What the benchmark run is waiting for, such as "the claude usage limit, until 14:30" | while the benchmark run is `waiting` |
 
 - **Chart.** A [card](components.md#card) plotting one point per configuration
   labeled with its name, with pass rate on the vertical axis and either mean

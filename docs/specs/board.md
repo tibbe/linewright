@@ -111,8 +111,8 @@ Merge blockers for a pull request in In review, checked in order:
     closes, and the pull requests that close an issue;
   - #N's status ([Statuses](#statuses)) and when `serve` last read #N;
   - each condition Linewright is waiting on before acting on #N next, along with
-    what ends the wait, such as "the usage limit, until 14:30 UTC", "the drain,
-    until `serve` restarts" or "the environment, until it is built"
+    what ends the wait, such as "the claude usage limit, until 14:30 UTC", "the
+    drain, until `serve` restarts" or "the environment, until it is built"
     ([Holds](runs.md#holds));
   - in-flight runs on #N, each with its current stage
     ([Run lifecycle](runs.md#run-lifecycle));
@@ -153,8 +153,8 @@ Merge blockers for a pull request in In review, checked in order:
   | one open issue blocking #N | "#A, until it is closed" |
   | multiple open issues blocking #N | "#A and #B, until they are closed", or "#A, #B and #C, until they are closed" |
   | the drain | "the drain, until `serve` restarts" |
-  | the usage limit, with a reset time | "the usage limit, until TIME" |
-  | the usage limit, with no reset time | "the usage limit, until no session waits for it" |
+  | a harness's usage limit, with a reset time | "the HARNESS usage limit, until TIME" |
+  | a harness's usage limit, with no reset time | "the HARNESS usage limit, until no session waits for it" |
   | the environment | "the environment, until it is built" |
   | the repository's files | "the repository's files, until the default branch has files that Linewright can use" |
   | working runs at `max-runs` | "a place among the working runs, until fewer than `max-runs` runs work" |
@@ -369,8 +369,8 @@ the "Ends when" column of [Holds](runs.md#holds):
 | a run holding #N | "Run" followed by the run's ID (such as "Run 1234") as a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) screen | "the run ends or comes to a wait" |
 | an open issue blocking #N | the blocking issue as an [item name](components.md#item-name) | "the issue is closed" |
 | the drain | "The drain" | the end of the drain |
-| the usage limit, with a reset time | "The usage limit" | TIME |
-| the usage limit, with no reset time | "The usage limit" | the end of the usage limit |
+| a harness's usage limit, with a reset time | "The HARNESS usage limit" | TIME |
+| a harness's usage limit, with no reset time | "The HARNESS usage limit" | the end of the usage limit |
 | the environment | "The environment" | the end of the environment |
 | the repository's files | "The repository's files" | the end of the files |
 | working runs at `max-runs` | "A place among the working runs" | "fewer than `max-runs` runs work" |

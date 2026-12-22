@@ -347,9 +347,14 @@ sessions' costs.
 
 - **Time.** A session's duration is the working time counted toward
   `session-timeout` ([Limits](#limits)).
-- **Tokens.** Linewright counts four token categories: input, output,
-  cache-write and cache-read.
-- **Money.** Token cost is the US dollar estimate reported by the harness. The
+- **Tokens.** Linewright counts four non-overlapping token categories: input
+  (uncached), output (including reasoning or thinking tokens), cache-write and
+  cache-read. When a harness reports token usage without a category that does
+  not apply to that harness (such as cache-write), Linewright records that
+  category as zero.
+- **Money.** Token cost is the US dollar estimate reported by the harness. When
+  a harness omits dollar cost, Linewright estimates it from the session's
+  reported per-model token counts using a compiled-in pricing catalog. The
   operator may pay a different amount, such as under a subscription.
 - **Stages.** An agent stage's cost is the cost of the turns that worked on that
   stage in its session: the turn started by the stage's prompt plus each turn
@@ -363,11 +368,13 @@ sessions' costs.
   sub-agents, counting each model request once.
 - **Run totals.** For each run, Linewright sums tokens and token cost per model
   and across all models. A run that started no sessions used zero tokens.
-- **Missing figures.** Any figure the harness omits is absent rather than
-  zero—for example, when a session crashes or when the harness cannot price a
-  model. A sum containing an absent term is itself absent, while unaffected sums
-  remain intact. Because a session without usage figures could have used any
-  model, it makes every token and cost total for the run absent.
+- **Missing figures.** Any figure neither the harness nor the pricing catalog
+  provides is absent rather than zero. This happens, for example, when a session
+  crashes, when a model is not in the pricing catalog, or when a composite model
+  does not break down tokens by underlying model. A sum containing an absent
+  term is itself absent, while unaffected sums remain intact. Because a session
+  without usage figures could have used any model, it makes every token and cost
+  total for the run absent.
 
 ## Ending
 
@@ -512,7 +519,8 @@ Runs transition between outcomes as follows:
   For each session, it keeps the transcript, the attachments directory, the cost
   ([Cost](#cost)), the model and effort (as reported by the harness, or else
   from settings), and the layer each setting came from: the worker, the
-  repository, the operator or Linewright's default.
+  repository, the operator or Linewright's default. Effort is absent when the
+  model has no effort setting.
 
 ## Failed runs
 
@@ -566,21 +574,24 @@ proceed once the hold ends.
 | Hold | In force when | Applies to | Ends when |
 | --- | --- | --- | --- |
 | a drain | `serve` is draining or stopping ([Stopping](operation.md#stopping)) | every run | `serve` restarts |
-| the usage limit | a session is waiting for the usage limit ([Usage limit](#usage-limit)) | every run | no session is waiting for the usage limit |
+| a harness's usage limit | a session on that harness is waiting for its usage limit ([Usage limit](#usage-limit)) | runs whose next session uses that harness | no session on that harness is waiting for its usage limit |
 | the environment | a setup command is configured and no environment exists ([Building](sessions.md#building)) | every run | the environment is built |
 | the files | the repository has never had valid `.linewright/` files ([Linewright's files](repository.md#linewrights-files)) | runs about to start | the default branch has valid `.linewright/` files |
 
-- **Rank.** Holds rank in the table's top-to-bottom order. When multiple holds
+- **Rank.** Holds rank in the table's top-to-bottom order, with active
+  usage-limit holds ranked alphabetically by harness name. When multiple holds
   are in force, a single-hold summary line displays only the highest-ranked
-  active hold, whereas a list displays every active hold in rank order.
+  active hold affecting the item, whereas a list displays every active hold in
+  rank order.
 
 ## Usage limit
 
-A session reaches the usage limit when the harness rejects a request because of
-the usage limit. The session then waits for the limit to lift, placing a hold on
-runs ([Holds](#holds)). If the harness can check whether the limit has lifted,
-the session continues once the harness reports it lifted; otherwise, it
-continues at the reset time stated by the harness.
+A session reaches its harness's usage limit when the harness rejects a request
+because of the usage limit. The session then waits for that limit to lift,
+placing a hold on runs whose next session uses that harness ([Holds](#holds)).
+If the harness can check whether the limit has lifted, the session continues
+once the harness reports it lifted; otherwise, it continues at the reset time
+stated by the harness.
 
 - **Waiting in place.** Reaching the usage limit does not fail the session; it
   waits inside its turn and continues once the limit lifts.
@@ -599,7 +610,7 @@ continues at the reset time stated by the harness.
   waits as long as the harness waits, and Linewright shows no reset time for it.
   If the harness ends a turn for the usage limit without stating a reset time,
   the turn fails as an infrastructure failure.
-- **Restarts.** On restart, Linewright clears the active usage limit.
+- **Restarts.** On restart, Linewright clears all active usage limits.
 
 ## Transcripts
 
@@ -613,44 +624,44 @@ continues at the reset time stated by the harness.
   line containing the tool name (as reported by the agent), the call's argument
   and the call's account. Sub-agent work appears indented under the call that
   started the sub-agent.
-- **Call arguments.** A call's argument is the input field listed below, or the
-  first text input for any other tool (empty if none exists). When the argument
-  is a path inside the session's clone, it omits the clone's root path.
+- **Call arguments.** Each harness maps its tools to the tool kinds below. A
+  call's argument is the value listed for its kind, or the first text input for
+  any other tool (empty if none exists). When the argument is a path inside the
+  session's clone, it omits the clone's root path.
 
-  | Tool | Argument |
+  | Tool kind | Argument |
   | --- | --- |
-  | Bash | `command` |
-  | Read, Write, Edit, MultiEdit | `file_path` |
-  | NotebookEdit | `notebook_path` |
-  | Grep, Glob | `pattern` |
-  | Agent, Task | `description` |
-  | Skill | `skill` |
-  | WebFetch | `url` |
-  | WebSearch, ToolSearch | `query` |
+  | Shell command | the command |
+  | File read, write or edit | the file or notebook path |
+  | File or content search | the search pattern or query |
+  | Sub-agent | the sub-agent's description or role |
+  | Skill load | the skill name |
+  | Web fetch | the URL |
+  | Web or tool search | the query |
 
 - **Single-line truncation.** A call argument, maintenance command, or
   result-quoting account appears on one line: the first line of text truncated
   to 80 characters, ending with "…" whenever any text was omitted.
 - **Call accounts.** For a call that returned without error, its account comes
-  from the first matching row below, where `N` is a count and "line", "use" and
-  "tool use" take "s" for any `N` other than `1`:
+  from the first matching row below, where `N` is a count and "line" and "tool
+  use" take "s" for any `N` other than `1`:
 
   | Call | Account |
   | --- | --- |
-  | Bash command interrupted by the agent | "interrupted" |
-  | Bash command moved to the background | "moved to the background" |
-  | any other Bash command | "exit 0, N lines", or "exit 0, no output" |
-  | Read | "N lines" (the line count read) |
-  | Write | "wrote N lines" |
-  | Edit, MultiEdit, NotebookEdit | "edited" |
-  | Skill | "loaded" |
-  | Agent or Task call whose sub-agent finished | "done, N tool uses" (counting the sub-agent's tool calls) |
-  | Agent or Task call whose sub-agent continued in the background | "started in the background" |
+  | Shell command interrupted by the agent | "interrupted" |
+  | Shell command moved to the background | "moved to the background" |
+  | any other shell command | "exit 0, N lines", or "exit 0, no output" |
+  | File read | "N lines" (the line count read) |
+  | File write | "wrote N lines" |
+  | File or notebook edit | "edited" |
+  | Skill load | "loaded" |
+  | Sub-agent call whose sub-agent finished | "done, N tool uses" (counting the sub-agent's tool calls) |
+  | Sub-agent call whose sub-agent continued in the background | "started in the background" |
   | any other call | the result on one line, or "done" when empty |
 
 - **Failed calls.** For a call that returned an error, the account is
-  "exit CODE" for a Bash command exiting with `CODE`, and "failed: "
-  followed by the single-line error for any other call.
+  "exit CODE" for a shell command exiting with `CODE`, and "failed: " followed
+  by the single-line error for any other call.
 - **Background completion.** Once a backgrounded call finishes, its account is
   "END in the background", where `END` is how the call ended as reported by
   the agent, such as "completed".
@@ -707,9 +718,10 @@ and outcome.
   a working run.
 - **Single-item view.** `runs N` lists every run that held `#N` and adds a line
   under each run for every session in that run: " WORKER: model MODEL, effort
-  EFFORT". `--json` also includes the stages each run went through with their
-  outcomes and the layer each setting came from ([Ending](#ending)), nesting
-  stages inside their enclosing group.
+  EFFORT" (omitting ", effort EFFORT" when the model has no effort setting).
+  `--json` also includes the stages each run went through with their outcomes
+  and the layer each setting came from ([Ending](#ending)), nesting stages
+  inside their enclosing group.
 - **Filtering.** `--stage`, `--since` and `--limit` narrow the list: `--stage`
   keeps runs that went through that stage, and `--since` keeps runs started at
   or after a timestamp or relative duration ago. The `--stage` help text reads
@@ -737,8 +749,9 @@ session.
 - **Selecting a run.** `--run ID` selects a specific run.
 - **Transcript format.** `logs` renders the run's transcripts according to
   [Transcripts](#transcripts), within the limits of append-only text.
-  `logs --json` emits the agent's native JSON transcript records, omitting
-  "thought" and "worked for" entries because Linewright generates them.
+  `logs --json` emits Linewright's normalized JSON transcript entry objects
+  across all harnesses, omitting "thought" and "worked for" entries because
+  Linewright generates them.
 - **Timestamps.** Each entry starts with the elapsed time since its session
   started, formatted as `h:mm:ss` (omitting hours under one hour, such as `2:10`
   or `1:02:10`) rather than a duration string so entries align. The timestamp
@@ -1016,4 +1029,5 @@ contains the run's outcome and each session's record
 - Purging old runs, transcripts or attachments.
 - Displaying run costs on Runs, on Run, or in `lw runs` and `lw logs`.
 - Linking directly to individual transcript entries.
-- Pricing tokens at rates other than those reported by the harness.
+- Custom or fetched token pricing catalogs beyond the compiled-in fallback
+  catalog.

@@ -50,7 +50,7 @@ with access to that repository.
 - **Repository CI and harness files.** Linewright uses pull request CI checks
   when the repository defines them. The harness reads its guidance files,
   skills and settings from the repository as in any session, while ignoring the
-  operator's personal Claude Code files. Sessions retain no memory across runs;
+  operator's personal harness files. Sessions retain no memory across runs;
   context for later sessions belongs in the repository.
 
 ## Repository properties
