@@ -1,5 +1,22 @@
 # syntax=docker/dockerfile:1
 
+# The sha256s in the claude stages are from
+# https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
+# (platforms.linux-x64 and linux-arm64, .checksum).
+ARG CLAUDE_CODE_VERSION=2.1.352
+
+FROM scratch AS claude-amd64
+ARG CLAUDE_CODE_VERSION
+ADD --chmod=755 --checksum=sha256:8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa \
+    https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-x64/claude /claude
+
+FROM scratch AS claude-arm64
+ARG CLAUDE_CODE_VERSION
+ADD --chmod=755 --checksum=sha256:c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588 \
+    https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-arm64/claude /claude
+
+FROM claude-${TARGETARCH} AS claude
+
 FROM runtime AS playwright
 USER root
 RUN apt-get update \
@@ -71,4 +88,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init.sh https://sh.rustu
     && cd /tmp/toolchain && rustup toolchain install
 COPY --link --from=check-tools /opt/check-tools /opt/check-tools
 COPY linewright.yaml ./
+COPY --link --from=claude /claude /usr/local/bin/claude
+ARG CLAUDE_CODE_VERSION
+RUN claude --version | grep -qF "${CLAUDE_CODE_VERSION} "
 COPY --link --from=base /usr/local/bin/lw /usr/local/bin/lw

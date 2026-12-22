@@ -125,18 +125,26 @@ recorded session's prompts and answers first.
 
 ## Run it in a container
 
-The published base image, `ghcr.io/tibbe/linewright`, includes `lw`, Claude
-Code, `git`, `gh`, `jq`, `python3`, and `ripgrep` on Debian (without Node.js)
-for `linux/amd64` and `linux/arm64`. Extend it with your project's toolchain:
+The published base image, `ghcr.io/tibbe/linewright`, includes `lw`, `git`,
+`gh`, `jq`, `python3`, and `ripgrep` on Debian (without Node.js) for
+`linux/amd64` and `linux/arm64`. It carries no harness. Extend it with each
+harness your configuration and pipeline use, and your project's toolchain:
 
 ```dockerfile
 FROM ghcr.io/tibbe/linewright:latest
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends nodejs npm \
+    && apt-get install -y --no-install-recommends curl nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 USER linewright
+ENV PATH=/home/linewright/.local/bin:$PATH
+# Claude Code, for claude/ models
+RUN curl -fsSL https://claude.ai/install.sh | bash && claude --version
+# Antigravity CLI, for antigravity/ models
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash && agy --version
 ```
+
+Keep only the harnesses you use.
 
 - **Architecture-specific downloads:** If your `Dockerfile` downloads prebuilt
   binaries, select the archive using Docker's `TARGETARCH` build argument
