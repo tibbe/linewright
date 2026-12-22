@@ -97,7 +97,7 @@ pub struct Dispatching<'a> {
     /// The events new since the last dispatch.
     pub new: &'a [Event],
     /// The events that waited after the last dispatch.
-    pub waiting: &'a [Event],
+    pub waiting: &'a [WaitedEvent],
     /// The runs in flight, and each failed run of `ready`.
     pub runs: &'a [RunState],
     /// The runs that are about to go on, each one of `runs`.
@@ -128,7 +128,9 @@ pub struct Dispatched {
     /// go on, in order, with why: a hold or `max-runs`. A run that another
     /// run holds back is not one of them.
     pub held_back: Vec<(RunId, HeldBack)>,
-    /// Every event that waits now, in the order in which they happened.
+    /// Every event that waits now, in the order in which they happened: of
+    /// the events for one entry on one item, or for one entry without an
+    /// item, only the newest.
     pub wait: Vec<Waits>,
     /// Each schedule's last time, where it changed.
     pub schedules: LastTimes,
@@ -153,10 +155,43 @@ pub struct Start {
     pub pull: Option<Number>,
 }
 
+/// An event that waited after the last dispatch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitedEvent {
+    pub event: Event,
+    /// Since when an event for its entry and item has waited.
+    pub since: Timestamp,
+}
+
+impl From<Event> for WaitedEvent {
+    /// The event, which waits since it happened.
+    fn from(event: Event) -> WaitedEvent {
+        WaitedEvent {
+            since: event.at,
+            event,
+        }
+    }
+}
+
+impl From<Waits> for WaitedEvent {
+    fn from(waits: Waits) -> WaitedEvent {
+        WaitedEvent {
+            event: waits.event,
+            since: waits.since,
+        }
+    }
+}
+
 /// An event that waits, and why, with what its run would do first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waits {
     pub event: Event,
+    /// Since when an event for its entry and item has waited: when the
+    /// first of the events that it replaced happened, or else it.
+    pub since: Timestamp,
+    /// The entry of `on`, from 1, whose run it would start: `None` while
+    /// there is no pipeline.
+    pub entry: Option<NonZeroU32>,
     pub why: Why,
     pub next: Next,
 }
@@ -294,32 +329,60 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         }
     }
 
-    let mut events: Vec<Event> = input.waiting.to_vec();
-    events.extend(input.new.iter().cloned());
+    let mut events: Vec<(Option<Timestamp>, Event)> = input
+        .waiting
+        .iter()
+        .map(|waited| (Some(waited.since), waited.event.clone()))
+        .chain(input.new.iter().map(|event| (None, event.clone())))
+        .collect();
     let Some(pipeline) = input.pipeline else {
-        events.sort_by_key(|event| event.at);
+        events.sort_by_key(|(_, event)| event.at);
         out.wait = events
             .into_iter()
-            .map(|event| Waits {
+            .map(|(since, event)| Waits {
+                since: since.unwrap_or(event.at),
                 event,
+                entry: None,
                 why: Why::Hold(Hold::Files),
                 next: Next::NoSession,
             })
             .collect();
         return out;
     };
-    events.extend(due(input, pipeline, &mut out.schedules));
-    events.sort_by_key(|event| event.at);
+    events.extend(
+        due(input, pipeline, &mut out.schedules)
+            .into_iter()
+            .map(|event| (None, event)),
+    );
+    events.sort_by_key(|(_, event)| event.at);
+    let fitted: Vec<(Option<Timestamp>, Event, Fitting<'_>)> = events
+        .into_iter()
+        .filter_map(|(since, event)| {
+            let fitting = entry_for(input, pipeline, &event)?;
+            Some((since, event, fitting))
+        })
+        .collect();
+    let keys: Vec<(NonZeroU32, Option<Number>)> =
+        fitted.iter().map(|(_, _, fitting)| fitting.key()).collect();
+    let mut waiting_since: BTreeMap<(NonZeroU32, Option<Number>), Timestamp> = BTreeMap::new();
 
-    for event in events {
-        let Some(Fitting {
+    for (i, (since, event, fitting)) in fitted.into_iter().enumerate() {
+        let key = keys[i];
+        if let Some(since) = since
+            && keys[i + 1..].contains(&key)
+        {
+            let earliest = waiting_since
+                .get(&key)
+                .map_or(since, |&other| other.min(since));
+            waiting_since.insert(key, earliest);
+            continue;
+        }
+        let since = since.into_iter().chain(waiting_since.remove(&key)).min();
+        let Fitting {
             n: entry,
             entry: on,
             item,
-        }) = entry_for(input, pipeline, &event)
-        else {
-            continue;
-        };
+        } = fitting;
         let holder = match item {
             Some((n, _)) => counted.iter().find(|c| c.holds(n)),
             None => counted
@@ -354,7 +417,18 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             (working >= input.max_runs).then_some(Why::Queued)
         });
         if let Some(why) = held.or(kept) {
-            out.wait.push(Waits { event, why, next });
+            let replaced = out
+                .wait
+                .iter()
+                .position(|older| older.entry == Some(entry) && older.event.item == event.item)
+                .map(|n| out.wait.remove(n).since);
+            out.wait.push(Waits {
+                since: since.into_iter().chain(replaced).min().unwrap_or(event.at),
+                event,
+                entry: Some(entry),
+                why,
+                next,
+            });
             continue;
         }
         let (number, pull) = match item {
@@ -435,6 +509,14 @@ struct Fitting<'a> {
     item: Option<(Number, &'a ItemObserved)>,
 }
 
+impl Fitting<'_> {
+    /// What at most one waiting event has: its entry, with its item where it
+    /// has one.
+    fn key(&self) -> (NonZeroU32, Option<Number>) {
+        (self.n, self.item.map(|(n, _)| n))
+    }
+}
+
 /// The first entry of `pipeline`'s `on`, from 1, whose event and filter fit
 /// `event`, about `item`, its number and what the store shows of it.
 pub fn first_entry<'a>(
@@ -467,8 +549,8 @@ fn entries(pipeline: &Pipeline) -> impl Iterator<Item = (NonZeroU32, &Entry)> {
         .filter_map(|(n, entry)| Some((NonZeroU32::new(n)?, entry)))
 }
 
-/// The events of `pipeline`'s schedules that came due by `input.now`, but for one
-/// whose event still waits, each schedule's new last time put in `times`.
+/// The events of `pipeline`'s schedules that came due by `input.now`, each
+/// schedule's new last time put in `times`.
 fn due(input: &Dispatching<'_>, pipeline: &Pipeline, times: &mut LastTimes) -> Vec<Event> {
     let mut events = Vec::new();
     for (entry, on) in entries(pipeline) {
@@ -494,13 +576,6 @@ fn due(input: &Dispatching<'_>, pipeline: &Pipeline, times: &mut LastTimes) -> V
             continue;
         };
         times.insert(key, time);
-        if input
-            .waiting
-            .iter()
-            .any(|event| event.schedule == Some(entry))
-        {
-            continue;
-        }
         events.push(Event {
             json: EventJson::CronFired {
                 schedule: schedule.text().to_string(),

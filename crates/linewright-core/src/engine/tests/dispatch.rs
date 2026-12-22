@@ -150,7 +150,7 @@ struct Given {
     /// use, so that the dispatch has no pipeline.
     no_files: bool,
     new: Vec<Event>,
-    waiting: Vec<Event>,
+    waiting: Vec<WaitedEvent>,
     runs: Vec<RunState>,
     ready: Vec<Ready>,
     observed: Observed,
@@ -304,7 +304,7 @@ fn an_event_on_a_blocked_issue_waits_and_starts_once_its_last_blocker_closes() {
     );
 
     given.new = Vec::new();
-    given.waiting = vec![labeled(1, "ready-for-agent", at(10, 0))];
+    given.waiting = vec![labeled(1, "ready-for-agent", at(10, 0)).into()];
     given.observed = observed(&[(1, issue(&["ready-for-agent"]))]);
 
     let unblocked = given.dispatch();
@@ -344,9 +344,13 @@ fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_w
 }
 
 #[test_log::test]
-fn queue_has_events_on_what_a_working_run_holds_wait_in_order_and_start_once_it_ends() {
+fn events_of_two_entries_on_an_item_that_a_working_run_holds_both_wait_and_start_in_order_once_it_ends()
+ {
     let mut given = Given::new();
-    given.new = vec![reviewed(8, at(10, 5)), reviewed(8, at(10, 0))];
+    given.new = vec![
+        merged_changing(8, at(10, 5), &["docs/usage.md"]),
+        reviewed(8, at(10, 0)),
+    ];
     given.observed = observed(&[(8, pull_request())]);
     given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
 
@@ -361,7 +365,7 @@ fn queue_has_events_on_what_a_working_run_holds_wait_in_order_and_start_once_it_
         ]
     );
 
-    given.waiting = working.wait.into_iter().map(|w| w.event).collect();
+    given.waiting = working.wait.into_iter().map(WaitedEvent::from).collect();
     given.new = vec![];
     given.runs = vec![];
 
@@ -631,6 +635,8 @@ fn a_usage_limit_keeps_events_waiting_only_where_their_run_starts_with_a_session
         dispatched.wait,
         [Waits {
             event: labeled(1, "ready-for-agent", at(10, 0)),
+            since: at(10, 0),
+            entry: Some(entry(1)),
             why: Why::Hold(claude_limit()),
             next: on_claude(),
         }]
@@ -659,7 +665,7 @@ fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
     let mut given = Given::new();
     given.no_files = true;
     given.holds = vec![Hold::Files];
-    given.waiting = vec![labeled(2, "ready-for-agent", at(10, 5))];
+    given.waiting = vec![labeled(2, "ready-for-agent", at(10, 5)).into()];
     given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
     given.observed = observed(&[
         (1, issue(&["ready-for-agent"])),
@@ -775,7 +781,7 @@ fn a_schedule_starts_a_run_of_its_own_entry_where_another_has_the_same_expressio
 }
 
 #[test_log::test]
-fn a_schedule_whose_event_waits_adds_no_other_however_many_times_pass() {
+fn a_schedule_whose_event_waits_has_it_replaced_by_its_newest_time_once_others_pass() {
     let mut given = Given::new();
     given.runs = vec![in_flight(1, 6, None, None, false)];
     let monday = at(6, 0) - chrono::TimeDelta::days(1);
@@ -786,21 +792,32 @@ fn a_schedule_whose_event_waits_adds_no_other_however_many_times_pass() {
     assert_eq!(dispatched.start, []);
     assert_eq!(whys(&dispatched), [(monday, Why::Turn(Holder::Run(id(1))))]);
 
-    given.waiting = dispatched
-        .wait
-        .into_iter()
-        .map(|waits| waits.event)
-        .collect();
+    given.waiting = dispatched.wait.into_iter().map(WaitedEvent::from).collect();
     given.schedules = BTreeMap::from([(weekly(), monday)]);
-    given.now = at(12, 0) + chrono::TimeDelta::days(7);
+
+    let unchanged = given.dispatch();
+
+    assert_eq!(whys(&unchanged), [(monday, Why::Turn(Holder::Run(id(1))))]);
+    assert_eq!(unchanged.schedules, LastTimes::new(), "no time passed");
+
+    let next_monday = monday + chrono::TimeDelta::days(14);
+    given.now = at(12, 0) + chrono::TimeDelta::days(14);
 
     let later = given.dispatch();
 
-    assert_eq!(whys(&later), [(monday, Why::Turn(Holder::Run(id(1))))]);
+    assert_eq!(whys(&later), [(next_monday, Why::Turn(Holder::Run(id(1))))]);
+    assert_eq!(later.schedules, BTreeMap::from([(weekly(), next_monday)]));
+
+    given.runs = vec![];
+
+    let freed = given.dispatch();
+
+    assert_eq!(started(&freed), [(None, 6)]);
     assert_eq!(
-        later.schedules,
-        BTreeMap::from([(weekly(), monday + chrono::TimeDelta::days(7))])
+        freed.start[0].event.at, next_monday,
+        "the newest time replaces the waiting one as the entry comes free"
     );
+    assert_eq!(freed.wait, []);
 }
 
 #[test_log::test]
@@ -842,7 +859,7 @@ fn a_wait_that_ended_beside_a_working_run_goes_on_once_that_run_ends_before_the_
     assert_eq!(whys(&held), [(at(10, 30), Why::Held(Holder::Run(id(2))))]);
 
     given.new = vec![];
-    given.waiting = held.wait.into_iter().map(|w| w.event).collect();
+    given.waiting = held.wait.into_iter().map(WaitedEvent::from).collect();
     for (holder, ending) in [
         (None, "ends"),
         (
@@ -976,4 +993,143 @@ fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
 
     assert_eq!(queued.go_on, [id(1)]);
     assert_eq!(queued.held_back, [(id(2), HeldBack::Queued)]);
+}
+
+/// What an event can wait for.
+#[derive(Clone, Copy, Debug)]
+enum WaitingFor {
+    HoldingRun,
+    BlockingIssue,
+    Hold,
+    PlaceUnderMaxRuns,
+}
+
+/// Events on #8 that wait for something.
+struct Waiting {
+    /// The inputs that make them wait.
+    given: Given,
+    why: Why,
+    /// The entry whose run they would start.
+    entry: u32,
+    /// An event on an item at a time.
+    event: fn(u64, Timestamp) -> Event,
+}
+
+fn ready_for_agent(n: u64, when: Timestamp) -> Event {
+    labeled(n, "ready-for-agent", when)
+}
+
+impl WaitingFor {
+    fn waiting(self) -> Waiting {
+        let mut given = Given::new();
+        given.observed = observed(&[(8, issue(&["ready-for-agent"]))]);
+        let (why, entry, event): (_, _, fn(u64, Timestamp) -> Event) = match self {
+            WaitingFor::HoldingRun => {
+                given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+                given.observed = observed(&[(8, pull_request())]);
+                (Why::Held(Holder::Run(id(1))), 3, reviewed)
+            }
+            WaitingFor::BlockingIssue => {
+                given.observed = observed(&[(
+                    8,
+                    ItemObserved {
+                        open_blockers: vec![Number(3)],
+                        ..issue(&["ready-for-agent"])
+                    },
+                )]);
+                (Why::Blocked(vec![Number(3)]), 1, ready_for_agent)
+            }
+            WaitingFor::Hold => {
+                given.holds = vec![Hold::Drain];
+                (Why::Hold(Hold::Drain), 1, ready_for_agent)
+            }
+            WaitingFor::PlaceUnderMaxRuns => {
+                given.max_runs = 1;
+                given.runs = vec![in_flight(1, 2, Some(7), None, false)];
+                (Why::Queued, 1, ready_for_agent)
+            }
+        };
+        Waiting {
+            given,
+            why,
+            entry,
+            event,
+        }
+    }
+}
+
+#[test_log::test]
+fn two_events_for_one_entry_on_one_item_wait_as_one_the_newer_whatever_they_wait_for() {
+    for case in [
+        WaitingFor::HoldingRun,
+        WaitingFor::BlockingIssue,
+        WaitingFor::Hold,
+        WaitingFor::PlaceUnderMaxRuns,
+    ] {
+        let Waiting {
+            mut given,
+            why,
+            entry: on,
+            event,
+        } = case.waiting();
+        given.new = vec![event(8, at(10, 5)), event(8, at(10, 0))];
+
+        let together = given.dispatch();
+
+        assert_eq!(together.start, [], "{case:?}");
+        assert_eq!(
+            whys(&together),
+            [(at(10, 5), why.clone())],
+            "{case:?}: of two new events"
+        );
+        assert_eq!(together.wait[0].since, at(10, 0), "{case:?}");
+
+        given.new = vec![event(8, at(10, 10))];
+        given.waiting = together.wait.into_iter().map(WaitedEvent::from).collect();
+
+        let later = given.dispatch();
+
+        assert_eq!(
+            later
+                .wait
+                .iter()
+                .map(|waits| (waits.event.at, waits.since, waits.entry, waits.why.clone()))
+                .collect::<Vec<_>>(),
+            [(at(10, 10), at(10, 0), Some(entry(on)), why)],
+            "{case:?}: a newer event replaces the waiting one"
+        );
+    }
+}
+
+#[test_log::test]
+fn a_newer_event_replaces_a_waiting_one_for_its_entry_and_item_even_as_the_item_comes_free() {
+    let mut given = Given::new();
+    given.observed = observed(&[(8, pull_request())]);
+    given.waiting = vec![reviewed(8, at(10, 0)).into(), reviewed(8, at(10, 5)).into()];
+    given.new = vec![reviewed(8, at(10, 10))];
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(started(&dispatched), [(Some(8), 3)]);
+    assert_eq!(dispatched.start[0].event.at, at(10, 10));
+    assert_eq!(dispatched.wait, []);
+}
+
+#[test_log::test]
+fn two_events_without_an_item_for_one_entry_wait_as_one_the_newer() {
+    let mut given = Given::new();
+    given.pipeline = check_pipeline(Some(
+        &PIPELINE.replace("    overlap: skip\n", "    overlap: queue\n"),
+    ))
+    .unwrap();
+    given.runs = vec![in_flight(1, 5, None, None, false)];
+    given.new = vec![workflow_failed(2, at(10, 5)), workflow_failed(1, at(10, 0))];
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(
+        whys(&dispatched),
+        [(at(10, 5), Why::Turn(Holder::Run(id(1))))]
+    );
+    assert_eq!(dispatched.wait[0].entry, Some(entry(5)));
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::TimeDelta;
+use linewright_core::clock::Clock as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Login, Number};
@@ -452,6 +453,98 @@ async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_w
         second.branch.as_deref(),
         Some("linewright/1-export-the-report"),
         "a later run on the issue goes on from its branch"
+    );
+}
+
+/// A world whose repository holds the pipeline, seen once, with a comment
+/// on an issue starting a run at `design` too.
+async fn with_comments_starting_runs() -> World {
+    let mut world = World::new().await;
+    let on_comments = "  - event: issue_commented\n    then: design\nstages:\n";
+    commit_pipeline(&world, &PIPELINE.replacen("stages:\n", on_comments, 1)).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn the_board_shows_two_comments_waiting_for_a_hold_as_one_event_waiting_since_the_first() {
+    let mut world = with_comments_starting_runs().await;
+    world.factory.draining().cancel();
+    let issue = ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    let mut before_comments = vec![];
+    for author in ["alice", "bob"] {
+        world.clock.advance(TimeDelta::minutes(1));
+        before_comments.push(world.clock.now());
+        world
+            .store
+            .comment_as(author, issue, "Stream it instead.")
+            .unwrap();
+        world.factory.cycle().await.unwrap();
+    }
+
+    let view = view_served(world).await;
+
+    let waiting: Vec<_> = view
+        .work
+        .waiting
+        .iter()
+        .map(|waiting| (waiting.item, waiting.at))
+        .collect();
+    let [labeled, commented] = waiting[..] else {
+        panic!("not the label's event and one comment's: {waiting:?}");
+    };
+    assert_eq!(labeled.0, Some(issue));
+    assert!(labeled.1 < before_comments[0], "{waiting:?}");
+    assert_eq!(commented.0, Some(issue));
+    assert!(
+        (before_comments[0]..before_comments[1]).contains(&commented.1),
+        "since the first comment: {waiting:?}"
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn two_comments_on_an_item_that_a_working_run_holds_start_one_run_once_it_ends_for_the_newer()
+{
+    let mut world = with_comments_starting_runs().await;
+    let (mut gate, post) = gate();
+    let post = Arc::new(post);
+    let designs = Arc::new(AtomicUsize::new(0));
+    world.harness.on_stage("design", move |_| {
+        if designs.fetch_add(1, Ordering::SeqCst) == 0 {
+            post.wait();
+        }
+        Ok(json!({ "outcome": "designed" }).into())
+    });
+    world
+        .harness
+        .on_stage("implement", |_| Ok(json!({ "outcome": "done" }).into()));
+    let issue = ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+    for author in ["alice", "bob"] {
+        world.clock.advance(TimeDelta::minutes(1));
+        world
+            .store
+            .comment_as(author, issue, "Stream it instead.")
+            .unwrap();
+        world.factory.cycle().await.unwrap();
+    }
+
+    gate.release();
+    world.factory.settle().await;
+
+    let runs = runs_of(&world).await;
+    let second = runs.get(run(2)).await.unwrap().unwrap();
+    assert_eq!(second.item_number(), Some(issue));
+    assert_eq!(
+        second.started_by.event,
+        json!({ "event": "issue_commented", "actor": "bob" })
+    );
+    assert!(
+        runs.get(run(3)).await.unwrap().is_none(),
+        "the newer comment replaced the older as it waited"
     );
 }
 

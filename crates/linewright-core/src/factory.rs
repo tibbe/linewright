@@ -970,7 +970,7 @@ impl Factory {
             .iter()
             .map(|waits| Waiting {
                 item: waits.event.item,
-                at: waits.event.at,
+                at: waits.since,
                 why: waits.why.clone(),
                 next: waits.next,
             })
@@ -1534,9 +1534,15 @@ impl Pipelines {
         }
         self.end_waits(now, reads).await;
         let files = self.files.clone();
-        let waiting: Vec<engine::Event> = self.waiting.iter().map(|w| w.event.clone()).collect();
+        let waiting: Vec<engine::WaitedEvent> = self
+            .waiting
+            .iter()
+            .cloned()
+            .map(engine::WaitedEvent::from)
+            .collect();
         if let Some(files) = &files {
-            let mut all = waiting.clone();
+            let mut all: Vec<engine::Event> =
+                waiting.iter().map(|waited| waited.event.clone()).collect();
             all.extend(self.new.iter().cloned());
             self.read_start_facts(files.pipeline(), &all).await?;
         }
@@ -1623,14 +1629,25 @@ impl Pipelines {
             while let Some(start) = starts.next() {
                 let (event, entry) = (start.event.clone(), start.entry);
                 if let Err(error) = self.start(&files, start, now).await {
-                    let queued = |waits, of| engine::Waits {
+                    let queued = |waits: engine::Event, of| engine::Waits {
+                        since: waits.at,
                         event: waits,
+                        entry: Some(of),
                         why: engine::Why::Queued,
                         next: first_steps.get(&of).copied().unwrap_or(Next::NoSession),
                     };
-                    self.waiting.push(queued(event, entry));
-                    self.waiting
-                        .extend(starts.map(|later| queued(later.event, later.entry)));
+                    let waits_already = |unstarted: &engine::Waits| {
+                        self.waiting.iter().any(|waits| {
+                            waits.entry == unstarted.entry
+                                && waits.event.item == unstarted.event.item
+                        })
+                    };
+                    let unstarted: Vec<engine::Waits> = [queued(event, entry)]
+                        .into_iter()
+                        .chain(starts.map(|later| queued(later.event, later.entry)))
+                        .filter(|unstarted| !waits_already(unstarted))
+                        .collect();
+                    self.waiting.extend(unstarted);
                     self.waiting.sort_by_key(|waits| waits.event.at);
                     return Err(error);
                 }

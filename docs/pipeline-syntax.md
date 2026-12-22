@@ -187,6 +187,12 @@ block new events on their item, so matching events start immediately.
 | `queue` | Queues the event until the active run ends or enters a wait, then evaluates it. |
 | `skip` | Drops the event without starting a run. |
 
+At most one event per entry and item (or per entry, for itemless runs) waits
+to start a run, whatever it waits for: a working run, a blocking issue, a hold
+or a place under `max-runs`. A newer event for the same entry and item
+replaces the waiting one. For `cron_fired`, a newer scheduled time replaces
+the one that waits.
+
 ### `on[*].then`
 
 **Type:** string · **Required:** yes
