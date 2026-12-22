@@ -4,6 +4,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use crate::checks;
 use crate::domain::Requirement;
 use crate::git::CommitId;
 use crate::outputs::{OutputError, OutputName};
@@ -54,7 +55,9 @@ pub struct OutputFailed {
     pub error: OutputError,
 }
 
-/// What a wait for `checks` lacked at its deadline.
+/// What a wait for `checks` lacked at its deadline: the head moved off
+/// the wait's commit, or what kept the commit's checks from settling, in
+/// the words of [`checks::ChecksLack`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChecksLack {
     /// The head of the pull request is no longer the wait's commit.
@@ -63,14 +66,26 @@ pub enum ChecksLack {
     /// what the store said.
     RequiredUnreadable(String),
     NoneAppeared,
-    /// The names of the checks still running.
+    /// The names of the checks still running, sorted.
     Running(NonEmpty<String>),
     /// The names of the checks that the base branch requires and that have
-    /// not reported.
+    /// not reported, sorted.
     RequiredMissing(NonEmpty<String>),
-    /// The names of the workflows whose runs on the commit have not
-    /// finished.
+    /// The names of the workflows whose runs on the commit are unfinished
+    /// or wait for approval.
     Unfinished(NonEmpty<String>),
+}
+
+impl From<checks::ChecksLack> for ChecksLack {
+    fn from(lack: checks::ChecksLack) -> ChecksLack {
+        match lack {
+            checks::ChecksLack::RequiredUnreadable(error) => ChecksLack::RequiredUnreadable(error),
+            checks::ChecksLack::NoneAppeared => ChecksLack::NoneAppeared,
+            checks::ChecksLack::Running(names) => ChecksLack::Running(names),
+            checks::ChecksLack::RequiredMissing(names) => ChecksLack::RequiredMissing(names),
+            checks::ChecksLack::Unfinished(workflows) => ChecksLack::Unfinished(workflows),
+        }
+    }
 }
 
 /// What a wait for `merge-allowed` lacked at its deadline.
@@ -123,23 +138,15 @@ impl fmt::Display for FailReason {
 
 impl fmt::Display for ChecksLack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ChecksLack::HeadMoved(commit) => head_moved(f, commit),
-            ChecksLack::RequiredUnreadable(error) => write!(
-                f,
-                "the checks that the base branch requires could not be read: {error}"
-            ),
-            ChecksLack::NoneAppeared => f.write_str("no check has appeared"),
-            ChecksLack::Running(names) => f.write_str(&quoted(names)),
-            ChecksLack::RequiredMissing(names) => write!(
-                f,
-                "{}, which the base branch requires, have not reported",
-                quoted(names)
-            ),
-            ChecksLack::Unfinished(workflows) => {
-                write!(f, "{} have not finished", quoted(workflows))
-            }
-        }
+        let unsettled = match self.clone() {
+            ChecksLack::HeadMoved(commit) => return head_moved(f, &commit),
+            ChecksLack::RequiredUnreadable(error) => checks::ChecksLack::RequiredUnreadable(error),
+            ChecksLack::NoneAppeared => checks::ChecksLack::NoneAppeared,
+            ChecksLack::Running(names) => checks::ChecksLack::Running(names),
+            ChecksLack::RequiredMissing(names) => checks::ChecksLack::RequiredMissing(names),
+            ChecksLack::Unfinished(workflows) => checks::ChecksLack::Unfinished(workflows),
+        };
+        unsettled.fmt(f)
     }
 }
 
@@ -159,12 +166,6 @@ impl fmt::Display for MergeLack {
             }
         }
     }
-}
-
-/// Each of `names` in backticks, joined by ", ".
-fn quoted(names: &NonEmpty<String>) -> String {
-    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    names.join(", ")
 }
 
 fn head_moved(f: &mut fmt::Formatter<'_>, commit: &CommitId) -> fmt::Result {

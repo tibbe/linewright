@@ -1065,8 +1065,8 @@ impl fmt::Display for Requirement {
 
 pub use crate::checks::{Check, CheckState};
 
-/// What the store shows of the checks on a pull request's head, which a
-/// wait for `checks` reads to tell whether they have settled.
+/// What the store shows of the checks on a pull request's head, enough to
+/// tell whether they have settled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChecksRead {
     /// The check runs and the commit statuses on the pull request's head

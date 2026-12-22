@@ -1,8 +1,7 @@
 //! When a wait ends, and what it lacks while it does not.
 
-use std::collections::BTreeSet;
-
-use crate::domain::{CheckState, ChecksRead, Mergeability, Pull, Required};
+use crate::checks::{self, Settled, Settlement};
+use crate::domain::{ChecksRead, Mergeability, Pull};
 use crate::git::CommitId;
 use crate::pipeline::{Outcome, WaitFor};
 use crate::store::json::NonEmpty;
@@ -69,49 +68,18 @@ pub(super) fn stands(
 }
 
 /// `failed` where a check failed, else `passed`, once the checks on
-/// `commit` have settled; else the first thing that they lack, in the
-/// order that the reasons of a deadline take.
+/// `commit`, the head, have settled; else what the wait lacks: first that
+/// the head moved off `commit`.
 fn checks_stand(commit: &CommitId, read: &ChecksRead) -> Result<Outcome, ChecksLack> {
     if read.head() != commit {
         return Err(ChecksLack::HeadMoved(commit.clone()));
     }
-    let required = match &read.required {
-        Required::Read(names) => names,
-        Required::Unreadable(error) => return Err(ChecksLack::RequiredUnreadable(error.clone())),
-    };
-    if read.checks.is_empty() {
-        return Err(ChecksLack::NoneAppeared);
-    }
-    let running: BTreeSet<String> = read
-        .checks
-        .iter()
-        .filter(|check| check.state == CheckState::Running)
-        .map(|check| check.name.to_string())
-        .collect();
-    if let Some(running) = NonEmpty::from_vec(running.into_iter().collect()) {
-        return Err(ChecksLack::Running(running));
-    }
-    let reported: BTreeSet<&str> = read
-        .checks
-        .iter()
-        .map(|check| check.name.as_str())
-        .collect();
-    let missing = required
-        .iter()
-        .filter(|name| !reported.contains(name.as_str()))
-        .cloned();
-    if let Some(missing) = NonEmpty::from_vec(missing.collect()) {
-        return Err(ChecksLack::RequiredMissing(missing));
-    }
-    if let Some(unfinished) = NonEmpty::from_vec(read.unfinished.clone()) {
-        return Err(ChecksLack::Unfinished(unfinished));
-    }
     let [passed, failed] = WaitFor::Checks.outcomes();
-    let a_check_failed = read
-        .checks
-        .iter()
-        .any(|check| check.state == CheckState::Failed);
-    Ok(Outcome::new(if a_check_failed { failed } else { passed }))
+    match checks::settle(read) {
+        Settlement::Settled(Settled::Success { .. }) => Ok(Outcome::new(passed)),
+        Settlement::Settled(Settled::Failure { .. }) => Ok(Outcome::new(failed)),
+        Settlement::Unsettled(lack) => Err(lack.into()),
+    }
 }
 
 /// `allowed` or `behind` where the store says so of `commit`, the head;
