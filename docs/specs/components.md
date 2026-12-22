@@ -358,8 +358,10 @@ grouped under its session heading:
   duration is shown.
 - **Session settings.** One expandable row below the session heading in
   `text-sm` and `secondary-text` (`mb-1`), omitted when the session has no
-  recorded settings yet: "Worker WORKER, model MODEL, effort EFFORT" (or "Model
-  MODEL, effort EFFORT" for a session without a worker, such as a trial scorer).
+  recorded settings yet. It reads "Worker WORKER, model MODEL, effort EFFORT",
+  or "Model MODEL, effort EFFORT" for a session without a worker (such as a
+  trial scorer). When the model has no effort setting, it omits ", effort
+  EFFORT".
   Clicking the line expands a detail block, just like an entry, listing one
   "SETTING: SOURCE" line per session setting
   ([Session settings](operation.md#session-settings)) followed by `maintenance`.

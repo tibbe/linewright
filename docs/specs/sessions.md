@@ -24,6 +24,28 @@ session can install the project's private packages.
    than in every session, so that sessions and the host do not spend time
    repeating the same preparation.
 
+## Harnesses
+
+Linewright runs each session through one of its supported harnesses, selected by
+the prefix of the session's `model` (`HARNESS/MODEL`, split at the first `/`).
+Each harness runs its unmodified program in headless mode.
+
+| Harness | Program | Built-in pass-through variables |
+| --- | --- | --- |
+| `claude` | `claude` (Claude Code) | `ANTHROPIC_*`, `CLAUDE_*` |
+| `antigravity` | `agy` (Google Antigravity) | `AGY_*`, `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`, `DBUS_SESSION_BUS_ADDRESS` |
+
+- **Effort mapping.** Each harness passes the session's resolved `effort` to its
+  program. When a model supports only a subset of Linewright's `effort` levels,
+  the harness maps the resolved `effort` to the nearest supported level for that
+  model, breaking ties toward the lower level. When a model has no effort
+  setting (such as Antigravity's orchestrator models), the harness omits
+  `effort`.
+- **Antigravity authentication.** An Antigravity session authenticates using the
+  first available mechanism: Google Cloud Application Default Credentials when
+  `AGY_ADC_AUTH` is set, `GEMINI_API_KEY` (selecting the Gemini API provider)
+  when set, or the host's Antigravity login.
+
 ## Session capabilities
 
 Linewright gives each session the capabilities required for its work and
@@ -77,14 +99,14 @@ pass-through variables listed below, and the variables set by Linewright.
 | `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | Standard directories for tool settings and caches |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` (uppercase or lowercase) | Host network proxy settings |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS` | Trusted host certificate authorities |
-| `ANTHROPIC_*`, `CLAUDE_*` | Harness settings and credentials |
+| The session's harness variables ([Harnesses](#harnesses)) | Harness settings and credentials |
 
 - **Prefix patterns.** A variable name ending in `*` matches every variable
   with that prefix.
-- **Harness namespaces.** Among harness variables, the table above passes only
-  those in the harness's own namespaces. The operator passes or sets variables
-  outside those namespaces, such as `DISABLE_TELEMETRY`, like any other
-  variable.
+- **Other harness variables.** The operator passes or sets harness variables not
+  listed under [Harnesses](#harnesses), such as `DISABLE_TELEMETRY`, like any
+  other variable. A setup command belongs to no harness and receives no built-in
+  harness variables.
 - **Precedence.** A variable set by Linewright replaces any passed variable of
   the same name from the table above or `session-pass-env`, and a value from
   `session-env` replaces a passed value.

@@ -60,7 +60,7 @@ sessions.
 ```yaml
 workers:
   design:
-    model: opus
+    model: claude/opus
     effort: high
   implement: {}
 ```
