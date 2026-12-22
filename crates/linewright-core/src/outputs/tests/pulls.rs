@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{can_of, planned_where, repo, run_on_issue, sent_back};
-use crate::domain::{CheckState, Login, MergeMethod, Number};
+use crate::domain::{CheckState, Login, MergeMethod, Mergeability, Number, Requirement};
 use crate::outputs::*;
 use crate::runs::End;
 use crate::store::ThreadShown;
@@ -40,16 +40,31 @@ fn mergeable() -> PullShown {
     }
 }
 
+/// The store permitting the merge of `c0ffee`, the head of [`mergeable`].
+fn permitted() -> MergeShown {
+    MergeShown {
+        head: "c0ffee".into(),
+        mergeability: Mergeability::Clean,
+    }
+}
+
 fn showing(pull: PullShown) -> Shown {
     Shown {
         pulls: BTreeMap::from([(Number(8), pull)]),
+        merges: BTreeMap::from([(Number(8), permitted())]),
         ..Shown::default()
     }
 }
 
 /// What a `merge_pull_request` from `can`, giving `merge`, comes to where
-/// the store shows #8 as `pull`.
+/// the store shows #8 as `pull`, its merge permitted.
 fn merging(can: &str, merge: &Value, pull: PullShown) -> Result<Planned, OutputError> {
+    merging_where(can, merge, &showing(pull))
+}
+
+/// What a `merge_pull_request` from `can`, giving `merge`, comes to where
+/// the store shows `shown`.
+fn merging_where(can: &str, merge: &Value, shown: &Shown) -> Result<Planned, OutputError> {
     let mut output = merge.clone();
     output["type"] = json!("merge_pull_request");
     planned_where(
@@ -57,7 +72,7 @@ fn merging(can: &str, merge: &Value, pull: PullShown) -> Result<Planned, OutputE
         &json!([output]),
         &run_with_pull(),
         &Made::default(),
-        &showing(pull),
+        shown,
     )
 }
 
@@ -218,6 +233,57 @@ fn each_condition_of_the_merge_skips_it_and_says_why() {
             }
         ),
         "none of `carol`, `dan` has approved the head of #8"
+    );
+}
+
+#[test_log::test]
+fn a_merge_that_the_store_does_not_permit_is_skipped_and_says_why() {
+    let skipped = |merge: MergeShown| {
+        let shown = Shown {
+            merges: BTreeMap::from([(Number(8), merge)]),
+            ..showing(mergeable())
+        };
+        match merging_where(MERGE, &json!({}), &shown) {
+            Ok(Planned::Skip(why)) => why,
+            other => panic!("not skipped: {other:?}"),
+        }
+    };
+    let of_head = |mergeability: Mergeability| MergeShown {
+        mergeability,
+        ..permitted()
+    };
+
+    assert_eq!(
+        skipped(of_head(Mergeability::Conflicting)),
+        "#8 conflicts with its base branch"
+    );
+    assert_eq!(
+        skipped(of_head(Mergeability::Behind)),
+        "#8 is behind its base branch, which requires it up to date"
+    );
+    assert_eq!(
+        skipped(of_head(Mergeability::Blocked {
+            requires: vec![
+                Requirement::Approval,
+                Requirement::Check { name: "ci".into() },
+            ],
+        })),
+        "GitHub requires an approving review and the required check `ci` passing to merge #8"
+    );
+    assert_eq!(
+        skipped(of_head(Mergeability::Blocked { requires: vec![] })),
+        "GitHub does not permit merging #8 under its base branch's rules"
+    );
+    assert_eq!(
+        skipped(of_head(Mergeability::Unknown)),
+        "GitHub has not said whether #8 can merge"
+    );
+    assert_eq!(
+        skipped(MergeShown {
+            head: "0ld".into(),
+            mergeability: Mergeability::Clean,
+        }),
+        "GitHub has not said whether the head `c0ffee` of #8 can merge"
     );
 }
 

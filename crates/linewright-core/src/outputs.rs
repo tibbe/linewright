@@ -28,8 +28,8 @@ pub use cycles::Cycle;
 pub use name_glob::NameGlob;
 pub use names::{Needs, OutputName, SettingName};
 pub use plan::{
-    ItemShown, Made, OutputError, Planned, PullShown, Reads, Required, Shown, nothing_to_push,
-    plan, reads, requirements,
+    ItemShown, Made, MergeShown, OutputError, Planned, PullShown, Reads, Required, Shown,
+    nothing_to_push, plan, reads, requirements,
 };
 pub use schema::schema;
 pub use settings::{Can, Settings, Target, can};
