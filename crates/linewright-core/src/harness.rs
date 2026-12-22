@@ -15,8 +15,9 @@ use crate::trial::GhConfigDir;
 use crate::usage_limit::Waits;
 use crate::work_settings::{Effort, Model};
 
-/// The supported harnesses. They compare by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The supported harnesses. They compare by name, and serialize as it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum HarnessKind {
     Claude,
 }

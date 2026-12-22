@@ -2,10 +2,12 @@
 //! waits for, the items it relates to and the run that filed it.
 
 use crate::domain::{Number, PullState, Timestamp};
-use crate::engine::{Hold, Holder, Why};
+use crate::engine::{Hold, Holder, Next, Why, first_hold};
 use crate::runs::{Recorded, RunId};
 
-use super::{Board, Card, Column, Held, ItemSeen, Known, Work, board_of, card_of, holding_run};
+use super::{
+    Board, Card, Column, Held, HeldBackRun, ItemSeen, Known, Work, board_of, card_of, holding_run,
+};
 
 /// What the Item screen shows of an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,18 +245,19 @@ fn related(known: &Known, board: &Board, number: Number) -> Related {
 }
 
 /// What Linewright waits for before it acts on `item` next: for each event
-/// that waits on it, why, with every hold in force where a hold is why; and
-/// for each of its runs that was resumed and is held back, every hold in
-/// force that keeps a run from going on, or a place among the working runs.
+/// that waits on it, why, with every hold in force that holds its run where
+/// a hold is why; and for each of its runs that was resumed and is held back,
+/// every hold in force that keeps it from going on, or a place among the
+/// working runs.
 fn waiting_for(known: &Known, item: &ItemSeen) -> Vec<WaitFor> {
     let number = item.number();
-    let holds_with = |hold: Hold, going_on: bool| {
+    let holds_with = |hold: Hold, going_on: bool, next: Next| {
         let mut holds: Vec<Hold> = known
             .work
             .holds
             .iter()
             .copied()
-            .filter(|held| !going_on || held.holds_going_on())
+            .filter(|held| first_hold(&[*held], next, going_on).is_some())
             .collect();
         holds.push(hold);
         holds.sort();
@@ -279,14 +282,19 @@ fn waiting_for(known: &Known, item: &ItemSeen) -> Vec<WaitFor> {
                     .collect()
             }
             Why::Blocked(blockers) => vec![WaitFor::Blocked(blockers.clone())],
-            Why::Hold(hold) => holds_with(*hold, false),
+            Why::Hold(hold) => holds_with(*hold, false, waiting.next),
             Why::Queued => vec![WaitFor::Queued],
         });
     }
     for run in known.runs_of(number) {
         add(match known.work.held_back.get(&run.id) {
-            Some(Held::Paused(hold)) => holds_with(*hold, true),
-            Some(Held::Queued) => vec![WaitFor::Queued],
+            Some(HeldBackRun {
+                held: Held::Paused(hold),
+                next,
+            }) => holds_with(*hold, true, *next),
+            Some(HeldBackRun {
+                held: Held::Queued, ..
+            }) => vec![WaitFor::Queued],
             None => vec![],
         });
     }

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::benchmarks::{
     BenchmarkRunId, BenchmarkRunRecord, Shown, TrialKey, TrialRef, TrialState, WaitingFor,
 };
+use crate::engine::{self, Next};
 use crate::holds::{BenchmarkRunHold, InForce};
 
 /// Whether the steps of benchmark runs may start.
@@ -18,11 +19,11 @@ pub enum Gate {
 }
 
 impl Gate {
-    /// The gate of the steps under the holds `in_force`, while a run of the
-    /// pipeline waits for room or not: held by the first in rank of the
-    /// holds over a benchmark run.
-    pub fn at(in_force: &InForce, pipeline_waits_for_room: bool) -> Gate {
-        match in_force.holding_benchmark_runs() {
+    /// The gate of a step whose first step is `next` under the holds
+    /// `in_force`, while a run of the pipeline waits for room or not: held by
+    /// the first in rank of the holds over it.
+    pub fn at(in_force: &InForce, pipeline_waits_for_room: bool, next: Next) -> Gate {
+        match in_force.holding_step(next) {
             Some(hold) => Gate::Held(hold),
             None if pipeline_waits_for_room => Gate::PipelineWaitsForRoom,
             None => Gate::Open,
@@ -55,13 +56,31 @@ pub struct Plan {
     pub shown: BTreeMap<BenchmarkRunId, Shown>,
 }
 
+/// Whether a benchmark run shows that it waits for `one` rather than for
+/// `other`: a hold before anything else, and the first hold by rank.
+fn waits_before(one: &WaitingFor, other: &WaitingFor) -> bool {
+    match (one, other) {
+        (WaitingFor::Hold(one), WaitingFor::Hold(other)) => {
+            engine::Hold::from(*one) < engine::Hold::from(*other)
+        }
+        (WaitingFor::Hold(_), _) => true,
+        (_, _) => false,
+    }
+}
+
 /// What starts of `open`, the open benchmark runs, with `in_flight` trials and
-/// scorers of benchmark runs in flight of `max_trials` at most, and only once
-/// `gate` is open. Benchmark runs go in the order they were
+/// scorers of benchmark runs in flight of `max_trials` at most, each step
+/// only once its `gate` is open. Benchmark runs go in the order they were
 /// launched. In each, a scorer waiting for its trial starts before the
 /// next trial, and trials start by repetition, then task, then
-/// configuration.
-pub fn plan(open: &[BenchmarkRunRecord], in_flight: usize, max_trials: usize, gate: Gate) -> Plan {
+/// configuration. A benchmark run that waits shows the first hold by rank
+/// that holds one of its steps, else what its first step waits for.
+pub fn plan(
+    open: &[BenchmarkRunRecord],
+    in_flight: usize,
+    max_trials: usize,
+    gate: impl Fn(Step) -> Gate,
+) -> Plan {
     let mut benchmark_runs: Vec<&BenchmarkRunRecord> = open.iter().collect();
     benchmark_runs.sort_by_key(|record| record.id);
     let mut taken = in_flight;
@@ -87,7 +106,7 @@ pub fn plan(open: &[BenchmarkRunRecord], in_flight: usize, max_trials: usize, ga
             .any(|state| matches!(state, TrialState::Running | TrialState::Scoring { .. }));
         let mut waiting = None;
         for step in scorers.chain(trials) {
-            let waits_for = match gate {
+            let waits_for = match gate(step) {
                 Gate::Open if taken < max_trials => {
                     plan.starts.push(step);
                     taken += 1;
@@ -101,7 +120,10 @@ pub fn plan(open: &[BenchmarkRunRecord], in_flight: usize, max_trials: usize, ga
                 Gate::Held(hold) => WaitingFor::Hold(hold),
                 Gate::PipelineWaitsForRoom => WaitingFor::Pipeline,
             };
-            waiting.get_or_insert(waits_for);
+            waiting = Some(match waiting {
+                Some(waited) if !waits_before(&waits_for, &waited) => waited,
+                _ => waits_for,
+            });
         }
         let shown = match waiting {
             _ if started => Shown::Running,

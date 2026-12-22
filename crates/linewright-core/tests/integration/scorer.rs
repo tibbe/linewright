@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use chrono::Timelike as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::factory::FactoryConfig;
-use linewright_core::harness::SessionError;
+use linewright_core::harness::{HarnessKind, SessionError};
 use linewright_core::runs::UnexpectedEnd;
 use linewright_core::session::{Ended, LogTail};
 use linewright_core::task::Task;
@@ -423,7 +423,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
             &runner_under
         ),
         async {
-            held.until(|values| values.last().is_some_and(Option::is_some))
+            held.until(|values| values.last().is_some_and(|limits| !limits.is_empty()))
                 .await;
             clock.advance(chrono::TimeDelta::seconds(1));
         }
@@ -431,14 +431,18 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
     winding_up.wait().await;
 
     assert!(scored.is_ok(), "{scored:?}");
-    held.until(|values| values.last() == Some(&None)).await;
+    held.until(|values| values.last().is_some_and(BTreeMap::is_empty))
+        .await;
     assert_eq!(
         held.values(),
         [
-            Some(UsageLimitHeld {
-                resets_at: Some(reset)
-            }),
-            None
+            BTreeMap::from([(
+                HarnessKind::Claude,
+                UsageLimitHeld {
+                    resets_at: Some(reset)
+                }
+            )]),
+            BTreeMap::new()
         ]
     );
     let follow_up = linewright_core::prompts::usage_limit_reset();

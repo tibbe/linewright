@@ -69,11 +69,13 @@ pub fn waiting_for_line(wait: &WaitFor) -> Phrase {
             .code("serve")
             .text(" restarts"),
         WaitFor::Hold(Hold::UsageLimit {
+            harness,
             resets_at: Some(at),
-        }) => Phrase::from("the usage limit, until ").time(*at),
-        WaitFor::Hold(Hold::UsageLimit { resets_at: None }) => {
-            "the usage limit, until no session waits for it".into()
-        }
+        }) => Phrase::from(format!("the {harness} usage limit, until ")).time(*at),
+        WaitFor::Hold(Hold::UsageLimit {
+            harness,
+            resets_at: None,
+        }) => format!("the {harness} usage limit, until no session waits for it").into(),
         WaitFor::Hold(Hold::Environment) => "the environment, until it is built".into(),
         WaitFor::Hold(Hold::Files) => {
             "the repository's files, until the default branch has files that Linewright can use"
@@ -89,7 +91,9 @@ pub fn waiting_for_line(wait: &WaitFor) -> Phrase {
 pub fn ends(hold: Hold) -> Phrase {
     match hold {
         Hold::Drain => Phrase::default().code("serve").text(" restarts"),
-        Hold::UsageLimit { .. } => "no session waits for the usage limit".into(),
+        Hold::UsageLimit { harness, .. } => {
+            format!("no session waits for the {harness} usage limit").into()
+        }
         Hold::Environment => "the environment is built".into(),
         Hold::Files => "the default branch has files that Linewright can use".into(),
     }

@@ -1495,7 +1495,11 @@ mod tests {
     fn an_event_of_a_type_the_stream_is_not_known_to_carry_leaves_a_wait_as_it_was() {
         let waits = linewright_core::usage_limit::UsageLimitWaits::default();
         let clock = std::sync::Arc::new(linewright_core::testing::FakeClock::new());
-        let session = waits.session(clock.clone(), std::time::Duration::from_hours(1));
+        let session = waits.session(
+            clock.clone(),
+            std::time::Duration::from_hours(1),
+            linewright_core::harness::HarnessKind::Claude,
+        );
         let mut wait = InTurnWait::NotWaiting;
         let refused = serde_json::json!({
             "type": "rate_limit_event",

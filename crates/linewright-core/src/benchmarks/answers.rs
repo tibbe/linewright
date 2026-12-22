@@ -53,7 +53,7 @@ pub enum WaitingFor {
 }
 
 impl WaitingFor {
-    /// What a benchmark run waits for, in words, such as "the usage limit,
+    /// What a benchmark run waits for, in words, such as "the claude usage limit,
     /// until 14:30".
     pub fn phrase(&self) -> Phrase {
         match self {
@@ -982,9 +982,11 @@ mod tests {
                 }),
                 Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::Drain)),
                 Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
+                    harness: crate::harness::HarnessKind::Claude,
                     resets_at: Some("2026-11-17T14:30:00Z".parse().unwrap())
                 })),
                 Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
+                    harness: crate::harness::HarnessKind::Claude,
                     resets_at: None
                 })),
                 Shown::Ended,
@@ -1000,9 +1002,9 @@ mod tests {
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: waiting for the drain, until `serve` restarts, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
-                "benchmark run 3: waiting for the usage limit, until 2026-11-17 14:30:00 UTC, \
+                "benchmark run 3: waiting for the claude usage limit, until 2026-11-17 14:30:00 UTC, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
-                "benchmark run 3: waiting for the usage limit, until no session waits for it, \
+                "benchmark run 3: waiting for the claude usage limit, until no session waits for it, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: ended, launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: cancelled, launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",

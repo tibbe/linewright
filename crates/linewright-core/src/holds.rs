@@ -5,15 +5,16 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Timestamp;
-use crate::engine;
+use crate::engine::{self, Next};
+use crate::harness::HarnessKind;
 use crate::repo_files::FileError;
-use crate::usage_limit::UsageLimitHeld;
+use crate::usage_limit::UsageLimitsHeld;
 
 /// What `serve` keeps in memory of the holds.
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
-    /// Set while a session waits for the usage limit.
-    pub usage_limit: Option<UsageLimitHeld>,
+    /// The usage limit of each harness that a session waits for.
+    pub usage_limits: UsageLimitsHeld,
     /// Set from when a drain of `serve` begins until it exits.
     pub drain: Option<Drain>,
     /// Set while there is a setup command and no environment.
@@ -39,7 +40,10 @@ pub struct Drain {
 #[serde(rename_all = "kebab-case")]
 pub enum Hold {
     Drain,
-    UsageLimit { resets_at: Option<Timestamp> },
+    UsageLimit {
+        harness: HarnessKind,
+        resets_at: Option<Timestamp>,
+    },
     Environment,
     File(FileError),
 }
@@ -56,20 +60,25 @@ impl Hold {
 }
 
 /// A hold over the trials and the scorers of a benchmark run: a drain and the
-/// usage limit, which hold them as they hold runs, while the other holds do
+/// usage limits, which hold them as they hold runs, while the other holds do
 /// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BenchmarkRunHold {
     Drain,
-    UsageLimit { resets_at: Option<Timestamp> },
+    UsageLimit {
+        harness: HarnessKind,
+        resets_at: Option<Timestamp>,
+    },
 }
 
 impl From<BenchmarkRunHold> for engine::Hold {
     fn from(hold: BenchmarkRunHold) -> engine::Hold {
         match hold {
             BenchmarkRunHold::Drain => engine::Hold::Drain,
-            BenchmarkRunHold::UsageLimit { resets_at } => engine::Hold::UsageLimit { resets_at },
+            BenchmarkRunHold::UsageLimit { harness, resets_at } => {
+                engine::Hold::UsageLimit { harness, resets_at }
+            }
         }
     }
 }
@@ -79,7 +88,7 @@ impl From<BenchmarkRunHold> for engine::Hold {
 #[derive(Clone, Debug)]
 pub struct InForce {
     drain: bool,
-    usage_limit: Option<UsageLimitHeld>,
+    usage_limits: UsageLimitsHeld,
 }
 
 impl InForce {
@@ -87,17 +96,24 @@ impl InForce {
     pub fn of(memory: &Memory) -> InForce {
         InForce {
             drain: memory.drain.is_some(),
-            usage_limit: memory.usage_limit,
+            usage_limits: memory.usage_limits.clone(),
         }
     }
 
-    /// The first in rank of the holds over a benchmark run's trials and
-    /// scorers, if one is in force.
-    pub fn holding_benchmark_runs(&self) -> Option<BenchmarkRunHold> {
-        if self.drain {
-            return Some(BenchmarkRunHold::Drain);
-        }
-        self.usage_limit
-            .map(|UsageLimitHeld { resets_at }| BenchmarkRunHold::UsageLimit { resets_at })
+    /// The first in rank of the holds over a trial or a scorer whose first
+    /// step is `next`, if one is in force.
+    pub fn holding_step(&self, next: Next) -> Option<BenchmarkRunHold> {
+        let drain = self.drain.then_some(BenchmarkRunHold::Drain);
+        let usage_limits =
+            self.usage_limits
+                .iter()
+                .map(|(harness, held)| BenchmarkRunHold::UsageLimit {
+                    harness: *harness,
+                    resets_at: held.resets_at,
+                });
+        drain
+            .into_iter()
+            .chain(usage_limits)
+            .find(|hold| engine::Hold::from(*hold).applies(next))
     }
 }

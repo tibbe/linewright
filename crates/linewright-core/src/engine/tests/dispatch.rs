@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::domain::{ItemKind, Openness};
+use crate::harness::HarnessKind;
 use crate::pipeline::check_pipeline;
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::json::{ReviewState, WorkflowRunJson};
@@ -127,8 +128,22 @@ fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>, waiting: boo
     }
 }
 
+/// A next step that is a session on Claude Code.
+fn on_claude() -> Next {
+    Next::Session(HarnessKind::Claude)
+}
+
+/// The usage limit of Claude Code, with no reset time.
+fn claude_limit() -> Hold {
+    Hold::UsageLimit {
+        harness: HarnessKind::Claude,
+        resets_at: None,
+    }
+}
+
 /// The inputs of a dispatch at 12:00, with no event, run or hold, the
-/// weekly schedule last at 06:00, a `max-runs` of 4 and no required label.
+/// weekly schedule last at 06:00, a `max-runs` of 4, no required label, and
+/// every entry's run starting with a session on Claude Code.
 struct Given {
     pipeline: Pipeline,
     /// Whether the repository has never had files that Linewright could
@@ -140,6 +155,7 @@ struct Given {
     ready: Vec<Ready>,
     observed: Observed,
     holds: Vec<Hold>,
+    first_steps: BTreeMap<NonZeroU32, Next>,
     require_label: Option<&'static str>,
     max_runs: usize,
     schedules: LastTimes,
@@ -159,6 +175,7 @@ impl Given {
             ready: Vec::new(),
             observed: Observed::new(),
             holds: Vec::new(),
+            first_steps: (1..=6).map(|n| (entry(n), on_claude())).collect(),
             require_label: None,
             max_runs: 4,
             schedules,
@@ -175,6 +192,7 @@ impl Given {
             ready: &self.ready,
             observed: &self.observed,
             holds: &self.holds,
+            first_steps: &self.first_steps,
             require_label: self.require_label,
             max_runs: self.max_runs,
             schedules: &self.schedules,
@@ -487,19 +505,12 @@ fn a_hold_keeps_runs_from_starting_naming_the_first_by_rank() {
     let mut given = Given::new();
     given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
     given.observed = observed(&[(1, issue(&["ready-for-agent"]))]);
-    given.holds = vec![
-        Hold::Environment,
-        Hold::Files,
-        Hold::UsageLimit { resets_at: None },
-    ];
+    given.holds = vec![Hold::Environment, Hold::Files, claude_limit()];
 
     let dispatched = given.dispatch();
 
     assert_eq!(dispatched.start, []);
-    assert_eq!(
-        whys(&dispatched),
-        [(at(10, 0), Why::Hold(Hold::UsageLimit { resets_at: None }))]
-    );
+    assert_eq!(whys(&dispatched), [(at(10, 0), Why::Hold(claude_limit()))]);
 
     given.holds = vec![Hold::Files, Hold::Drain];
 
@@ -519,16 +530,19 @@ fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files() 
         Ready {
             run: id(1),
             at: at(11, 0),
+            next: on_claude(),
         },
         Ready {
             run: id(2),
             at: at(11, 5),
+            next: on_claude(),
         },
     ];
 
     for hold in [
         Hold::Drain,
         Hold::UsageLimit {
+            harness: HarnessKind::Claude,
             resets_at: Some(at(14, 0)),
         },
         Hold::Environment,
@@ -540,6 +554,104 @@ fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files() 
     given.holds = vec![Hold::Files];
 
     assert_eq!(given.dispatch().go_on, [id(1), id(2)]);
+}
+
+/// Two runs at waits that ended, the first on 7 and the second on 9, ready
+/// to go on to `first` and `second`.
+fn ready_to(first: Next, second: Next) -> Given {
+    let mut given = Given::new();
+    given.runs = vec![
+        in_flight(1, 2, Some(7), Some(8), true),
+        in_flight(2, 2, Some(9), Some(10), true),
+    ];
+    given.ready = vec![
+        Ready {
+            run: id(1),
+            at: at(11, 0),
+            next: first,
+        },
+        Ready {
+            run: id(2),
+            at: at(11, 5),
+            next: second,
+        },
+    ];
+    given
+}
+
+#[test_log::test]
+fn a_usage_limit_keeps_back_the_runs_whose_next_session_is_on_its_harness() {
+    let mut given = ready_to(on_claude(), on_claude());
+    given.holds = vec![claude_limit()];
+
+    assert_eq!(given.dispatch().go_on, []);
+}
+
+#[test_log::test]
+fn a_usage_limit_keeps_back_no_run_whose_next_step_starts_no_session() {
+    let mut given = ready_to(on_claude(), Next::NoSession);
+    given.holds = vec![claude_limit()];
+
+    assert_eq!(given.dispatch().go_on, [id(2)]);
+}
+
+#[test_log::test]
+fn a_usage_limit_keeps_back_no_run_whose_next_session_is_on_another_harness() {
+    for held in HarnessKind::ALL {
+        for other in HarnessKind::ALL.into_iter().filter(|other| *other != held) {
+            let mut given = ready_to(Next::Session(held), Next::Session(other));
+            given.holds = vec![Hold::UsageLimit {
+                harness: held,
+                resets_at: None,
+            }];
+
+            assert_eq!(given.dispatch().go_on, [id(2)], "{held} held, {other} not");
+        }
+    }
+}
+
+#[test_log::test]
+fn a_usage_limit_keeps_events_waiting_only_where_their_run_starts_with_a_session_on_its_harness() {
+    let mut given = Given::new();
+    given.new = vec![
+        labeled(1, "ready-for-agent", at(10, 0)),
+        labeled(2, "ready-for-agent", at(10, 5)),
+    ];
+    given.observed = observed(&[
+        (1, issue(&["ready-for-agent"])),
+        (2, issue(&["ready-for-agent", "needs-design"])),
+    ]);
+    given.first_steps.insert(entry(2), Next::NoSession);
+    given.holds = vec![claude_limit()];
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(started(&dispatched), [(Some(2), 2)]);
+    assert_eq!(
+        dispatched.wait,
+        [Waits {
+            event: labeled(1, "ready-for-agent", at(10, 0)),
+            why: Why::Hold(claude_limit()),
+            next: on_claude(),
+        }]
+    );
+}
+
+#[test_log::test]
+fn of_two_holds_a_run_is_kept_back_by_the_first_by_rank_that_holds_it() {
+    let mut given = ready_to(on_claude(), Next::NoSession);
+    for run in &mut given.runs {
+        run.failed = true;
+    }
+    given.holds = vec![Hold::Environment, claude_limit()];
+
+    assert_eq!(
+        given.dispatch().held_back,
+        [
+            (id(1), HeldBack::Hold(claude_limit())),
+            (id(2), HeldBack::Hold(Hold::Environment)),
+        ]
+    );
 }
 
 #[test_log::test]
@@ -557,6 +669,7 @@ fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
     given.ready = vec![Ready {
         run: id(3),
         at: at(11, 0),
+        next: on_claude(),
     }];
     given.now = at(6, 0) + chrono::TimeDelta::days(7);
 
@@ -621,10 +734,12 @@ fn runs_that_go_on_after_a_wait_take_their_places_first_in_the_order_they_became
         Ready {
             run: id(3),
             at: at(11, 5),
+            next: on_claude(),
         },
         Ready {
             run: id(2),
             at: at(11, 0),
+            next: on_claude(),
         },
     ];
     given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
@@ -696,6 +811,7 @@ fn a_failed_run_does_not_go_on_while_another_run_works_on_its_item_but_does_besi
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
+        next: on_claude(),
     }];
     given.runs = vec![resumed.clone(), in_flight(2, 3, Some(8), Some(8), false)];
 
@@ -715,6 +831,7 @@ fn a_wait_that_ended_beside_a_working_run_goes_on_once_that_run_ends_before_the_
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
+        next: on_claude(),
     }];
     given.new = vec![labeled(7, "ready-for-agent", at(10, 30))];
     given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
@@ -757,6 +874,7 @@ fn a_resumed_run_queued_under_max_runs_holds_its_item() {
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
+        next: on_claude(),
     }];
     given.new = vec![reviewed(8, at(11, 30))];
     given.observed = observed(&[(8, pull_request())]);
@@ -824,14 +942,17 @@ fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
         Ready {
             run: id(1),
             at: at(11, 0),
+            next: on_claude(),
         },
         Ready {
             run: id(2),
             at: at(11, 5),
+            next: on_claude(),
         },
         Ready {
             run: id(3),
             at: at(11, 10),
+            next: on_claude(),
         },
     ];
     given.holds = vec![Hold::Environment, Hold::Drain];

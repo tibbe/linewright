@@ -16,17 +16,20 @@ use super::{
 use crate::benchmarks::ScoreFigures;
 use crate::cost::SessionCost;
 use crate::domain::Timestamp;
+use crate::engine::Next;
 use crate::factory::FactoryConfig;
 use crate::git;
 use crate::harness::{Harnesses, NextTurn, Purpose, Reporter};
 use crate::logs::{Followed, FollowedSession, SessionOf};
 use crate::prompts::{self, Facts};
+use crate::repo_files::{self, RepoLayer};
 use crate::results::{self, Correctness, Leak, ParseError, ScorerResult};
 use crate::runs::{Ending, OutcomeName, Ran, RunId, SessionReports, State, UnexpectedEnd};
 use crate::session::{
     self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
     converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
 };
+use crate::store::Blob;
 use crate::task::Task;
 use crate::work_settings::SessionSettings;
 use crate::{COMMAND, version_and_commit};
@@ -598,6 +601,37 @@ impl From<Failure> for Unscored {
             Failure::Cancelled => Unscored::Cancelled,
         }
     }
+}
+
+/// What a scorer of a trial of `task`, with `config`, does first: a session
+/// on the harness of the model that the `scorer` mapping resolves to, with
+/// the settings of `config.yaml` on the task's default branch; no session
+/// where that file cannot be used, which fails the scorer as it prepares.
+/// `None` where the task's repository cannot be read now.
+pub async fn first_session(task: &Task, config: &FactoryConfig) -> Option<Next> {
+    let default_branch = &task.properties().settings.default_branch;
+    let head = task.heads().get(default_branch)?;
+    let read = git::object(
+        task.repository(),
+        &format!("{}:{}", head.as_str(), repo_files::CONFIG),
+    )
+    .await
+    .ok()?;
+    let files = read
+        .map(|(_, bytes)| {
+            let blob = String::from_utf8(bytes).map_or(Blob::Binary, Blob::Text);
+            (repo_files::CONFIG.to_string(), blob)
+        })
+        .into_iter()
+        .collect();
+    let repo = RepoLayer::parse(files);
+    if !repo.unusable.is_empty() {
+        return Some(Next::NoSession);
+    }
+    let resolved = config
+        .work
+        .for_scorer(&config.scorer, &repo.settings, &config.operator_env);
+    Some(Next::Session(resolved.model.value.harness()))
 }
 
 /// Runs a scorer of `scoreable`, the output of a trial of `task`, with

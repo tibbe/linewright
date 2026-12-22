@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::board;
 use crate::domain::{Number, Timestamp, label};
 use crate::environment::shown::{self, EnvironmentShown};
+use crate::harness::HarnessKind;
 use crate::holds::{Drain, Memory};
 use crate::phrase::Phrase;
 use crate::repo_files::FileError;
 use crate::runs::{self, Recorded, Run};
-use crate::usage_limit::UsageLimitHeld;
 use crate::webhook::Received;
 
 #[derive(Clone, Debug)]
@@ -71,10 +71,11 @@ pub struct Linewright {
     /// Absent from the answers of a `serve` that does not count them.
     #[serde(default)]
     pub failed_polls: Option<FailedPolls>,
-    /// Set only while a usage limit is in force. Absent from the answers of
-    /// a `serve` of 0.27.0 or before, which read as none in force.
+    /// The usage limits in force, one for each harness held, by harness
+    /// name. Absent from the answers of a `serve` of 0.30.0 or before, which
+    /// read as none in force.
     #[serde(default)]
-    pub usage_limit: Option<UsageLimitHeld>,
+    pub usage_limits: Vec<UsageLimitShown>,
     /// The files of the repository's Linewright cannot use, by path.
     /// Absent from the answers of a `serve` that does not read them.
     #[serde(default)]
@@ -95,6 +96,14 @@ pub struct Linewright {
     pub trials_in_flight: Option<TrialsInFlight>,
     /// Set only with webhooks on.
     pub webhooks: Option<Received>,
+}
+
+/// A harness's usage limit in force, with the reset time stated last by a
+/// session waiting for it, if any stated one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct UsageLimitShown {
+    pub harness: HarnessKind,
+    pub resets_at: Option<Timestamp>,
 }
 
 /// The trials and scorers of benchmark runs in flight, out of `max-trials`.
@@ -224,7 +233,16 @@ pub fn linewright(sources: StatusSources<'_>) -> Linewright {
             (None, None) => None,
         },
         failed_polls: polling.and_then(|polling| polling.failed.clone()),
-        usage_limit: view.and_then(|v| v.memory.usage_limit),
+        usage_limits: view.map_or_else(Vec::new, |v| {
+            v.memory
+                .usage_limits
+                .iter()
+                .map(|(harness, held)| UsageLimitShown {
+                    harness: *harness,
+                    resets_at: held.resets_at,
+                })
+                .collect()
+        }),
         unusable_files: view.map_or_else(Vec::new, unusable_files),
         drain: view
             .and_then(|v| v.memory.drain)
@@ -390,9 +408,7 @@ pub enum LinewrightFact<'a> {
     /// The last poll and the next.
     Polls(Option<PollsShown>),
     FailedPolls(&'a FailedPolls),
-    UsageLimit {
-        resets_at: Option<Timestamp>,
-    },
+    UsageLimit(UsageLimitShown),
     UnusableFile(&'a FileError),
     Drain(DrainShown),
     Environment(&'a EnvironmentShown),
@@ -414,10 +430,13 @@ impl Linewright {
             Some(LinewrightFact::ServingSince(self.serving_since)),
             Some(LinewrightFact::Polls(self.polls)),
             self.failed_polls.as_ref().map(LinewrightFact::FailedPolls),
-            self.usage_limit
-                .map(|UsageLimitHeld { resets_at }| LinewrightFact::UsageLimit { resets_at }),
         ]
         .into_iter()
+        .chain(
+            self.usage_limits
+                .iter()
+                .map(|held| Some(LinewrightFact::UsageLimit(*held))),
+        )
         .chain(
             self.unusable_files
                 .iter()
@@ -454,7 +473,7 @@ pub(crate) fn linewright_facts(linewright: &Linewright) -> Vec<Fact> {
                 }),
             ],
             LinewrightFact::FailedPolls(failed) => vec![Fact::Problem(polls_failed(failed))],
-            LinewrightFact::UsageLimit { resets_at } => vec![Fact::Warning(usage_limit(resets_at))],
+            LinewrightFact::UsageLimit(held) => vec![Fact::Warning(usage_limit(held))],
             LinewrightFact::UnusableFile(file) => vec![Fact::Problem(unusable_file(file))],
             LinewrightFact::Drain(drain) => vec![Fact::Warning(drain_under_way(drain))],
             LinewrightFact::Environment(environment) => shown::facts(environment),
@@ -514,11 +533,18 @@ pub fn polls_failed_since(failed: &FailedPolls) -> Phrase {
     }
 }
 
-/// The usage limit's hold, until `resets_at` where a reset time is known.
-pub fn usage_limit(resets_at: Option<Timestamp>) -> Phrase {
-    match resets_at {
-        Some(resets_at) => Phrase::from("usage limit: in force until ").time(resets_at),
-        None => "usage limit: in force".into(),
+/// A harness's usage limit's hold, named by its harness, until its reset
+/// time where one is known.
+pub fn usage_limit(held: UsageLimitShown) -> Phrase {
+    Phrase::from(format!("{} usage limit: ", held.harness)).then(usage_limit_in_force(held))
+}
+
+/// How long a harness's usage limit is in force: until its reset time
+/// where one is known.
+pub fn usage_limit_in_force(held: UsageLimitShown) -> Phrase {
+    match held.resets_at {
+        Some(resets_at) => Phrase::from("in force until ").time(resets_at),
+        None => "in force".into(),
     }
 }
 

@@ -416,6 +416,7 @@ async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view
                 item: Some(linewright_core::domain::Number(1)),
                 at: pages.clock.now(),
                 why: linewright_core::engine::Why::Queued,
+                next: linewright_core::engine::Next::NoSession,
             }],
             ..work()
         },

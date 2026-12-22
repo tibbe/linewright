@@ -284,7 +284,7 @@ impl WaitShown {
                 number,
                 title: None,
             } => html::rendered(&ItemNumberLink::alone_as(*number, repo, Weight::Normal)),
-            Waited::Named { name } => html::escape(name.words()),
+            Waited::Named { name } => html::escape(&name.words()),
         };
         WaitShown {
             thing,

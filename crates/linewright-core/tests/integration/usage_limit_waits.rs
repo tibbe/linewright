@@ -4,8 +4,11 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use futures_util::FutureExt as _;
 use linewright_core::domain::Timestamp;
+use linewright_core::harness::HarnessKind;
 use linewright_core::testing::FakeClock;
-use linewright_core::usage_limit::{Deadline, UsageLimitHeld, UsageLimitWaits, Waits};
+use linewright_core::usage_limit::{
+    Deadline, UsageLimitHeld, UsageLimitWaits, UsageLimitsHeld, Waits,
+};
 use serde_json::{Value, json};
 
 fn at(text: &str) -> Timestamp {
@@ -21,9 +24,20 @@ fn reached(deadline: &Deadline) -> bool {
     deadline.reached().now_or_never().is_some()
 }
 
-/// The waits of an hour-long session that starts now on `clock`.
+/// The waits of an hour-long session on Claude Code that starts now on
+/// `clock`.
 fn an_hours_session(registry: &UsageLimitWaits, clock: &Arc<FakeClock>) -> Waits {
-    registry.session(clock.clone(), Duration::from_mins(60))
+    registry.session(clock.clone(), Duration::from_mins(60), HarnessKind::Claude)
+}
+
+/// The waits of an hour-long session on `harness`.
+fn on(registry: &UsageLimitWaits, harness: HarnessKind) -> Waits {
+    registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60), harness)
+}
+
+/// The usage limit of Claude Code alone, held as `held`.
+fn claude(held: UsageLimitHeld) -> UsageLimitsHeld {
+    UsageLimitsHeld::from([(HarnessKind::Claude, held)])
 }
 
 #[test_log::test(tokio::test)]
@@ -85,26 +99,63 @@ async fn a_wait_pauses_only_its_own_sessions_deadline() {
 #[test_log::test(tokio::test)]
 async fn a_wait_with_no_reset_time_holds_with_none() {
     let registry = UsageLimitWaits::default();
-    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
+    let waits = on(&registry, HarnessKind::Claude);
 
     let _waiting = waits.begin(at("2026-10-13T06:00:00Z"), None);
 
     assert_eq!(
         *registry.held().borrow(),
-        Some(UsageLimitHeld { resets_at: None })
+        claude(UsageLimitHeld { resets_at: None })
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_holds_only_its_sessions_harness_with_its_own_reset_time() {
+    for held in HarnessKind::ALL {
+        for other in HarnessKind::ALL.into_iter().filter(|other| *other != held) {
+            let registry = UsageLimitWaits::default();
+            let (_held_wait, _) = on(&registry, held)
+                .begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T08:00:00Z")));
+            let (other_wait, _) = on(&registry, other)
+                .begin(at("2026-10-13T06:01:00Z"), Some(at("2026-10-13T07:00:00Z")));
+
+            assert_eq!(
+                *registry.held().borrow(),
+                UsageLimitsHeld::from([
+                    (
+                        held,
+                        UsageLimitHeld {
+                            resets_at: Some(at("2026-10-13T08:00:00Z"))
+                        }
+                    ),
+                    (
+                        other,
+                        UsageLimitHeld {
+                            resets_at: Some(at("2026-10-13T07:00:00Z"))
+                        }
+                    ),
+                ])
+            );
+
+            drop(other_wait);
+            assert_eq!(
+                registry.held().borrow().keys().copied().collect::<Vec<_>>(),
+                [held]
+            );
+        }
+    }
 }
 
 #[test_log::test(tokio::test)]
 async fn two_sessions_waiting_hold_until_both_stop_with_the_reset_stated_last() {
     let registry = UsageLimitWaits::default();
     let held = |resets_at: &str| {
-        Some(UsageLimitHeld {
+        claude(UsageLimitHeld {
             resets_at: Some(at(resets_at)),
         })
     };
-    let first = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
-    let second = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
+    let first = on(&registry, HarnessKind::Claude);
+    let second = on(&registry, HarnessKind::Claude);
 
     let (first_wait, _) = first.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T08:00:00Z")));
     let (mut second_wait, _) =
@@ -118,28 +169,28 @@ async fn two_sessions_waiting_hold_until_both_stop_with_the_reset_stated_last() 
     assert_eq!(*registry.held().borrow(), held("2026-10-13T08:00:00Z"));
 
     drop(first_wait);
-    assert_eq!(*registry.held().borrow(), None);
+    assert_eq!(*registry.held().borrow(), UsageLimitsHeld::new());
 }
 
 #[test_log::test(tokio::test)]
 async fn a_change_of_the_hold_wakes_who_watches_it() {
     let registry = UsageLimitWaits::default();
     let mut held = registry.held();
-    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
+    let waits = on(&registry, HarnessKind::Claude);
 
     let (waiting, _) = waits.begin(at("2026-10-13T06:00:00Z"), None);
     held.changed().await.unwrap();
-    assert!(held.borrow_and_update().is_some());
+    assert!(!held.borrow_and_update().is_empty());
 
     waiting.end(at("2026-10-13T06:10:00Z"));
     held.changed().await.unwrap();
-    assert!(held.borrow_and_update().is_none());
+    assert!(held.borrow_and_update().is_empty());
 }
 
 #[test_log::test(tokio::test)]
 async fn a_wait_gives_the_transcript_lines_of_its_start_its_restatements_and_its_end() {
     let registry = UsageLimitWaits::default();
-    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
+    let waits = on(&registry, HarnessKind::Claude);
 
     let (mut waiting, began) =
         waits.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T07:00:00Z")));

@@ -294,7 +294,10 @@ them except `export` for machine-readable JSON):
 
 - **Check server health and holds:** Run `lw status` (or open **Server** in the
   web UI) to inspect active runs, poll status, environment builds, items waiting
-  on a person, and active holds such as a usage limit or drain.
+  on a person, and active holds such as a drain or a harness's usage limit
+  (one line per held harness, such as `claude usage limit: in force until
+  TIME`). A usage limit holds only the runs, trials and scorers whose next
+  session uses that harness.
 - **Check why an item is not moving:** Run `lw explain <number>` to see an
   issue or pull request's status, active wait conditions, and recent runs.
 - **List runs:** Run `lw runs` for all runs, `lw runs <number>` for one item's

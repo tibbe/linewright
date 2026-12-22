@@ -24,7 +24,7 @@ use crate::clock::{Clock, Instant, RunningFrom};
 use crate::clones::Clones;
 use crate::cost::{Figures, RunCost, Spend, Usd};
 use crate::database::Database;
-use crate::engine::{After, At, Position, Root, RunState};
+use crate::engine::{self, After, At, Next, Position, Root, RunState};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
@@ -713,6 +713,36 @@ async fn run_unfinished(
         Ok(ending)
     })
     .await?
+}
+
+/// What a trial of `task` on `pipeline`, under `configuration` where one is
+/// given and with `config`, does first: a session on the harness of the
+/// model that the worker of the agent stage it first comes to resolves to,
+/// or none where it first comes to a wait or its run would be refused.
+pub fn first_session(
+    task: &Task,
+    config: &FactoryConfig,
+    pipeline: &FilesRead,
+    configuration: Option<&Configuration>,
+) -> Next {
+    let read = configuration.map_or_else(|| pipeline.clone(), |c| c.over(pipeline));
+    let Ok(files) = crate::pipeline::check(&read, Some(&config.operator_env)) else {
+        return Next::NoSession;
+    };
+    let Ok(starting) = starting(task, files.pipeline()) else {
+        return Next::NoSession;
+    };
+    let stage = match starting.start.position() {
+        Some(position) => Some(position.stage.clone()),
+        None => engine::entry_stage(files.pipeline(), starting.entry),
+    };
+    run::next_session_at(
+        &config.work,
+        &files,
+        &config.operator_env,
+        configuration.map(Configuration::settings),
+        stage.as_ref(),
+    )
 }
 
 /// The outcome of a run that ended as `ending`.

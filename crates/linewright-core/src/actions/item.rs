@@ -14,6 +14,7 @@ use crate::board::{
 };
 use crate::domain::{Number, Timestamp};
 use crate::engine::Hold;
+use crate::harness::HarnessKind;
 use crate::phrase::Phrase;
 use crate::runs::{self, Run, RunId};
 use crate::store::Store;
@@ -142,30 +143,42 @@ pub enum Waited {
 }
 
 /// A thing an item waits for that is named by its words alone: the holds,
-/// ranked as they are, then a place among the working runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+/// ranked as they are, then a place among the working runs. It serializes
+/// as its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Named {
-    #[serde(rename = "The drain")]
     Drain,
-    #[serde(rename = "The usage limit")]
-    UsageLimit,
-    #[serde(rename = "The environment")]
+    UsageLimit(HarnessKind),
     Environment,
-    #[serde(rename = "The repository's files")]
     Files,
-    #[serde(rename = "A place among the working runs")]
     Place,
 }
 
 impl Named {
-    pub fn words(self) -> &'static str {
+    pub fn words(self) -> String {
         match self {
-            Named::Drain => "The drain",
-            Named::UsageLimit => "The usage limit",
-            Named::Environment => "The environment",
-            Named::Files => "The repository's files",
-            Named::Place => "A place among the working runs",
+            Named::Drain => "The drain".into(),
+            Named::UsageLimit(harness) => format!("The {harness} usage limit"),
+            Named::Environment => "The environment".into(),
+            Named::Files => "The repository's files".into(),
+            Named::Place => "A place among the working runs".into(),
         }
+    }
+}
+
+impl Serialize for Named {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.words())
+    }
+}
+
+impl JsonSchema for Named {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Named".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
     }
 }
 
@@ -202,9 +215,13 @@ fn rows_of(wait: &WaitFor, read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
             let (name, until) = match hold {
                 Hold::Drain => (Named::Drain, board::ends(*hold)),
                 Hold::UsageLimit {
+                    harness,
                     resets_at: Some(at),
-                } => (Named::UsageLimit, Phrase::default().time(*at)),
-                Hold::UsageLimit { resets_at: None } => (Named::UsageLimit, board::ends(*hold)),
+                } => (Named::UsageLimit(*harness), Phrase::default().time(*at)),
+                Hold::UsageLimit {
+                    harness,
+                    resets_at: None,
+                } => (Named::UsageLimit(*harness), board::ends(*hold)),
                 Hold::Environment => (Named::Environment, board::ends(*hold)),
                 Hold::Files => (Named::Files, board::ends(*hold)),
             };
