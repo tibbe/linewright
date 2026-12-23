@@ -43,6 +43,8 @@ contracts![
     a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
     a_review_that_approves_linewrights_own_pull_request_is_refused,
     a_failed_check_reads_among_the_checks_on_the_pull_requests_head,
+    a_failed_checks_job_log_excerpt_holds_what_the_job_printed,
+    a_job_the_store_lacks_has_no_log_excerpt,
     every_write_to_a_pull_request_moves_when_it_was_last_updated,
 ];
 
@@ -655,6 +657,46 @@ async fn a_failed_check_reads_among_the_checks_on_the_pull_requests_head(
             Ok(())
         })
         .await
+}
+
+async fn a_failed_checks_job_log_excerpt_holds_what_the_job_printed(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let opened = opened(&sandbox, "job-log").await?;
+    let failing = sandbox.unique("failing");
+    let printed = sandbox.unique("printed");
+
+    sandbox.fail_check(&opened, &failing, &printed).await?;
+
+    let store = sandbox.store();
+    sandbox
+        .eventually(async || {
+            let read = store.head_checks(opened.pr).await?;
+            let job = read
+                .checks
+                .iter()
+                .find(|check| check.name == failing)
+                .and_then(linewright_core::checks::Check::job)
+                .with_context(|| format!("no job reported `{failing}`: {:?}", read.checks))?;
+            let excerpt = store
+                .job_log_excerpt(job)
+                .await?
+                .context("the job's log reads as none")?;
+            ensure!(
+                excerpt.contains(&printed),
+                "the excerpt lacks {printed:?}: {excerpt}"
+            );
+            Ok(())
+        })
+        .await
+}
+
+async fn a_job_the_store_lacks_has_no_log_excerpt(sandbox: Sandbox) -> Result<()> {
+    let lacked = linewright_core::checks::JobId(std::num::NonZeroU64::MIN);
+
+    let excerpt = sandbox.store().job_log_excerpt(lacked).await?;
+
+    equal("the excerpt of a job the store lacks", &excerpt, &None)
 }
 
 async fn every_write_to_a_pull_request_moves_when_it_was_last_updated(

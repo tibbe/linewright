@@ -29,7 +29,7 @@ mod head_checks;
 pub mod rate_limit;
 #[cfg(test)]
 mod skipping;
-use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks};
+use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks, JobId};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
     Assignment, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment, Filed, Issue,
@@ -5010,6 +5010,21 @@ impl Store for GitHub {
             required: head.required,
             unfinished: head.unfinished,
         })
+    }
+
+    /// <https://docs.github.com/en/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run>,
+    /// whose answer redirects to the log. GitHub answers 404 for a job it
+    /// does not have, and 410 for one whose log it no longer keeps.
+    async fn job_log_excerpt(&self, job: JobId) -> Result<Option<String>> {
+        let path = self.repo_path(&format!("/actions/jobs/{}/logs", job.0));
+        let answer = self.answer_retried(Method::GET, &path, None).await?;
+        if matches!(answer.status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+            return Ok(None);
+        }
+        if !answer.status.is_success() {
+            return Err(answer.refusal().into());
+        }
+        Ok(Some(linewright_core::checks::job_log_excerpt(&answer.body)))
     }
 
     /// <https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference>

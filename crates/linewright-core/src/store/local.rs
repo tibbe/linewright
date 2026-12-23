@@ -24,7 +24,9 @@ use super::{
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
     RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, ThreadShown, holds,
 };
-use crate::checks::{ACTIONS_APP, Check, CheckAnswers, CheckResource, CommitChecks, Reporter};
+use crate::checks::{
+    ACTIONS_APP, Check, CheckAnswers, CheckResource, CommitChecks, JobId, Reporter,
+};
 use crate::clock::Clock;
 use crate::domain::{
     Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosingPull, Comment, Filed, Issue,
@@ -3540,6 +3542,19 @@ impl Store for LocalStore {
             required: state.required_checks.clone(),
             unfinished,
         })
+    }
+
+    async fn job_log_excerpt(&self, job: JobId) -> Result<Option<String>> {
+        self.requested();
+        self.pull_readable()?;
+        let state = self.state();
+        let log = state
+            .pulls
+            .values()
+            .flat_map(|pull| pull.checks.values().flatten())
+            .find(|record| record.check.job() == Some(job))
+            .map(|record| crate::checks::job_log_excerpt(&record.log));
+        Ok(log)
     }
 
     async fn commit_check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswers> {

@@ -1,0 +1,161 @@
+﻿2026-12-22T23:44:49.0557974Z Current runner version: '2.338.2'
+2026-12-22T23:44:49.0574542Z ##[group]Runner Image Provisioner
+2026-12-22T23:44:49.0575243Z Hosted Compute Agent
+2026-12-22T23:44:49.0575714Z Version: 20261207.648
+2026-12-22T23:44:49.0576082Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-22T23:44:49.0576491Z Build Date: 2026-12-07T12:11:09Z
+2026-12-22T23:44:49.0576968Z Worker ID: {ec8328e6-24e0-4bc8-a5c9-3a5752e6a396}
+2026-12-22T23:44:49.0577378Z Region: centralus
+2026-12-22T23:44:49.0577730Z Cloud: Azure
+2026-12-22T23:44:49.0578062Z ##[endgroup]
+2026-12-22T23:44:49.0578832Z ##[group]Operating System
+2026-12-22T23:44:49.0579265Z Ubuntu
+2026-12-22T23:44:49.0579574Z 26.04.1
+2026-12-22T23:44:49.0579901Z LTS
+2026-12-22T23:44:49.0580221Z ##[endgroup]
+2026-12-22T23:44:49.0580542Z ##[group]Runner Image
+2026-12-22T23:44:49.0580958Z Image: ubuntu-26.04
+2026-12-22T23:44:49.0581322Z Version: 20261214.36.1
+2026-12-22T23:44:49.0582074Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-22T23:44:49.0582900Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-22T23:44:49.0583508Z ##[endgroup]
+2026-12-22T23:44:49.0584196Z ##[group]GITHUB_TOKEN Permissions
+2026-12-22T23:44:49.0585462Z Contents: read
+2026-12-22T23:44:49.0585800Z Metadata: read
+2026-12-22T23:44:49.0586504Z Packages: read
+2026-12-22T23:44:49.0586843Z ##[endgroup]
+2026-12-22T23:44:49.0588098Z Secret source: Actions
+2026-12-22T23:44:49.0588655Z Cache mode: write
+2026-12-22T23:44:49.0589066Z Prepare workflow directory
+2026-12-22T23:44:49.0796610Z Prepare all required actions
+2026-12-22T23:44:49.0837451Z Getting action download info
+2026-12-22T23:44:49.4027641Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-22T23:44:49.6106354Z Complete job name: css
+2026-12-22T23:44:49.6710356Z ##[group]Run actions/checkout@v7
+2026-12-22T23:44:49.6710764Z with:
+2026-12-22T23:44:49.6711009Z   repository: tibbe/linewright
+2026-12-22T23:44:49.6713144Z   token: ***
+2026-12-22T23:44:49.6713380Z   ssh-strict: true
+2026-12-22T23:44:49.6713627Z   ssh-user: git
+2026-12-22T23:44:49.6713876Z   persist-credentials: true
+2026-12-22T23:44:49.6714150Z   clean: true
+2026-12-22T23:44:49.6714402Z   sparse-checkout-cone-mode: true
+2026-12-22T23:44:49.6714686Z   fetch-depth: 1
+2026-12-22T23:44:49.6714931Z   fetch-tags: false
+2026-12-22T23:44:49.6715314Z   show-progress: true
+2026-12-22T23:44:49.6715568Z   lfs: false
+2026-12-22T23:44:49.6715799Z   submodules: false
+2026-12-22T23:44:49.6716156Z   set-safe-directory: true
+2026-12-22T23:44:49.6716442Z   allow-unsafe-pr-checkout: false
+2026-12-22T23:44:49.6716801Z ##[endgroup]
+2026-12-22T23:44:49.7375602Z Syncing repository: tibbe/linewright
+2026-12-22T23:44:49.7377043Z ##[group]Getting Git version info
+2026-12-22T23:44:49.7377744Z Working directory is '/home/runner/work/linewright/linewright'
+2026-12-22T23:44:49.7378651Z [command]/usr/bin/git version
+2026-12-22T23:44:49.7391701Z git version 2.56.1
+2026-12-22T23:44:49.7403893Z ##[endgroup]
+2026-12-22T23:44:49.7410578Z Temporarily overriding HOME='/home/runner/work/_temp/2822296b-aa18-4f03-88cd-773132218ce9' before making global git config changes
+2026-12-22T23:44:49.7411869Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-22T23:44:49.7413590Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/linewright/linewright
+2026-12-22T23:44:49.7759012Z Deleting the contents of '/home/runner/work/linewright/linewright'
+2026-12-22T23:44:49.7760537Z ##[group]Determining repository object format
+2026-12-22T23:44:49.7761437Z ##[endgroup]
+2026-12-22T23:44:49.7762048Z ##[group]Initializing the repository
+2026-12-22T23:44:49.7762880Z [command]/usr/bin/git init /home/runner/work/linewright/linewright
+2026-12-22T23:44:49.8218990Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-22T23:44:49.8219707Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-22T23:44:49.8220421Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-22T23:44:49.8220810Z hint: call:
+2026-12-22T23:44:49.8221026Z hint:
+2026-12-22T23:44:49.8221306Z hint: 	git config --global init.defaultBranch <name>
+2026-12-22T23:44:49.8221626Z hint:
+2026-12-22T23:44:49.8221935Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-22T23:44:49.8222416Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-22T23:44:49.8222802Z hint:
+2026-12-22T23:44:49.8223026Z hint: 	git branch -m <name>
+2026-12-22T23:44:49.8223276Z hint:
+2026-12-22T23:44:49.8223610Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-22T23:44:49.8335519Z Initialized empty Git repository in /home/runner/work/linewright/linewright/.git/
+2026-12-22T23:44:49.8343550Z [command]/usr/bin/git remote add origin https://github.com/tibbe/linewright
+2026-12-22T23:44:49.8547604Z ##[endgroup]
+2026-12-22T23:44:49.8548304Z ##[group]Disabling automatic garbage collection
+2026-12-22T23:44:49.8549878Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-22T23:44:49.8578258Z ##[endgroup]
+2026-12-22T23:44:49.8578839Z ##[group]Setting up auth
+2026-12-22T23:44:49.8579294Z Removing SSH command configuration
+2026-12-22T23:44:49.8582445Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-22T23:44:49.8609164Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-22T23:44:50.0531634Z Removing HTTP extra header
+2026-12-22T23:44:50.0536405Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-22T23:44:50.0563744Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-22T23:44:50.0770605Z Removing includeIf entries pointing to credentials config files
+2026-12-22T23:44:50.0773790Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-22T23:44:50.0799463Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-22T23:44:50.1022497Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-22T23:44:50.1056993Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/linewright/linewright/.git.path /home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:50.1084257Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:50.1169247Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:50.1196275Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:50.1221594Z ##[endgroup]
+2026-12-22T23:44:50.1222327Z ##[group]Fetching the repository
+2026-12-22T23:44:50.1225823Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +10487641933b46eddf591d33ef7d1ef75b2b0863:refs/remotes/origin/main
+2026-12-22T23:44:50.8608883Z From https://github.com/tibbe/linewright
+2026-12-22T23:44:50.8610670Z  * [new ref]         10487641933b46eddf591d33ef7d1ef75b2b0863 -> origin/main
+2026-12-22T23:44:50.8616296Z [command]/usr/bin/git branch --list --remote origin/main
+2026-12-22T23:44:50.8639679Z   origin/main
+2026-12-22T23:44:50.8645379Z [command]/usr/bin/git rev-parse refs/remotes/origin/main
+2026-12-22T23:44:50.8665391Z 10487641933b46eddf591d33ef7d1ef75b2b0863
+2026-12-22T23:44:50.8669028Z ##[endgroup]
+2026-12-22T23:44:50.8669979Z ##[group]Determining the checkout info
+2026-12-22T23:44:50.8671183Z ##[endgroup]
+2026-12-22T23:44:50.8671965Z [command]/usr/bin/git sparse-checkout disable
+2026-12-22T23:44:50.8832900Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-22T23:44:50.8858174Z ##[group]Checking out the ref
+2026-12-22T23:44:50.8860173Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-22T23:44:50.9503337Z Switched to a new branch 'main'
+2026-12-22T23:44:50.9550008Z branch 'main' set up to track 'origin/main'.
+2026-12-22T23:44:50.9557312Z ##[endgroup]
+2026-12-22T23:44:50.9597482Z [command]/usr/bin/git log -1 --format=%H
+2026-12-22T23:44:50.9619421Z 10487641933b46eddf591d33ef7d1ef75b2b0863
+2026-12-22T23:44:50.9820881Z ##[group]Run scripts/install tailwindcss && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+2026-12-22T23:44:50.9822389Z [36;1mscripts/install tailwindcss && echo "$HOME/.local/bin" >> "$GITHUB_PATH"[0m
+2026-12-22T23:44:50.9856847Z shell: /usr/bin/bash -e {0}
+2026-12-22T23:44:50.9857552Z ##[endgroup]
+2026-12-22T23:44:51.8425617Z ##[group]Run scripts/check css
+2026-12-22T23:44:51.8425899Z [36;1mscripts/check css[0m
+2026-12-22T23:44:51.8460660Z shell: /usr/bin/bash -e {0}
+2026-12-22T23:44:51.8460823Z ##[endgroup]
+2026-12-22T23:44:52.0567551Z ok: css (1s)
+2026-12-22T23:44:52.0653992Z Post job cleanup.
+2026-12-22T23:44:52.1249397Z [command]/usr/bin/git version
+2026-12-22T23:44:52.1284065Z git version 2.56.1
+2026-12-22T23:44:52.1305248Z Temporarily overriding HOME='/home/runner/work/_temp/27351027-a3c7-4b68-8b73-ef5a7e4b3d4a' before making global git config changes
+2026-12-22T23:44:52.1305961Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-22T23:44:52.1308929Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/linewright/linewright
+2026-12-22T23:44:52.1337899Z Removing SSH command configuration
+2026-12-22T23:44:52.1341899Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-22T23:44:52.1370475Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-22T23:44:52.1633390Z Removing HTTP extra header
+2026-12-22T23:44:52.1638554Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-22T23:44:52.1670030Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-22T23:44:52.1919240Z Removing includeIf entries pointing to credentials config files
+2026-12-22T23:44:52.1925625Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-22T23:44:52.1946272Z includeif.gitdir:/home/runner/work/linewright/linewright/.git.path
+2026-12-22T23:44:52.1946876Z includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path
+2026-12-22T23:44:52.1947240Z includeif.gitdir:/github/workspace/.git.path
+2026-12-22T23:44:52.1947597Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-22T23:44:52.1953241Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/linewright/linewright/.git.path
+2026-12-22T23:44:52.1972366Z /home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:52.1979564Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/linewright/linewright/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-9e31c5b2\-7434\-4a0e\-819d\-e0227fd64a9f\.config
+2026-12-22T23:44:52.2008624Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path
+2026-12-22T23:44:52.2028995Z /home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:52.2034309Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-9e31c5b2\-7434\-4a0e\-819d\-e0227fd64a9f\.config
+2026-12-22T23:44:52.2059669Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-22T23:44:52.2077287Z /github/runner_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:52.2082394Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-9e31c5b2\-7434\-4a0e\-819d\-e0227fd64a9f\.config
+2026-12-22T23:44:52.2107989Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-22T23:44:52.2125567Z /github/runner_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config
+2026-12-22T23:44:52.2131183Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-9e31c5b2\-7434\-4a0e\-819d\-e0227fd64a9f\.config
+2026-12-22T23:44:52.2157675Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-22T23:44:52.2361893Z Removing credentials config '/home/runner/work/_temp/git-credentials-9e31c5b2-7434-4a0e-819d-e0227fd64a9f.config'
+2026-12-22T23:44:52.2475041Z Cleaning up orphan processes

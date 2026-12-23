@@ -1,0 +1,241 @@
+﻿2026-12-21T07:50:54.0863232Z Current runner version: '2.338.2'
+2026-12-21T07:50:54.0889355Z ##[group]Runner Image Provisioner
+2026-12-21T07:50:54.0890284Z Hosted Compute Agent
+2026-12-21T07:50:54.0891043Z Version: 20261207.648
+2026-12-21T07:50:54.0891812Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-21T07:50:54.0892701Z Build Date: 2026-12-07T12:11:09Z
+2026-12-21T07:50:54.0893499Z Worker ID: {18e819fa-dd77-4ea0-8b02-d0ad7d147aef}
+2026-12-21T07:50:54.0894581Z Region: centralus
+2026-12-21T07:50:54.0895273Z Cloud: Azure
+2026-12-21T07:50:54.0895860Z ##[endgroup]
+2026-12-21T07:50:54.0897747Z ##[group]Operating System
+2026-12-21T07:50:54.0898476Z Ubuntu
+2026-12-21T07:50:54.0899048Z 26.04.1
+2026-12-21T07:50:54.0899652Z LTS
+2026-12-21T07:50:54.0900254Z ##[endgroup]
+2026-12-21T07:50:54.0900887Z ##[group]Runner Image
+2026-12-21T07:50:54.0901643Z Image: ubuntu-26.04
+2026-12-21T07:50:54.0902296Z Version: 20261214.36.1
+2026-12-21T07:50:54.0903810Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-21T07:50:54.0905818Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-21T07:50:54.0906951Z ##[endgroup]
+2026-12-21T07:50:54.0908433Z ##[group]GITHUB_TOKEN Permissions
+2026-12-21T07:50:54.0911012Z Contents: read
+2026-12-21T07:50:54.0911697Z Metadata: read
+2026-12-21T07:50:54.0912414Z Packages: read
+2026-12-21T07:50:54.0913022Z ##[endgroup]
+2026-12-21T07:50:54.0915603Z Secret source: Actions
+2026-12-21T07:50:54.0916393Z Cache mode: write
+2026-12-21T07:50:54.0917237Z Prepare workflow directory
+2026-12-21T07:50:54.1171749Z Prepare all required actions
+2026-12-21T07:50:54.1216441Z Getting action download info
+2026-12-21T07:50:54.4346854Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-21T07:50:54.6810433Z Download action repository 'Swatinem/rust-cache@v2' (SHA:d1527c8f67ef9af357290475d4af4b0fab8f12e0)
+2026-12-21T07:50:55.1438487Z Complete job name: doc
+2026-12-21T07:50:55.2091128Z ##[group]Run actions/checkout@v7
+2026-12-21T07:50:55.2091810Z with:
+2026-12-21T07:50:55.2092229Z   repository: tibbe/linewright
+2026-12-21T07:50:55.2096021Z   token: ***
+2026-12-21T07:50:55.2096482Z   ssh-strict: true
+2026-12-21T07:50:55.2096929Z   ssh-user: git
+2026-12-21T07:50:55.2097356Z   persist-credentials: true
+2026-12-21T07:50:55.2097804Z   clean: true
+2026-12-21T07:50:55.2098268Z   sparse-checkout-cone-mode: true
+2026-12-21T07:50:55.2098779Z   fetch-depth: 1
+2026-12-21T07:50:55.2099199Z   fetch-tags: false
+2026-12-21T07:50:55.2099637Z   show-progress: true
+2026-12-21T07:50:55.2100065Z   lfs: false
+2026-12-21T07:50:55.2100509Z   submodules: false
+2026-12-21T07:50:55.2100962Z   set-safe-directory: true
+2026-12-21T07:50:55.2101437Z   allow-unsafe-pr-checkout: false
+2026-12-21T07:50:55.2102079Z ##[endgroup]
+2026-12-21T07:50:55.3012133Z Syncing repository: tibbe/linewright
+2026-12-21T07:50:55.3014604Z ##[group]Getting Git version info
+2026-12-21T07:50:55.3015795Z Working directory is '/home/runner/work/linewright/linewright'
+2026-12-21T07:50:55.3017125Z [command]/usr/bin/git version
+2026-12-21T07:50:55.3017945Z git version 2.56.1
+2026-12-21T07:50:55.3032913Z ##[endgroup]
+2026-12-21T07:50:55.3041387Z Temporarily overriding HOME='/home/runner/work/_temp/dbdf6ab4-c027-4496-9035-f840acc75922' before making global git config changes
+2026-12-21T07:50:55.3043165Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-21T07:50:55.3045385Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/linewright/linewright
+2026-12-21T07:50:55.3096125Z Deleting the contents of '/home/runner/work/linewright/linewright'
+2026-12-21T07:50:55.3098225Z ##[group]Determining repository object format
+2026-12-21T07:50:55.3099503Z ##[endgroup]
+2026-12-21T07:50:55.3100652Z ##[group]Initializing the repository
+2026-12-21T07:50:55.3103220Z [command]/usr/bin/git init /home/runner/work/linewright/linewright
+2026-12-21T07:50:55.3177985Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-21T07:50:55.3179605Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-21T07:50:55.3180916Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-21T07:50:55.3181895Z hint: call:
+2026-12-21T07:50:55.3182470Z hint:
+2026-12-21T07:50:55.3183247Z hint: 	git config --global init.defaultBranch <name>
+2026-12-21T07:50:55.3184199Z hint:
+2026-12-21T07:50:55.3185019Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-21T07:50:55.3186236Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-21T07:50:55.3187211Z hint:
+2026-12-21T07:50:55.3187833Z hint: 	git branch -m <name>
+2026-12-21T07:50:55.3188518Z hint:
+2026-12-21T07:50:55.3189341Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-21T07:50:55.3190765Z Initialized empty Git repository in /home/runner/work/linewright/linewright/.git/
+2026-12-21T07:50:55.3195854Z [command]/usr/bin/git remote add origin https://github.com/tibbe/linewright
+2026-12-21T07:50:55.3255969Z ##[endgroup]
+2026-12-21T07:50:55.3257091Z ##[group]Disabling automatic garbage collection
+2026-12-21T07:50:55.3257950Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-21T07:50:55.3271781Z ##[endgroup]
+2026-12-21T07:50:55.3272727Z ##[group]Setting up auth
+2026-12-21T07:50:55.3273312Z Removing SSH command configuration
+2026-12-21T07:50:55.3277367Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-21T07:50:55.3306842Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-21T07:50:55.3641862Z Removing HTTP extra header
+2026-12-21T07:50:55.3646224Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-21T07:50:55.3672922Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-21T07:50:55.3858863Z Removing includeIf entries pointing to credentials config files
+2026-12-21T07:50:55.3862601Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-21T07:50:55.3885472Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-21T07:50:55.4066291Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-21T07:50:55.4093472Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/linewright/linewright/.git.path /home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:50:55.4116493Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:50:55.4141839Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:50:55.4165456Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:50:55.4186494Z ##[endgroup]
+2026-12-21T07:50:55.4191599Z ##[group]Fetching the repository
+2026-12-21T07:50:55.4193329Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e567e5f66c35b94c89e78ff2e0ee71051a4eedfd:refs/remotes/pull/2227/merge
+2026-12-21T07:50:56.2782850Z From https://github.com/tibbe/linewright
+2026-12-21T07:50:56.2783685Z  * [new ref]         e567e5f66c35b94c89e78ff2e0ee71051a4eedfd -> pull/2227/merge
+2026-12-21T07:50:56.2788375Z ##[endgroup]
+2026-12-21T07:50:56.2789459Z ##[group]Determining the checkout info
+2026-12-21T07:50:56.2790225Z ##[endgroup]
+2026-12-21T07:50:56.2795761Z [command]/usr/bin/git sparse-checkout disable
+2026-12-21T07:50:56.2971756Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-21T07:50:56.2973152Z ##[group]Checking out the ref
+2026-12-21T07:50:56.2973614Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/2227/merge
+2026-12-21T07:50:56.3430834Z Note: switching to 'refs/remotes/pull/2227/merge'.
+2026-12-21T07:50:56.3431485Z 
+2026-12-21T07:50:56.3431764Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-21T07:50:56.3432382Z changes and commit them, and you can discard any commits you make in this
+2026-12-21T07:50:56.3433337Z state without impacting any branches by switching back to a branch.
+2026-12-21T07:50:56.3433723Z 
+2026-12-21T07:50:56.3434101Z If you want to create a new branch to retain commits you create, you may
+2026-12-21T07:50:56.3434794Z do so (now or later) by using -c with the switch command. Example:
+2026-12-21T07:50:56.3435071Z 
+2026-12-21T07:50:56.3435237Z   git switch -c <new-branch-name>
+2026-12-21T07:50:56.3435494Z 
+2026-12-21T07:50:56.3435712Z Or undo this operation with:
+2026-12-21T07:50:56.3435971Z 
+2026-12-21T07:50:56.3436169Z   git switch -
+2026-12-21T07:50:56.3436470Z 
+2026-12-21T07:50:56.3436808Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-21T07:50:56.3437216Z 
+2026-12-21T07:50:56.3437790Z HEAD is now at e567e5f Merge db29b2b74b8f6a9181ea5e36ba7fd9c8e641db57 into 0e5d7ea617caad3ba84e05c39f9010357b563891
+2026-12-21T07:50:56.3439915Z ##[endgroup]
+2026-12-21T07:50:56.3475491Z [command]/usr/bin/git log -1 --format=%H
+2026-12-21T07:50:56.3493488Z e567e5f66c35b94c89e78ff2e0ee71051a4eedfd
+2026-12-21T07:50:56.3678566Z ##[group]Run rustup toolchain install
+2026-12-21T07:50:56.3679157Z [36;1mrustup toolchain install[0m
+2026-12-21T07:50:56.3703660Z shell: /usr/bin/bash -e {0}
+2026-12-21T07:50:56.3704310Z ##[endgroup]
+2026-12-21T07:50:56.4518140Z info: syncing channel updates for 1.100.1-x86_64-unknown-linux-gnu
+2026-12-21T07:50:56.8433896Z info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+2026-12-21T07:50:56.8435713Z info: downloading 5 components
+2026-12-21T07:51:05.1302337Z info: the active toolchain `1.100.1-x86_64-unknown-linux-gnu` has been installed
+2026-12-21T07:51:05.1303411Z info: it's active because: overridden by '/home/runner/work/linewright/linewright/rust-toolchain.toml'
+2026-12-21T07:51:05.1497008Z ##[group]Run Swatinem/rust-cache@v2
+2026-12-21T07:51:05.1497306Z with:
+2026-12-21T07:51:05.1497531Z   save-if: false
+2026-12-21T07:51:05.1497772Z   prefix-key: v0-rust
+2026-12-21T07:51:05.1498013Z   add-job-id-key: true
+2026-12-21T07:51:05.1498265Z   add-rust-environment-hash-key: true
+2026-12-21T07:51:05.1498534Z   cache-targets: true
+2026-12-21T07:51:05.1498766Z   cache-all-crates: false
+2026-12-21T07:51:05.1499029Z   cache-workspace-crates: false
+2026-12-21T07:51:05.1499284Z   cache-provider: github
+2026-12-21T07:51:05.1499510Z   cache-bin: true
+2026-12-21T07:51:05.1499723Z   lookup-only: false
+2026-12-21T07:51:05.1499957Z   cmd-format: {0}
+2026-12-21T07:51:05.1500185Z ##[endgroup]
+2026-12-21T07:51:05.8349333Z ##[group]Cache Configuration
+2026-12-21T07:51:05.8349897Z Cache Provider:
+2026-12-21T07:51:05.8350285Z     github
+2026-12-21T07:51:05.8350639Z Workspaces:
+2026-12-21T07:51:05.8350975Z     /home/runner/work/linewright/linewright
+2026-12-21T07:51:05.8351348Z Cache Paths:
+2026-12-21T07:51:05.8351816Z     /home/runner/.cargo/bin
+2026-12-21T07:51:05.8352287Z     /home/runner/.cargo/.crates.toml
+2026-12-21T07:51:05.8352766Z     /home/runner/.cargo/.crates2.json
+2026-12-21T07:51:05.8353313Z     /home/runner/.cargo/registry
+2026-12-21T07:51:05.8353763Z     /home/runner/.cargo/git
+2026-12-21T07:51:05.8354384Z     /home/runner/work/linewright/linewright/target
+2026-12-21T07:51:05.8355148Z Restore Key:
+2026-12-21T07:51:05.8355583Z     v0-rust-doc-Linux-x64-55590f80
+2026-12-21T07:51:05.8356067Z Cache Key:
+2026-12-21T07:51:05.8356452Z     v0-rust-doc-Linux-x64-55590f80-c7730237
+2026-12-21T07:51:05.8356916Z .. Prefix:
+2026-12-21T07:51:05.8357395Z   - v0-rust-doc-Linux-x64
+2026-12-21T07:51:05.8357850Z .. Environment considered:
+2026-12-21T07:51:05.8358274Z   - Rust Versions:
+2026-12-21T07:51:05.8358844Z     - 1.100.1 x86_64-unknown-linux-gnu 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+2026-12-21T07:51:05.8359464Z   - CARGO_INCREMENTAL
+2026-12-21T07:51:05.8359858Z .. Lockfiles considered:
+2026-12-21T07:51:05.8360744Z   - /home/runner/work/linewright/linewright/.cargo/config.toml
+2026-12-21T07:51:05.8361869Z   - /home/runner/work/linewright/linewright/Cargo.lock
+2026-12-21T07:51:05.8362733Z   - /home/runner/work/linewright/linewright/crates/linewright-claude/Cargo.toml
+2026-12-21T07:51:05.8363948Z   - /home/runner/work/linewright/linewright/crates/linewright-core/Cargo.toml
+2026-12-21T07:51:05.8364759Z   - /home/runner/work/linewright/linewright/crates/linewright-github/Cargo.toml
+2026-12-21T07:51:05.8365182Z   - /home/runner/work/linewright/linewright/crates/linewright-web/Cargo.toml
+2026-12-21T07:51:05.8365589Z   - /home/runner/work/linewright/linewright/crates/linewright/Cargo.toml
+2026-12-21T07:51:05.8366053Z   - /home/runner/work/linewright/linewright/rust-toolchain.toml
+2026-12-21T07:51:05.8366767Z ##[endgroup]
+2026-12-21T07:51:05.8366888Z 
+2026-12-21T07:51:05.8366976Z ... Restoring cache ...
+2026-12-21T07:51:05.9677654Z Cache hit for restore-key: v0-rust-doc-Linux-x64-55590f80-78710226
+2026-12-21T07:51:07.1042917Z Received 134217728 of 290208339 (46.2%), 127.9 MBs/sec
+2026-12-21T07:51:07.9435560Z Received 290208339 of 290208339 (100.0%), 150.7 MBs/sec
+2026-12-21T07:51:07.9444900Z Cache Size: ~277 MB (290208339 B)
+2026-12-21T07:51:07.9498183Z [command]/usr/bin/tar -xf /home/runner/work/_temp/c9d55d5a-7cdb-419c-b90c-4ecbd48a3cee/cache.tzst -P -C /home/runner/work/linewright/linewright --use-compress-program unzstd
+2026-12-21T07:51:09.1967515Z Cache restored successfully
+2026-12-21T07:51:09.2053189Z Restored from cache key "v0-rust-doc-Linux-x64-55590f80-78710226" full match: false.
+2026-12-21T07:51:09.4418269Z ##[group]Run scripts/check doc
+2026-12-21T07:51:09.4418528Z [36;1mscripts/check doc[0m
+2026-12-21T07:51:09.4441175Z shell: /usr/bin/bash -e {0}
+2026-12-21T07:51:09.4441410Z env:
+2026-12-21T07:51:09.4441591Z   CACHE_ON_FAILURE: false
+2026-12-21T07:51:09.4441796Z   CARGO_INCREMENTAL: 0
+2026-12-21T07:51:09.4441985Z ##[endgroup]
+2026-12-21T07:51:10.2449735Z ✗ doc
+2026-12-21T07:51:10.2468898Z error: cannot update the lock file /home/runner/work/linewright/linewright/Cargo.lock because --locked was passed to prevent this
+2026-12-21T07:51:10.2470031Z help: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.
+2026-12-21T07:51:10.2471522Z failed: doc
+2026-12-21T07:51:10.3547789Z ##[error]Process completed with exit code 1.
+2026-12-21T07:51:10.3698324Z Post job cleanup.
+2026-12-21T07:51:10.4458930Z [command]/usr/bin/git version
+2026-12-21T07:51:10.4494809Z git version 2.56.1
+2026-12-21T07:51:10.4523219Z Temporarily overriding HOME='/home/runner/work/_temp/b6b70382-7f57-4718-bf55-9ad887ea1e63' before making global git config changes
+2026-12-21T07:51:10.4524745Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-21T07:51:10.4528232Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/linewright/linewright
+2026-12-21T07:51:10.4861943Z Removing SSH command configuration
+2026-12-21T07:51:10.4868334Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-21T07:51:10.4929977Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-21T07:51:10.5117105Z Removing HTTP extra header
+2026-12-21T07:51:10.5121181Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-21T07:51:10.5150689Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-21T07:51:10.5354399Z Removing includeIf entries pointing to credentials config files
+2026-12-21T07:51:10.5359032Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-21T07:51:10.5375450Z includeif.gitdir:/home/runner/work/linewright/linewright/.git.path
+2026-12-21T07:51:10.5375906Z includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path
+2026-12-21T07:51:10.5376268Z includeif.gitdir:/github/workspace/.git.path
+2026-12-21T07:51:10.5376567Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-21T07:51:10.5381464Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/linewright/linewright/.git.path
+2026-12-21T07:51:10.5397203Z /home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:51:10.5404907Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/linewright/linewright/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-eaad3c24\-09b7\-4dd7\-9bb2\-098668b5a921\.config
+2026-12-21T07:51:10.6046165Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path
+2026-12-21T07:51:10.6063669Z /home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:51:10.6071338Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/linewright/linewright/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-eaad3c24\-09b7\-4dd7\-9bb2\-098668b5a921\.config
+2026-12-21T07:51:10.6662117Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-21T07:51:10.6679691Z /github/runner_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:51:10.6686089Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-eaad3c24\-09b7\-4dd7\-9bb2\-098668b5a921\.config
+2026-12-21T07:51:10.7884583Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-21T07:51:10.7900441Z /github/runner_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config
+2026-12-21T07:51:10.7905510Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-eaad3c24\-09b7\-4dd7\-9bb2\-098668b5a921\.config
+2026-12-21T07:51:10.9063144Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-21T07:51:10.9248524Z Removing credentials config '/home/runner/work/_temp/git-credentials-eaad3c24-09b7-4dd7-9bb2-098668b5a921.config'
+2026-12-21T07:51:11.0276432Z Cleaning up orphan processes

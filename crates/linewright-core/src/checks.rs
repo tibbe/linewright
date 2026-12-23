@@ -14,8 +14,10 @@ use url::Url;
 
 use crate::git::CommitId;
 
+mod excerpt;
 mod settle;
 
+pub use excerpt::job_log_excerpt;
 pub use settle::{ChecksLack, Settled, Settlement, settle};
 
 /// GitHub's answers about the checks on a commit, unchanged.

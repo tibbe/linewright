@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::Mutex;
 
 use super::{ATTACHMENTS, WRITES, attachment_link};
-use crate::checks::CheckAnswers;
+use crate::checks::{CheckAnswers, JobId};
 use crate::domain::{
     ChecksRead, CloseAs, Login, MergeMethod, MergedPull, Number, Pull, Timestamp, UpdateMethod,
     Windows, label,
@@ -288,6 +288,10 @@ impl Store for Journal {
 
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
         self.inner.head_checks(number).await
+    }
+
+    async fn job_log_excerpt(&self, job: JobId) -> Result<Option<String>> {
+        self.inner.job_log_excerpt(job).await
     }
 
     async fn commit_check_answers(&self, commit: &CommitId) -> Result<CheckAnswers> {
