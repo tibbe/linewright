@@ -811,6 +811,7 @@ async fn reads_with(entries: &[(&str, &str)]) -> ReadCounts {
         open_heads: after.open_heads - before.open_heads,
         commits_ci: after.commits_ci - before.commits_ci,
         comparisons: after.comparisons - before.comparisons,
+        head_checks: after.head_checks - before.head_checks,
     }
 }
 
@@ -822,6 +823,7 @@ async fn a_poll_sends_only_the_reads_that_the_events_its_entries_use_need() {
         open_heads: ci,
         commits_ci: ci,
         comparisons,
+        head_checks: 0,
     };
 
     let read = futures_util::future::join_all([

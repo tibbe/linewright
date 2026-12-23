@@ -1,12 +1,13 @@
 //! Settled checks on a pull request's head start runs: a failed check, with
 //! the excerpt of its job's log, and later the checks of a new head that
-//! pass.
+//! pass; and, on a CI delivery for the head, before the next poll.
 
 use chrono::TimeDelta;
 use linewright_core::domain::{CheckState, Number};
 use linewright_core::harness::Purpose;
 use linewright_core::store::local::CheckRecord;
 use linewright_core::testing::*;
+use linewright_core::webhook::{Ci, Delivered};
 use serde_json::{Value, json};
 
 /// A pipeline of one worker, `builder`, whose `fix` answers a pull
@@ -67,9 +68,9 @@ fn fixed_events(world: &World) -> Vec<Value> {
         .collect()
 }
 
-#[test_log::test(tokio::test)]
-async fn a_failed_check_starts_a_run_with_its_excerpt_and_a_later_push_that_passes_one_with_success()
- {
+/// A world whose pipeline is [`PIPELINE`], with alice's pull request,
+/// which a poll has seen with no checks on its head, a minute before.
+async fn world_with_a_pull() -> (World, Number) {
     let mut world = World::new().await;
     world
         .store
@@ -103,6 +104,13 @@ async fn a_failed_check_starts_a_run_with_its_excerpt_and_a_later_push_that_pass
         .unwrap();
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
+    (world, pull)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_check_starts_a_run_with_its_excerpt_and_a_later_push_that_passes_one_with_success()
+ {
+    let (mut world, pull) = world_with_a_pull().await;
     let failed_log = "Compiling report\nerror[E0425]: cannot find value `rows`\n\
                       ##[error]Process completed with exit code 101.\nCleaning up";
     world
@@ -168,4 +176,54 @@ async fn a_failed_check_starts_a_run_with_its_excerpt_and_a_later_push_that_pass
             "failed_checks": [],
         })]
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_run_delivered_for_a_pulls_head_whose_checks_settled_starts_a_run_before_the_next_poll()
+ {
+    let (mut world, pull) = world_with_a_pull().await;
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![job_record("build", 7, CheckState::Passed, "built")],
+        )
+        .await
+        .unwrap();
+    let head = world.store.pull_read(pull).await.head_sha;
+
+    world.deliver(Delivered::Ci(Ci::Commit(head.clone()))).await;
+
+    assert_eq!(
+        fixed_events(&world),
+        [json!({
+            "event": "pull_request_checks_completed",
+            "commit": head,
+            "conclusion": "success",
+            "failed_checks": [],
+        })]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_run_delivered_for_a_commit_that_is_no_open_pulls_head_reads_no_checks() {
+    let (mut world, pull) = world_with_a_pull().await;
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![job_record("build", 7, CheckState::Passed, "built")],
+        )
+        .await
+        .unwrap();
+    let reads = world.store.reads().head_checks;
+
+    world
+        .deliver(Delivered::Ci(Ci::Commit(
+            "0123456789abcdef0123456789abcdef01234567".into(),
+        )))
+        .await;
+
+    assert_eq!(world.store.reads().head_checks - reads, 0);
+    assert_eq!(fixed_events(&world), Vec::<Value>::new());
 }

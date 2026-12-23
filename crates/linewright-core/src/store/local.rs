@@ -156,6 +156,8 @@ pub struct ReadCounts {
     pub open_heads: usize,
     /// Reads of commits' CI.
     pub commits_ci: usize,
+    /// Reads of the checks on a pull request's head.
+    pub head_checks: usize,
     /// Comparisons of a push's heads.
     pub comparisons: usize,
 }
@@ -3528,6 +3530,7 @@ impl Store for LocalStore {
 
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
         self.requested();
+        self.state().reads.head_checks += 1;
         self.pull_readable()?;
         let head = self.branch_head(number).await?;
         let state = self.state();

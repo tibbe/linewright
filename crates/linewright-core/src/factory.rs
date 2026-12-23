@@ -34,6 +34,7 @@ use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
 use crate::harness::Harnesses;
 use crate::holds::{Drain, InForce, Memory};
+use crate::open_heads::OpenHeads;
 use crate::pipeline::{
     self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor,
 };
@@ -178,6 +179,10 @@ pub struct Factory {
     observed_record: ObservedRecord,
     /// Which commits' CI each read of what changed reads.
     ci_schedule: CiSchedule,
+    /// The head commit of each open pull request, as Linewright last read
+    /// it: by the last read of the open pull requests' heads, and since by
+    /// each read of a pull request.
+    heads: OpenHeads,
     /// The events seen since `serve` started, in the order in which they
     /// happened.
     events: Vec<Event>,
@@ -499,6 +504,7 @@ impl Factory {
             observed,
             observed_record,
             ci_schedule: CiSchedule::default(),
+            heads: OpenHeads::default(),
             events: vec![],
             work: config.work,
             benchmark_runs,
@@ -634,6 +640,7 @@ impl Factory {
         };
         let (mut read, open_heads) = tokio::try_join!(changes, open_heads)?;
         let ci_read = if reads_ci {
+            self.heads.replace(&open_heads);
             let mut asked = self.due_ci(&read, &open_heads, now);
             if self.observed.reads_every_head(&used) {
                 asked.extend(open_heads.values().cloned());
@@ -797,10 +804,13 @@ impl Factory {
     /// left to the next poll. A push to the default branch names every open
     /// pull request.
     /// While an `on` entry uses a CI event, a workflow run attempt delivered
-    /// has the next poll read its commit's CI. Returns how many items it
-    /// read.
+    /// has the next poll read its commit's CI. While one uses
+    /// `pull_request_checks_completed`, the checks on each open pull
+    /// request's head that a CI delivery is for are read
+    /// ([`Factory::read_delivered_heads`]). Returns how many items it read.
     async fn read_delivered(&mut self, deliveries: Vec<(Delivered, Timestamp)>) -> Result<Items> {
         let now = self.clock.now();
+        let mut ci_commits: BTreeMap<String, Timestamp> = BTreeMap::new();
         let mut named = BTreeSet::new();
         let mut open_pulls = false;
         let mut last_item_arrival = None;
@@ -819,16 +829,24 @@ impl Factory {
                     }
                     pushes.entry(push.id.clone()).or_insert((push, arrived_at));
                 }
-                Delivered::Ci(Ci::Suite(suite)) => {
-                    reads.entry(arrived_at).or_default().suites.push(suite);
+                Delivered::Ci(ci) => {
+                    let latest = ci_commits
+                        .entry(ci.commit().to_string())
+                        .or_insert(arrived_at);
+                    *latest = (*latest).max(arrived_at);
+                    match ci {
+                        Ci::Suite(suite) => {
+                            reads.entry(arrived_at).or_default().suites.push(suite);
+                        }
+                        Ci::Status(status) => {
+                            reads.entry(arrived_at).or_default().statuses.push(status);
+                        }
+                        Ci::Attempt(attempt) => {
+                            reads.entry(arrived_at).or_default().attempts.push(attempt);
+                        }
+                        Ci::Commit(_) => {}
+                    }
                 }
-                Delivered::Ci(Ci::Status(status)) => {
-                    reads.entry(arrived_at).or_default().statuses.push(status);
-                }
-                Delivered::Ci(Ci::Attempt(attempt)) => {
-                    reads.entry(arrived_at).or_default().attempts.push(attempt);
-                }
-                Delivered::Ci(Ci::Commit(_)) => {}
             }
         }
         let used = self.used();
@@ -868,9 +886,6 @@ impl Factory {
             self.observe(read, Read::Delivered { arrived_at }, now)
                 .await?;
         }
-        let Some(arrived_at) = last_item_arrival else {
-            return Ok(Items(0));
-        };
         let mut read = Changes::default();
         if open_pulls {
             read.items = self
@@ -888,10 +903,54 @@ impl Factory {
                     .with_context(|| format!("reading {number}"))?,
             );
         }
+        let mut arrived_at = last_item_arrival;
+        if used.checks_completed() {
+            arrived_at = arrived_at.max(self.read_delivered_heads(&mut read, &ci_commits).await);
+        }
+        let Some(arrived_at) = arrived_at else {
+            return Ok(Items(0));
+        };
         let items = Items(read.items.len());
         self.observe(read, Read::Delivered { arrived_at }, now)
             .await?;
         Ok(items)
+    }
+
+    /// Reads into `read` the checks on the head of each open pull request
+    /// whose head, as Linewright last read it or as `read` shows it, is
+    /// among `commits`, each given with when the last delivery for it
+    /// arrived, and returns when the last delivery for those heads arrived:
+    /// a commit that is no such head reads nothing
+    /// ([`Factory::read_head_checks`]). A head whose checks fail to read is
+    /// due at the next poll.
+    async fn read_delivered_heads(
+        &mut self,
+        read: &mut Changes,
+        commits: &BTreeMap<String, Timestamp>,
+    ) -> Option<Timestamp> {
+        self.saw_heads(&read.items);
+        let due = self.heads.of(|commit| commits.contains_key(commit));
+        let arrived_at = due
+            .iter()
+            .filter_map(|(_, head)| commits.get(head))
+            .max()
+            .copied()?;
+        let mut unread: BTreeSet<String> = due.iter().map(|(_, head)| head.clone()).collect();
+        for (head, _) in self.read_head_checks(read, due).await {
+            unread.remove(&head);
+        }
+        self.ci_schedule.attempted(unread);
+        Some(arrived_at)
+    }
+
+    /// Takes in the heads of the pull requests of `items`.
+    fn saw_heads(&mut self, items: &[ItemRead]) {
+        for item in items {
+            if let ItemRead::Pull(pull) = item {
+                self.heads
+                    .saw(item.number(), &pull.head_commit, item.openness());
+            }
+        }
     }
 
     /// Derives the events that `read`, begun at `began`, shows, marks the
@@ -902,6 +961,7 @@ impl Factory {
         for item in &read.items {
             self.pipeline.saw(item);
         }
+        self.saw_heads(&read.items);
         let items_read: BTreeSet<Number> = read.items.iter().map(ItemRead::number).collect();
         if !items_read.is_empty() {
             let mut board_items = self.board_items.clone();
@@ -1104,9 +1164,10 @@ impl Factory {
     /// starts the runs that their events start. Reads Linewright's files
     /// again only where they gave an event. The waits it reads are those of
     /// the pull requests and commits that the deliveries name, and after a
-    /// push to the default branch every one. It reads nothing else: the next
-    /// poll catches up on the rest. Once a poll has succeeded, and otherwise
-    /// polls.
+    /// push to the default branch every one. Beside them, it reads only the
+    /// checks on the open pull requests' heads that CI deliveries are for:
+    /// the next poll catches up on the rest. Once a poll has succeeded, and
+    /// otherwise polls.
     pub async fn refresh(&mut self, deliveries: Vec<(Delivered, Timestamp)>) -> Result<()> {
         let Some(kept) = self.kept.clone() else {
             return self.cycle().await;
@@ -1137,9 +1198,9 @@ impl Factory {
     /// A refresh never races a poll: one still running when the poll falls
     /// due finishes first. A poll that is due goes before the deliveries and
     /// builds waiting; a stop, a drain and a rebuild asked for go before it.
-    /// A poll reads what the deliveries waiting for it name, but for the
-    /// changes that CI deliveries carry, which are taken in after it, once a
-    /// poll has succeeded. Only polls count among the polls failed: a refresh
+    /// A poll reads what the deliveries waiting for it name, but for CI
+    /// deliveries, whose changes and pull request heads are taken in after
+    /// it, once a poll has succeeded. Only polls count among the polls failed: a refresh
     /// that fails leaves the next poll to catch up on what it reads.
     pub async fn serve(
         &mut self,
@@ -1159,9 +1220,7 @@ impl Factory {
             let changes: Vec<(Delivered, Timestamp)> = pending
                 .take()
                 .into_iter()
-                .filter(|(delivered, _)| {
-                    matches!(delivered, Delivered::Ci(ci) if !matches!(ci, Ci::Commit(_)))
-                })
+                .filter(|(delivered, _)| matches!(delivered, Delivered::Ci(_)))
                 .collect();
             let started = clock.now();
             let next_poll = cadence.start(started);
