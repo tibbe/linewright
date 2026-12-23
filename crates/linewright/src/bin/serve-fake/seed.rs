@@ -1891,6 +1891,95 @@ pub async fn interrupted_run(work_dir: &Path) -> Result<()> {
     run.record(work_dir, &dir).await
 }
 
+/// The design run of [`TASKS_ISSUE`] whose session continued the session
+/// of [`INTERRUPTED_RUN`], and the one after it, whose session started
+/// fresh, as the harness could not continue that session.
+const STARTED_RUNS: [u32; 2] = [8, 9];
+
+/// Records in the database of `work_dir` the runs [`STARTED_RUNS`],
+/// started the day before the clock starts, and writes their sessions'
+/// records, each beginning with where its session started from.
+///
+/// # Errors
+///
+/// When the database or the sessions' records cannot be written.
+pub async fn started_runs(work_dir: &Path) -> Result<()> {
+    use linewright_core::session::{FreshReason, SessionOrigin};
+    use linewright_core::transcript::{StartedFrom, session_started};
+    let [continuing, fresh] = STARTED_RUNS;
+    let refused =
+        format!("No conversation found with session ID: 5a1e7c4e-0000-4000-8000-{continuing:012}");
+    let reason = FreshReason::CannotContinue {
+        run: RunId::new(continuing.into()).context("a run's ID is not 0")?,
+        error: refused.clone(),
+    };
+    let runs = [
+        (
+            continuing,
+            "2026-03-01T21:00:00Z",
+            "2026-03-01T21:10:00Z",
+            StartedFrom::Continued {
+                continued_from_run: RunId::new(INTERRUPTED_RUN.into())
+                    .context("a run's ID is not 0")?,
+            },
+            "The tests I started last time did not finish; I'll run them again.",
+        ),
+        (
+            fresh,
+            "2026-03-01T22:00:00Z",
+            "2026-03-01T22:10:00Z",
+            SessionOrigin::Fresh(Some(reason))
+                .started_from()
+                .context("a fresh session with a reason says it")?,
+            "I'll start by reading how the board names its columns.",
+        ),
+    ];
+    for (n, started_at, ended_at, from, said) in runs {
+        let dir = format!(
+            "sessions/issue-{}/{}-design",
+            TASKS_ISSUE.0,
+            started_at.replace(['-', ':'], "")
+        );
+        let start = session_started(started_at.parse()?, from);
+        write_files(
+            work_dir,
+            [(
+                format!("{dir}/output.jsonl"),
+                format!("{start}\n{}", transcript(started_at, said)?),
+            )],
+        )?;
+        DesignRun {
+            n,
+            started_at,
+            ended_at,
+            ending: "done",
+        }
+        .record(work_dir, &dir)
+        .await?;
+    }
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query("UPDATE sessions SET continues_run = ?, continues_seq = 0 WHERE run = ?")
+        .bind(INTERRUPTED_RUN)
+        .bind(continuing)
+        .execute(&pool)
+        .await?;
+    let reason_row = json!({
+        "reason": "cannot_continue",
+        "run": continuing,
+        "error": refused,
+    });
+    sqlx::query("UPDATE sessions SET fresh_reason = ? WHERE run = ?")
+        .bind(reason_row.to_string())
+        .bind(fresh)
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    Ok(())
+}
+
 /// A design run of [`TASKS_ISSUE`] of one session, as the database keeps it.
 struct DesignRun {
     n: u32,
