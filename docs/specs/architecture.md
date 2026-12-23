@@ -170,6 +170,11 @@ during the session, and the earlier session that its session continues
   Linewright resumes that worker's session in the harness. When a session
   continues a session from an earlier run, the harness starts the new session
   from a copy of the earlier session's record, without changing that record.
+- **Session copies.** Each harness copies a session with its program's own
+  operation for forking a conversation. Claude Code forks a session when it
+  resumes one. Antigravity forks through the `session/fork` method of
+  `agy acp`, which also forks at an earlier turn for a record truncated to
+  `start` ([Tasks](benchmarks.md#tasks)).
 - **Result extraction.** Linewright reads the stage result from the last
   message of the session's turn and validates it against the schema itself
   ([Contract](runs.md#contract)).
