@@ -463,6 +463,7 @@ contains `"event": "<name>"` plus the fields in the final column.
 | `pull_request_review_requested` | Review is requested from an account or team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | pull request | `actor` |
 | `pull_request_review_submitted` | A pull request review is submitted | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | pull request | `actor` |
 | `pull_request_conflicted` | A pull request conflicts with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | pull request | none |
+| `pull_request_checks_completed` | The checks on a pull request's head commit settle | `conclusions`, `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | pull request | `commit`, `conclusion` (`success` or `failure`), `failed_checks` (each with `name`, and `description`, `url`, `job` and `log` when it has them) |
 | `push` | Commits are pushed to a branch | `branches`, `paths`, `skip_bots` | none | `branch`, `commit`, `actor` |
 | `check_suite_completed` | A check suite finishes | `conclusions`, `branches`, `labels`, `authors`, `skip_bots` | linked pull request, if unique | `conclusion`, `commit`, `branch` (optional), `actor` |
 | `workflow_run_completed` | A workflow run attempt finishes | `conclusions`, `branches`, `workflows`, `labels`, `authors`, `skip_bots` | linked pull request, if unique | `workflow`, `attempt`, `conclusion`, `commit`, `url`, `branch` (optional), `actor` |
@@ -476,6 +477,19 @@ contains `"event": "<name>"` plus the fields in the final column.
 - **`pull_request_conflicted`:** Fires at most once per `(head commit, base
   branch commit)` pair that conflicts. An event that waits to start a run is
   dropped once the pull request's head commit changes.
+- **`pull_request_checks_completed`:** Fires when the checks on an open pull
+  request's head commit have settled: at least one check has reported, none
+  is still running, every check the base branch requires has reported, and no
+  GitHub Actions workflow run on the commit is unfinished or waiting for
+  approval. The conclusion is `failure` when any check failed, and `success`
+  otherwise. It fires once per head commit, and again for that commit only
+  when its checks settle with another conclusion, such as after a re-run.
+  `failed_checks` lists the failed checks by name. A failed check that a
+  GitHub Actions job reported has its job's ID in `job`, and in `log` the 100
+  lines of the job's log that end at its last `##[error]` line, or its last
+  100 lines when it has none; `log` is left out when the log can't be read.
+  An event that waits to start a run is dropped once the pull request's head
+  commit changes.
 - **A new entry:** When an entry starts using an event that no entry used
   before, only what happens after Linewright reads the entry produces that
   event.
@@ -499,7 +513,8 @@ Supported keys under [`on[*].filter`](#onfilter).
 | `paths` | path globs (see below) | Any file modified by the pull request or push. |
 | `pr_numbers` | positive integers | Pull request number. |
 | `workflows` | workflow names | Workflow name of the workflow run. |
-| `conclusions` | GitHub conclusion strings (such as `success`, `failure`, `cancelled`) | Check suite or workflow run attempt conclusion. |
+| `conclusions` (on `pull_request_checks_completed`) | `success` \| `failure` | Conclusion of the pull request's checks. |
+| `conclusions` (all other events) | GitHub conclusion strings (such as `success`, `failure`, `cancelled`) | Check suite or workflow run attempt conclusion. |
 | `states` (on `commit_status`) | `success` \| `failure` \| `error` | Commit status state (case-insensitive). |
 | `states` (all other events) | `open` \| `closed` | Item state after the event. |
 | `contexts` | status context strings (such as `ci/build`) | Commit status context name (case-insensitive). |

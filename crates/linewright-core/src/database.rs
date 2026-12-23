@@ -169,7 +169,17 @@ static MIGRATIONS: &[Migration] = &[
     model_harnesses::IN_DATABASE,
     model_harnesses::IN_WORK_DIR,
     session_origins::TIMES_AND_ORIGINS,
+    Migration::Sql(OBSERVED_SETTLED),
 ];
+
+/// For each pull request, each of its head commits whose checks Linewright
+/// saw settled, with how they last concluded.
+const OBSERVED_SETTLED: &str = "CREATE TABLE observed_settled (
+        number INTEGER NOT NULL CHECK (number > 0),
+        commit_id TEXT NOT NULL,
+        conclusion TEXT NOT NULL CHECK (conclusion IN ('success', 'failure')),
+        PRIMARY KEY (number, commit_id)
+    ) STRICT;";
 
 /// Keeps, of the commits that earlier releases watched for CI, each that a
 /// push pushed after Linewright first saw the repository and after an `on`

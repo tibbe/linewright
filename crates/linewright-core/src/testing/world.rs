@@ -1,3 +1,4 @@
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use super::cli::REPO;
 use super::clock::FakeClock;
 use super::harness::{ScriptedHarness, every_harness, programs};
 use crate::api::{Publish, Served};
-use crate::checks::{Check, CheckRun, CommitChecks, NonBlank, Reporter};
+use crate::checks::{Check, CheckRun, CommitChecks, JobId, NonBlank, Reporter, WorkflowId};
 use crate::clock::Clock as _;
 use crate::database::{Database, UpgradeSettings};
 use crate::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
@@ -416,6 +417,19 @@ pub fn check(name: &str, state: CheckState, log: &str) -> CheckRecord {
     CheckRecord {
         check: status_check(name, state),
         log: log.into(),
+    }
+}
+
+/// A check `name` in `state` that the GitHub Actions job `job` reported,
+/// in a workflow run of the first workflow that `pull_request` triggered.
+pub fn job_check(name: &str, job: u64, state: CheckState) -> Check {
+    Check {
+        reporter: Reporter::Job {
+            job: JobId(NonZeroU64::new(job).expect("a job's ID is above 0")),
+            workflow: WorkflowId(NonZeroU64::MIN),
+            event: NonBlank::new("pull_request").expect("an event's name is not blank"),
+        },
+        ..status_check(name, state)
     }
 }
 

@@ -55,8 +55,8 @@ until it ends. Most runs are about an item: an issue or a pull request.
   event waits to start a run, whatever it waits for. A newer event for the
   same entry and item replaces it: two comments on an item that a run holds
   start one run once that run ends, for the newer comment. A waiting
-  `pull_request_conflicted` is dropped once its pull request's head commit
-  changes.
+  `pull_request_conflicted` or `pull_request_checks_completed` is dropped
+  once its pull request's head commit changes.
 - **Assignment.** Linewright assigns itself to an item for as long as a run is
   on it, beside anyone else assigned. An item assigned to Linewright has a run
   working on it, or waiting, such as for checks.
@@ -77,7 +77,8 @@ the first entry whose event and filter fit starts it.
 - **A new entry's event.** When an entry of `on` starts using an event that no
   entry used before, only what happens from then on starts a run. While no
   entry uses `push`, `pull_request_synchronized`, `check_suite_completed`,
-  `commit_status` or `workflow_run_completed`, Linewright skips the GitHub
+  `commit_status`, `workflow_run_completed` or
+  `pull_request_checks_completed`, Linewright skips the GitHub
   reads that only that event needs, so a commit pushed or a workflow run
   finished before the entry starts nothing. A restart doesn't count as a new
   entry: what happens while Linewright is stopped still starts runs.
@@ -100,6 +101,14 @@ the first entry whose event and filter fit starts it.
   sets once an hour. So without webhooks, a check suite or status from a CI
   other than GitHub Actions, on a commit whose CI had finished, can take up to
   an hour to start a run.
+- **Pull request checks found by polling.** While an entry uses
+  `pull_request_checks_completed`, a poll reads the checks on the head of
+  every open pull request, as often as the CI above, along with the checks
+  its base branch requires and the workflow runs on the head. When they have
+  settled with a conclusion that Linewright hasn't reported for that commit,
+  the event fires. For a failure, Linewright reads the logs of the failed
+  jobs once, to give each failed check its log excerpt. Checks that had
+  already settled when the entry started using the event start nothing.
 - **CI found by webhook.** With webhooks, a check suite, commit status or
   workflow run delivery starts its run from what the delivery says, on any
   commit, without reading that check suite, status or run from GitHub. Like

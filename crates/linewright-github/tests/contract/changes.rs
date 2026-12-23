@@ -667,13 +667,13 @@ async fn the_heads_of_the_open_pull_requests_are_read_and_no_closed_ones(
     sandbox
         .eventually(async || {
             let heads = sandbox.store().open_heads().await?;
+            equal(
+                "the open pull request's head",
+                &heads.get(&open.pr),
+                &Some(&open.branch.head),
+            )?;
             ensure!(
-                heads.contains(&open.branch.head),
-                "{}'s head is not read",
-                open.pr
-            );
-            ensure!(
-                !heads.contains(&closed.branch.head),
+                !heads.contains_key(&closed.pr),
                 "the closed {}'s head is read",
                 closed.pr
             );

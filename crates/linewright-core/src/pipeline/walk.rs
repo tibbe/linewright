@@ -21,7 +21,7 @@ use crate::store::events::ItemState;
 use crate::store::filters::{
     EventName, Filter, FilterKey, KeyMatcher, Matcher, PathGlob, SkipBots,
 };
-use crate::store::json::{ReviewState, StatusState};
+use crate::store::json::{ChecksConclusion, ReviewState, StatusState};
 use crate::work_settings::{Partial, SessionSetting};
 
 /// The pipeline as the file gives it, with what could be read of each
@@ -975,6 +975,12 @@ fn walk_key(
         }
         FilterKey::Branches => KeyMatcher::Branches(texts.read(problems, |t| Ok(t.to_string()))?),
         FilterKey::Workflows => KeyMatcher::Workflows(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Conclusions if event == Some(EventName::PullRequestChecksCompleted) => {
+            let problem = takes("a pull request's checks conclude `success` or `failure`");
+            KeyMatcher::ChecksConclusions(texts.read(problems, |t| {
+                ChecksConclusion::from_name(t).ok_or_else(|| problem(t))
+            })?)
+        }
         FilterKey::Conclusions => {
             KeyMatcher::Conclusions(texts.read(problems, |t| Ok(t.to_string()))?)
         }

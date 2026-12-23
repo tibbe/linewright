@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 
 use crate::domain::Timestamp;
-use crate::store::changes::CommitCi;
 
 /// How long after a commit enters the sets its CI is read on every poll.
 const READ_EVERY_POLL_FOR: TimeDelta = TimeDelta::minutes(10);
@@ -87,19 +86,24 @@ impl CiSchedule {
     }
 
     /// Keeps the CI reads of `read`, made at `now` for the commits of
-    /// `asked`. A commit of `asked` that `read` lacks, as the store lacks
-    /// it, is forgotten. A commit not among the candidates of the last
-    /// [`CiSchedule::due`] is ignored.
-    pub fn read(&mut self, asked: &BTreeSet<String>, read: &[CommitCi], now: Timestamp) {
-        let read_commits: BTreeSet<&String> = read.iter().map(|ci| &ci.commit).collect();
+    /// `asked`: each commit read with whether its CI was running. A commit
+    /// of `asked` that `read` lacks, as the store lacks it, is forgotten. A
+    /// commit not among the candidates of the last [`CiSchedule::due`] is
+    /// ignored.
+    pub fn read(
+        &mut self,
+        asked: &BTreeSet<String>,
+        read: &BTreeMap<String, bool>,
+        now: Timestamp,
+    ) {
         self.commits
-            .retain(|commit, _| !asked.contains(commit) || read_commits.contains(commit));
+            .retain(|commit, _| !asked.contains(commit) || read.contains_key(commit));
         self.attempted.retain(|commit| !asked.contains(commit));
-        for ci in read {
-            if let Some(scheduled) = self.commits.get_mut(&ci.commit) {
+        for (commit, running) in read {
+            if let Some(scheduled) = self.commits.get_mut(commit) {
                 scheduled.reading = Reading::Read {
                     at: now,
-                    running: ci.running,
+                    running: *running,
                 };
             }
         }
@@ -141,14 +145,9 @@ mod tests {
     /// whether its CI was running.
     fn give_reads(schedule: &mut CiSchedule, commits: &[(&str, bool)], now: Timestamp) {
         let asked = commits.iter().map(|(c, _)| (*c).to_string()).collect();
-        let read: Vec<CommitCi> = commits
+        let read = commits
             .iter()
-            .map(|(commit, running)| CommitCi {
-                commit: (*commit).into(),
-                suites: vec![],
-                statuses: vec![],
-                running: *running,
-            })
+            .map(|(commit, running)| ((*commit).to_string(), *running))
             .collect();
         schedule.read(&asked, &read, now);
     }
@@ -264,7 +263,7 @@ mod tests {
     #[test_log::test]
     fn a_commit_the_store_no_longer_has_is_forgotten() {
         let mut schedule = read_at_zero(false, false);
-        schedule.read(&set(&[A]), &[], at(30));
+        schedule.read(&set(&[A]), &BTreeMap::new(), at(30));
 
         let due = schedule.due(both(), at(30));
 

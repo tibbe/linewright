@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Item, Login, Number, Openness, Timestamp};
+use crate::checks::JobId;
+use crate::domain::{ChecksRead, Item, Login, Number, Openness, Timestamp};
 use crate::store::json::{IssueJson, PullFieldsJson, StatusState};
 use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
@@ -85,6 +86,31 @@ pub struct Changes {
     /// The completed attempts of workflow runs, those that completed since the
     /// cursor among them.
     pub attempts: Vec<CompletedAttempt>,
+    /// The checks on the heads of open pull requests, each pull request's
+    /// at most once, as [`Store::head_checks`](super::Store::head_checks)
+    /// reads them: [`Store::changes`](super::Store::changes) leaves it
+    /// empty.
+    pub head_checks: Vec<HeadChecks>,
+}
+
+impl Changes {
+    /// The pull request #`number` among its items, where it has it.
+    pub fn pull(&self, number: Number) -> Option<&StorePull> {
+        self.items.iter().find_map(|item| match item {
+            ItemRead::Pull(pull) if pull.json.number == number => Some(pull.as_ref()),
+            ItemRead::Pull(_) | ItemRead::Issue(_) => None,
+        })
+    }
+}
+
+/// The checks on the head of an open pull request, with the excerpts of the
+/// logs of the jobs whose checks failed, those that were read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadChecks {
+    pub pull: Number,
+    pub read: ChecksRead,
+    /// The excerpt of each job's log that was read, by its job.
+    pub logs: BTreeMap<JobId, String>,
 }
 
 /// What tells a push to a branch of the repository apart from every other

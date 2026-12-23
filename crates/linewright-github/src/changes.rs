@@ -877,6 +877,7 @@ impl GitHub {
             suites: vec![],
             statuses: vec![],
             attempts,
+            head_checks: vec![],
         })
     }
 
@@ -925,7 +926,7 @@ impl GitHub {
 
     /// The heads of the open pull requests, those from forks among them,
     /// which the repository holds too.
-    pub(super) async fn read_open_heads(&self) -> Result<BTreeSet<String>> {
+    pub(super) async fn read_open_heads(&self) -> Result<BTreeMap<Number, String>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Heads {
@@ -934,16 +935,17 @@ impl GitHub {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct HeadOid {
+            number: u64,
             head_ref_oid: String,
         }
         let query = "query($owner: String!, $name: String!, $after: String) {
           repository(owner: $owner, name: $name) {
             pullRequests(states: OPEN, first: 100, after: $after) {
-              pageInfo { hasNextPage endCursor } nodes { headRefOid }
+              pageInfo { hasNextPage endCursor } nodes { number headRefOid }
             }
           }
         }";
-        let mut heads = BTreeSet::new();
+        let mut heads = BTreeMap::new();
         let mut after: Option<String> = None;
         loop {
             let read: RepoData<Heads> = self
@@ -953,7 +955,11 @@ impl GitHub {
                 )
                 .await?;
             let page = read.repository.pull_requests;
-            heads.extend(page.nodes.into_iter().map(|node| node.head_ref_oid));
+            heads.extend(
+                page.nodes
+                    .into_iter()
+                    .map(|node| (Number(node.number), node.head_ref_oid)),
+            );
             match page.page_info.end_cursor {
                 Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
                 _ => return Ok(heads),
@@ -2021,18 +2027,16 @@ mod tests {
         assert_eq!(
             heads,
             [
-                "9d50cfc37de553870844565c204dd17b2476dae5",
-                "f5b50e0660e26713cf66cbad775c45c8b3da07cf",
-                "8107da8820b7263908ba2a05825c9cf709af8565",
-                "dc16499be87ac81f8443f74d641150c4f14cf49c",
-                "fdc6dfb42c8679677e6b0c1481ca796b8eb773f7",
-                "dfef036ff9dbfcbcf04b6a4f05ce5a3318a882f9",
-                "afd5c714767e551b09fabc8d7bc6638bcf75a41a",
-                "887a69d5f789038a2ff18af755c304eb67ec3b57",
-                "e7a8e4559c3cb60f2cd7e6208f01ea80df3d9e4f",
-                "68d56144aa3d45e0263931407ee02bb7fb5c1853",
+                (175, "ef45b181b88ab9617f26083441aaf2c448ed0761"),
+                (291, "134aeb6065102976c09671e05ce900c8db1f433e"),
+                (431, "e4b163ea8df5fb9051d64a0f4d9f1d802636d1c1"),
+                (448, "c3fbdfb6ab4ff7562591548a6ccafbb90e3378a0"),
+                (453, "bab6e5c47e6b7c5381b9c4ed27456a625d4f5f49"),
+                (457, "8be6f229d3b6e7e0dbe4b62df66bc610d18f092b"),
+                (460, "fd691d94824897fb47821c1818eef9ad05e288a9"),
+                (463, "ac8094f3758ffb986857bafabb6d474e1942b4e8"),
             ]
-            .map(String::from)
+            .map(|(number, head)| (Number(number), head.to_string()))
             .into(),
             "both pages"
         );
@@ -2243,7 +2247,13 @@ mod tests {
         let known = async {
             let heads = github.read_open_heads().await?;
             github
-                .read_commits_ci(&watched_commits.iter().cloned().chain(heads).collect())
+                .read_commits_ci(
+                    &watched_commits
+                        .iter()
+                        .cloned()
+                        .chain(heads.into_values())
+                        .collect(),
+                )
                 .await
         };
 

@@ -3379,24 +3379,25 @@ impl Store for LocalStore {
             suites: vec![],
             statuses: vec![],
             attempts,
+            head_checks: vec![],
         })
     }
 
-    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+    async fn open_heads(&self) -> Result<BTreeMap<Number, String>> {
         self.requested();
         self.readable()?;
         self.state().reads.open_heads += 1;
-        let open_refs: Vec<String> = self
+        let open_refs: Vec<(Number, String)> = self
             .state()
             .pulls
-            .values()
-            .filter(|pull| matches!(pull.state, PullState::Open { .. }))
-            .map(|pull| pull.head_ref.clone())
+            .iter()
+            .filter(|(_, pull)| matches!(pull.state, PullState::Open { .. }))
+            .map(|(number, pull)| (*number, pull.head_ref.clone()))
             .collect();
-        let mut heads = BTreeSet::new();
-        for head_ref in open_refs {
+        let mut heads = BTreeMap::new();
+        for (number, head_ref) in open_refs {
             if let Ok(head) = self.rev(&head_ref).await {
-                heads.insert(head);
+                heads.insert(number, head);
             }
         }
         Ok(heads)

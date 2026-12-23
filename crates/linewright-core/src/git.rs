@@ -230,7 +230,7 @@ pub async fn check_out_fresh(dir: &Path, branch: &str) -> Result<()> {
 }
 
 /// A commit, by its full object name.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct CommitId(String);
 
