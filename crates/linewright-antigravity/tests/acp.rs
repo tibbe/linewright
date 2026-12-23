@@ -112,6 +112,35 @@ async fn turns_groups_a_replay_at_each_user_message() {
     agy.await.unwrap();
 }
 
+/// A request from `agy`, the Agent Client Protocol's documented
+/// `fs/read_text_file` example, which the client does not offer:
+/// <https://agentclientprotocol.com/protocol/v1/file-system#reading-files>.
+const READ_FILE: &str = r#"<- {"jsonrpc":"2.0","id":3,"method":"fs/read_text_file","params":{"sessionId":"sess_abc123def456","path":"/home/user/project/src/main.py","line":10,"limit":50}}"#;
+
+#[test_log::test(tokio::test)]
+async fn a_request_from_agy_is_refused_as_a_method_not_found() {
+    let load = include_str!("acp/load.jsonl");
+    let lines: Vec<&str> = load.lines().collect();
+    let refusal = r#"-> {"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "Method not found: fs/read_text_file"}}"#;
+    let recording = [&lines[..6], &[READ_FILE, refusal], &lines[6..]]
+        .concat()
+        .join("\n");
+    let (acp, agy) = open(&recording).await;
+    let mut acp = acp.unwrap();
+
+    let turns = acp.turns(CONVERSATION, Path::new(CWD)).await.unwrap();
+
+    assert_eq!(
+        turns,
+        [
+            turn(&["step-1"]),
+            turn(&["step-4", "step-6"]),
+            turn(&["step-9"])
+        ]
+    );
+    agy.await.unwrap();
+}
+
 #[test_log::test(tokio::test)]
 async fn turns_counts_a_failed_turn() {
     let (acp, agy) = open(include_str!("acp/load-failed-turn.jsonl")).await;

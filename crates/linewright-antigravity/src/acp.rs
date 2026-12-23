@@ -3,14 +3,16 @@
 //! agent's standard streams, one message to a line:
 //! <https://agentclientprotocol.com/protocol/v1/transports#stdio>.
 
+use std::convert::Infallible;
 use std::path::Path;
 use std::process::Stdio;
 
 use linewright_core::child::{Contained, ContainedCommand};
+use linewright_core::json_rpc::{self, Connection, Envelope, Handler, Refusal};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::Authentication;
 
@@ -45,24 +47,17 @@ pub enum AcpError {
     /// names it.
     #[error("agy acp does not advertise {0}")]
     Lacks(&'static str),
-    /// The agent answered the request with a JSON-RPC error.
-    #[error("agy refused {method}: {code} {message}")]
-    Refused {
-        method: &'static str,
-        code: i64,
-        message: String,
-    },
-    #[error("agy acp ended before it answered {method}")]
-    Ended { method: &'static str },
-    #[error("could not send {method} to agy acp or read its answer: {error}")]
-    Io {
-        method: &'static str,
-        error: std::io::Error,
-    },
-    #[error("agy acp answered {method} with {why}")]
-    Malformed { method: &'static str, why: String },
+    /// A request failed, or `agy` refused it.
+    #[error("{}", rpc_message(.0))]
+    Rpc(json_rpc::Error),
     #[error("the working directory {} is not UTF-8", .0.display())]
     NotUtf8(std::path::PathBuf),
+}
+
+impl From<json_rpc::Error> for AcpError {
+    fn from(error: json_rpc::Error) -> AcpError {
+        AcpError::Rpc(error)
+    }
 }
 
 /// A running `agy acp`, signed in, that can load and fork conversations.
@@ -97,7 +92,7 @@ impl Acp {
             )));
         };
         Acp::opened(
-            Connection::new(from_agent, to_agent),
+            Connection::new(from_agent, to_agent, Envelope::JsonRpc2),
             sign_in,
             Some(process),
         )
@@ -116,7 +111,12 @@ impl Acp {
         to_agent: impl AsyncWrite + Unpin + Send + 'static,
         sign_in: Authentication,
     ) -> Result<Acp, AcpError> {
-        Acp::opened(Connection::new(from_agent, to_agent), sign_in, None).await
+        Acp::opened(
+            Connection::new(from_agent, to_agent, Envelope::JsonRpc2),
+            sign_in,
+            None,
+        )
+        .await
     }
 
     async fn opened(
@@ -124,12 +124,12 @@ impl Acp {
         sign_in: Authentication,
         process: Option<Contained>,
     ) -> Result<Acp, AcpError> {
-        let initialized: Initialized = connection
-            .call(
-                "initialize",
-                json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": {}}),
-            )
-            .await?;
+        let initialized: Initialized = call(
+            &mut connection,
+            "initialize",
+            json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": {}}),
+        )
+        .await?;
         let capabilities = initialized.agent_capabilities;
         if !capabilities.load_session {
             return Err(AcpError::Lacks("loadSession"));
@@ -137,9 +137,12 @@ impl Acp {
         if capabilities.session_capabilities.fork.is_none() {
             return Err(AcpError::Lacks("sessionCapabilities.fork"));
         }
-        let _: IgnoredAny = connection
-            .call("authenticate", json!({"methodId": auth_method(sign_in)}))
-            .await?;
+        let _: IgnoredAny = call(
+            &mut connection,
+            "authenticate",
+            json!({"methodId": auth_method(sign_in)}),
+        )
+        .await?;
         Ok(Acp {
             connection,
             version: initialized.agent_info.and_then(|info| info.version),
@@ -178,18 +181,16 @@ impl Acp {
         conversation: &str,
         cwd: &Path,
     ) -> Result<Vec<ReplayedTurn>, AcpError> {
-        let mut updates = Vec::new();
+        let mut updates = Updates::default();
         let _: IgnoredAny = self
             .connection
-            .request(
+            .call(
                 "session/load",
                 session_params(conversation, cwd)?,
-                |update| {
-                    updates.push(update);
-                },
+                &mut updates,
             )
             .await?;
-        Ok(grouped(updates))
+        Ok(grouped(updates.0))
     }
 
     /// Forks `conversation`, loaded in `cwd`, at `point`, and gives the
@@ -209,7 +210,7 @@ impl Acp {
         if let ForkPoint::AfterTurnWith(MessageId(id)) = point {
             params["_meta"] = fork_meta(&id);
         }
-        let forked: Forked = self.connection.call("session/fork", params).await?;
+        let forked: Forked = call(&mut self.connection, "session/fork", params).await?;
         Ok(forked.session_id)
     }
 }
@@ -239,84 +240,59 @@ fn grouped(updates: Vec<Update>) -> Vec<ReplayedTurn> {
     turns
 }
 
-/// JSON-RPC requests to the agent over its streams.
-struct Connection {
-    from_agent: Box<dyn AsyncBufRead + Unpin + Send>,
-    to_agent: Box<dyn AsyncWrite + Unpin + Send>,
-    next_id: u64,
+/// Sends the request of `method` and gives its result, passing over the
+/// session updates the agent sends before it, and refusing each of its
+/// requests as [`Updates`] does.
+async fn call<T: DeserializeOwned>(
+    connection: &mut Connection,
+    method: &'static str,
+    params: Value,
+) -> Result<T, AcpError> {
+    Ok(connection
+        .call(method, params, &mut Updates::default())
+        .await?)
 }
 
-impl Connection {
-    fn new(
-        from_agent: impl AsyncRead + Unpin + Send + 'static,
-        to_agent: impl AsyncWrite + Unpin + Send + 'static,
-    ) -> Connection {
-        Connection {
-            from_agent: Box::new(BufReader::new(from_agent)),
-            to_agent: Box::new(to_agent),
-            next_id: 0,
+/// The session updates `agy` sends besides answers. It refuses each
+/// request of `agy`'s with method-not-found, as the client offers no
+/// methods: <https://agentclientprotocol.com/protocol/v1/initialization#client-capabilities>.
+#[derive(Default)]
+struct Updates(Vec<Update>);
+
+impl Handler for Updates {
+    type Output = Infallible;
+
+    fn notification(&mut self, method: &str, params: Value) {
+        if method == "session/update"
+            && let Ok(UpdateParams { update }) = serde_json::from_value(params)
+        {
+            self.0.push(update);
         }
     }
 
-    /// Sends the request and gives its result, passing over the session
-    /// updates the agent sends before it.
-    async fn call<T: DeserializeOwned>(
-        &mut self,
-        method: &'static str,
-        params: Value,
-    ) -> Result<T, AcpError> {
-        self.request(method, params, |_| {}).await
+    fn request(&mut self, method: &str, _: Value) -> Result<Value, Refusal> {
+        Err(Refusal::method_not_found(method))
     }
+}
 
-    /// Sends the request and gives its result, telling `on_update` each
-    /// session update the agent sends before it.
-    async fn request<T: DeserializeOwned>(
-        &mut self,
-        method: &'static str,
-        params: Value,
-        mut on_update: impl FnMut(Update),
-    ) -> Result<T, AcpError> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let mut request =
-            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-        request.push('\n');
-        let io = |error| AcpError::Io { method, error };
-        self.to_agent
-            .write_all(request.as_bytes())
-            .await
-            .map_err(io)?;
-        self.to_agent.flush().await.map_err(io)?;
-        loop {
-            let mut line = String::new();
-            if self.from_agent.read_line(&mut line).await.map_err(io)? == 0 {
-                return Err(AcpError::Ended { method });
-            }
-            let malformed = |e: serde_json::Error| AcpError::Malformed {
-                method,
-                why: e.to_string(),
-            };
-            match serde_json::from_str(&line).map_err(malformed)? {
-                Incoming::Answer {
-                    id: answered,
-                    outcome,
-                } if answered == id => {
-                    return match outcome {
-                        Outcome::Result(result) => {
-                            serde_json::from_value(result).map_err(malformed)
-                        }
-                        Outcome::Error { code, message } => Err(AcpError::Refused {
-                            method,
-                            code,
-                            message,
-                        }),
-                    };
-                }
-                Incoming::Update {
-                    params: UpdateParams { update },
-                } => on_update(update),
-                Incoming::Answer { .. } | Incoming::Other(_) => {}
-            }
+/// What a failed request of `agy acp` says, as `error` gives it.
+fn rpc_message(error: &json_rpc::Error) -> String {
+    let named = |method: Option<&'static str>| method.unwrap_or("a request");
+    match error {
+        json_rpc::Error::Refused {
+            method,
+            code,
+            message,
+        } => format!("agy refused {method}: {code} {message}"),
+        json_rpc::Error::Ended { method } => {
+            format!("agy acp ended before it answered {}", named(*method))
+        }
+        json_rpc::Error::Io { method, error } => format!(
+            "could not send {} to agy acp or read its answer: {error}",
+            named(*method)
+        ),
+        json_rpc::Error::Malformed { method, why } => {
+            format!("agy acp answered {} with {why}", named(*method))
         }
     }
 }
@@ -349,31 +325,6 @@ fn session_params(conversation: &str, cwd: &Path) -> Result<Value, AcpError> {
 /// `agy acp` honours: <https://antigravity.google/docs/changelog>.
 fn fork_meta(id: &str) -> Value {
     json!({"jetbrains": {"air": {"fork": {"version": 1, "messageId": id}}}})
-}
-
-/// A message from the agent.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Incoming {
-    Answer {
-        id: u64,
-        #[serde(flatten)]
-        outcome: Outcome,
-    },
-    Update {
-        params: UpdateParams,
-    },
-    /// Any other, such as a request of the agent's.
-    Other(IgnoredAny),
-}
-
-/// How the agent answered a request:
-/// <https://www.jsonrpc.org/specification#response_object>.
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Outcome {
-    Result(Value),
-    Error { code: i64, message: String },
 }
 
 /// The parameters of a `session/update`:
