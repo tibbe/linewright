@@ -76,19 +76,14 @@ Merge the pull request only when all of these conditions are met:
 - you made no changes and requested no reviews;
 - the pull request is not a draft, and every check on the head commit passed;
 - no reviewer's latest review in `reviews` requests changes, and no thread in
-  `threads` is unresolved;
-- the branch includes the default branch on `origin`
-  (`git merge-base --is-ancestor origin/BRANCH HEAD`, where `BRANCH` is the
-  default branch).
+  `threads` is unresolved.
 
 When all conditions are met, merge the pull request using `merge_pull_request`
 with `merge_method` set to `rebase`.
 
-If only the last condition is unmet, rebase the branch onto the default branch
-as described in step 2 and push it instead. Its checks will run again, and
-their completion will trigger the merge. If the pull request is a draft, has a
-review requesting changes, or has an unresolved thread, leave it for a person;
-their next review or comment will trigger the next run.
+If the pull request is a draft, has a review requesting changes, or has an
+unresolved thread, leave it for a person; their next review or comment will
+trigger the next run.
 
 ### 4. Output
 
