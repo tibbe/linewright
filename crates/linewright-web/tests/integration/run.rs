@@ -1,7 +1,7 @@
 use linewright_core::transcript::{
-    MaintenanceStatus, StartedBy, clone_ended, clone_started, maintenance_ended,
-    maintenance_started, session_ended, turn_ended_marker, turn_marker, usage_limit_waited,
-    usage_limit_waiting,
+    MaintenanceStatus, StartedBy, StartedFrom, clone_ended, clone_started, maintenance_ended,
+    maintenance_started, session_ended, session_started, turn_ended_marker, turn_marker,
+    usage_limit_waited, usage_limit_waiting,
 };
 use serde_json::json;
 
@@ -932,6 +932,132 @@ async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_mai
     assert_eq!(
         heading(&html)[1],
         "Session 1, started 2026-10-13 10:09:02 UTC | 3m 34s"
+    );
+}
+
+/// Each session's entry of where it started from, as its line.
+fn starts_shown(html: &Html) -> Vec<String> {
+    select(html, ".entry.session-start")
+        .into_iter()
+        .map(|start| read_line(select_in(start, ".line")[0], usize::MAX))
+        .collect()
+}
+
+/// The record of run 8, of two sessions, each saying it started from what
+/// `starts` gives, or nothing.
+async fn started(starts: [Option<StartedFrom>; 2]) -> Pages {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let dirs = [
+        "sessions/issue-1/20261014T120000Z-triage",
+        "sessions/issue-1/20261014T121000Z-implement",
+    ];
+    let start = at("2026-10-14T12:00:00Z");
+    for (dir, from) in dirs.iter().zip(starts) {
+        let said = from.map_or(String::new(), |from| {
+            format!("{}\n", session_started(start, from))
+        });
+        pages.write(&[(
+            &format!("{dir}/output.jsonl"),
+            &format!("{said}{}", cloning("2026-10-14T12:00:00Z", 2.0, None)),
+        )]);
+    }
+    pages
+        .record(&json!({
+            "item": 1,
+            "stage": "implement",
+            "id": 8,
+            "started_at": "2026-10-14T12:00:00Z",
+            "ended_at": "2026-10-14T12:20:00Z", "outcome": "done",
+            "sessions": [ran(dirs[0]), ran(dirs[1])],
+        }))
+        .await;
+    pages
+}
+
+#[test_log::test(tokio::test)]
+async fn the_run_page_begins_a_session_with_the_run_it_continues_or_why_it_started_fresh() {
+    let pages = started([
+        Some(StartedFrom::Continued {
+            continued_from_run: linewright_core::runs::RunId::new(7).unwrap(),
+        }),
+        Some(StartedFrom::Fresh {
+            fresh_reason: "the session of run 7 last worked more than 14 days ago".into(),
+        }),
+    ])
+    .await;
+
+    let html = pages.page("/runs/8").await;
+
+    assert_eq!(
+        starts_shown(&html),
+        [
+            "Continued from run 7",
+            "Started fresh: the session of run 7 last worked more than 14 days ago",
+        ]
+    );
+    let entries = select(&html, "#s1-entries > .entry");
+    assert!(
+        entries[0]
+            .value()
+            .classes()
+            .any(|class| class == "session-start")
+    );
+    assert!(entries[1].value().classes().any(|class| class == "clone"));
+}
+
+#[test_log::test(tokio::test)]
+async fn the_run_page_shows_no_start_for_a_session_fresh_for_no_reason() {
+    let pages = started([None, None]).await;
+
+    let html = pages.page("/runs/8").await;
+
+    assert_eq!(starts_shown(&html), Vec::<String>::new());
+}
+
+#[test_log::test(tokio::test)]
+async fn the_run_page_patches_a_sessions_start_once_it_starts_fresh_after_all() {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let dir = "sessions/issue-1/20261014T120000Z-implement";
+    let start = at("2026-10-14T12:00:00Z");
+    let continued = StartedFrom::Continued {
+        continued_from_run: linewright_core::runs::RunId::new(7).unwrap(),
+    };
+    pages.write(&[(
+        &format!("{dir}/output.jsonl"),
+        &format!("{}\n", session_started(start, continued)),
+    )]);
+    pages
+        .record(&json!({
+            "item": 1,
+            "stage": "implement",
+            "id": 8,
+            "started_at": "2026-10-14T12:00:00Z",
+            "outcome": "working",
+            "sessions": [ran(dir)],
+        }))
+        .await;
+
+    let read = pages.page("/runs/8").await;
+    let events_path = events_path(&read).unwrap().to_string();
+    let mut events = stream_with_ids(&pages, &events_path, None).await;
+    let fresh = StartedFrom::Fresh {
+        fresh_reason: "the session of run 7 could not be continued: No conversation found".into(),
+    };
+    let line = session_started(start + chrono::TimeDelta::seconds(5), fresh);
+    pages.append(&format!("{dir}/output.jsonl"), &format!("{line}\n"));
+    let restated = transcript_events(&mut events, |sent| {
+        sent.iter().any(|(_, data)| data.contains("Started fresh"))
+    })
+    .await;
+
+    assert_eq!(starts_shown(&read), ["Continued from run 7"]);
+    let [(target, swap, html)] = &patches(&restated.last().unwrap().1)[..] else {
+        panic!("{restated:?}: the start alone changes")
+    };
+    assert_eq!((target.as_str(), swap.as_str()), ("#s1-e1", "outerHTML"));
+    assert_eq!(
+        starts_shown(html),
+        ["Started fresh: the session of run 7 could not be continued: No conversation found"]
     );
 }
 

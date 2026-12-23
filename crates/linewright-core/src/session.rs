@@ -703,7 +703,7 @@ fn ended_after(at: Timestamp, duration: std::time::Duration) -> Timestamp {
 
 /// Appends the `line` Linewright writes to the transcript of the session
 /// whose record is `record`.
-fn append_event(record: &Path, line: &str) -> Result<()> {
+pub(crate) fn append_event(record: &Path, line: &str) -> Result<()> {
     let mut transcript = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

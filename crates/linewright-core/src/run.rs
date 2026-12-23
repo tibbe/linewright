@@ -50,6 +50,7 @@ use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
 use crate::store::{self, RequestFailed, Store};
+use crate::transcript;
 use crate::work_settings::{Partial, SessionSettings, SessionWork};
 
 /// What every run shares: the store, the sessions' parts, the record, and
@@ -2446,9 +2447,29 @@ impl StageRecords {
             Some(kept) => {
                 self.runs
                     .keep_session(self.run, &kept, Next::StartsAnew)
-                    .await
+                    .await?;
+                self.say_started_from(&kept.session.record, origin);
+                Ok(())
             }
             None => Ok(()),
+        }
+    }
+
+    /// Writes in the transcript of the session whose record is in `dir`
+    /// that it starts from `origin`, where its transcript says that, or
+    /// else logs that it is not written, as the session goes on either
+    /// way.
+    fn say_started_from(&self, dir: &Path, origin: &SessionOrigin) {
+        let Some(from) = origin.started_from() else {
+            return;
+        };
+        let line = transcript::session_started(self.clock.now(), from);
+        if let Err(unwritten) = session::append_event(dir, &line) {
+            warn!(
+                run = %self.run,
+                error = format!("{unwritten:#}"),
+                "where the session started from is not written in its transcript"
+            );
         }
     }
 
@@ -2537,6 +2558,10 @@ impl RecordsSessions for StageRecords {
             .runs
             .stage_session(self.run, self.visit, session)
             .await?;
+        if self.earlier.is_none() {
+            let origin = lock_set_whole(&self.origin).clone();
+            self.say_started_from(dir, &origin);
+        }
         *lock_set_whole(&self.reports) = Some(so_far);
         *lock_set_whole(&self.began) = Some(Began {
             number,

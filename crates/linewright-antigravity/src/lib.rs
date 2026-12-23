@@ -519,7 +519,8 @@ fn stamped(mut record: Record, now: Timestamp) -> Record {
         | Record::BackgroundEnded { at, .. }
         | Record::Event { at, .. }
         | Record::Other { at, .. } => at,
-        Record::Turn { .. }
+        Record::SessionStarted { .. }
+        | Record::Turn { .. }
         | Record::TurnEnded { .. }
         | Record::CloneStarted { .. }
         | Record::CloneEnded { .. }

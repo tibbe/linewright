@@ -253,6 +253,30 @@ fn says_maintenance_ended(line: &str) -> bool {
     matches!(Record::read(line), Some(Record::MaintenanceEnded { .. }))
 }
 
+/// Where a session started from, its first entry, where it continues an
+/// earlier session or started fresh for a reason.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionStart {
+    /// When it was first written.
+    pub at: Timestamp,
+    /// As it was written last.
+    pub from: StartedFrom,
+}
+
+/// Where a session started from, as its transcript says it: the run whose
+/// session it continues, or why it started fresh.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum StartedFrom {
+    Continued { continued_from_run: RunId },
+    Fresh { fresh_reason: String },
+}
+
+/// The line that says the session started `at` from `from`.
+pub fn session_started(at: Timestamp, from: StartedFrom) -> String {
+    Record::SessionStarted { at, from }.line()
+}
+
 /// The making of a session's clone, its first entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionClone {
@@ -447,12 +471,16 @@ pub struct Transcript {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
-    /// When its first entry started: the making of its clone, its
-    /// maintenance command or its first turn. `None` until one has been
+    /// When its first entry started: where it started from, the making
+    /// of its clone, its maintenance command or its first turn. `None` until one has been
     /// read.
     pub started_at: Option<Timestamp>,
     pub dir: Option<String>,
-    /// Its first entry: the making of its run's clone, unless an earlier
+    /// Its first entry, where it continues an earlier session or started
+    /// fresh for a reason.
+    #[serde(default)]
+    pub start: Option<SessionStart>,
+    /// Its entry after where it started from: the making of its run's clone, unless an earlier
     /// session of its run made it, or it has not been read yet.
     #[serde(default)]
     pub clone: Option<SessionClone>,
@@ -787,6 +815,7 @@ impl Session {
     /// When the latest of its entries happened, as it began or ended, or
     /// else when its latest turn began: `None` while it has neither.
     pub fn last_at(&self) -> Option<Timestamp> {
+        let start = self.start.as_ref().map(|start| start.at);
         let clone = self.clone.as_ref().map(|clone| {
             let took = clone.course.ended().map(|ended| ended.duration_seconds);
             last_of(clone.at, took)
@@ -801,7 +830,7 @@ impl Session {
         let turns = self.turns.iter().flat_map(|turn| {
             std::iter::once(Some(turn.started_at)).chain(turn.entries.iter().map(Entry::last_at))
         });
-        [clone, maintenance]
+        [start, clone, maintenance]
             .into_iter()
             .chain(turns)
             .flatten()
@@ -1242,6 +1271,11 @@ pub enum Change {
     /// An entry that runs ended, or was interrupted as its session ended,
     /// at the time its record gives, if any.
     Ended(Place, Option<Timestamp>),
+    /// Its entry of where it started from was added.
+    Started,
+    /// Its entry of where it started from was stated anew at the time its
+    /// record gives, as the session started fresh after all.
+    StartRestated(Timestamp),
     /// Its `n`th wait for the usage limit, from 0, began.
     WaitBegan(usize),
     /// Its `n`th wait for the usage limit, from 0, which goes on, had its
@@ -1273,6 +1307,7 @@ impl Parser {
             return;
         };
         match read {
+            Record::SessionStarted { at, from } => self.session_started(at, from),
             Record::CloneStarted { at } => self.clone_started(at),
             Record::CloneEnded {
                 at,
@@ -1337,6 +1372,22 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// The session started from `from`, as was written `at`: adds its
+    /// first entry, or else states that entry anew.
+    fn session_started(&mut self, at: Timestamp, from: StartedFrom) {
+        match &mut self.session.start {
+            Some(start) => {
+                start.from = from;
+                self.changed.push(Change::StartRestated(at));
+            }
+            None => {
+                self.session.start = Some(SessionStart { at, from });
+                self.changed.push(Change::Started);
+            }
+        }
+        self.last_at = Some(at);
     }
 
     fn clone_started(&mut self, at: Timestamp) {
@@ -1629,7 +1680,8 @@ impl Parser {
                 let what = What::Other(value);
                 self.push(turn, parent, Entry { at, what });
             }
-            Record::Turn { .. }
+            Record::SessionStarted { .. }
+            | Record::Turn { .. }
             | Record::TurnEnded { .. }
             | Record::CloneStarted { .. }
             | Record::CloneEnded { .. }
@@ -2166,8 +2218,9 @@ pub fn whole_lines(text: &str) -> &str {
 }
 
 fn started_at(session: &Session) -> Option<Timestamp> {
-    let clone = session.clone.as_ref().map(|clone| clone.at);
-    clone
+    let start = session.start.as_ref().map(|start| start.at);
+    start
+        .or_else(|| session.clone.as_ref().map(|clone| clone.at))
         .or_else(|| {
             session
                 .maintenance

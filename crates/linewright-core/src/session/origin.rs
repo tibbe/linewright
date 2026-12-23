@@ -9,6 +9,7 @@ use chrono::TimeDelta;
 use crate::domain::Timestamp;
 use crate::harness::HarnessKind;
 use crate::runs::{RunId, SessionOf};
+use crate::transcript::StartedFrom;
 
 /// Where a worker's session starts from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +79,29 @@ impl fmt::Display for FreshReason {
 }
 
 impl SessionOrigin {
+    /// What a session that starts from it says it started from, `None`
+    /// where it says nothing: for a fresh session with no reason, and for
+    /// one that continues no run's session, such as a trial's copy of its
+    /// task's.
+    pub fn started_from(&self) -> Option<StartedFrom> {
+        match self {
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Run { session, .. },
+                ..
+            }) => Some(StartedFrom::Continued {
+                continued_from_run: session.run,
+            }),
+            SessionOrigin::Fresh(Some(reason)) => Some(StartedFrom::Fresh {
+                fresh_reason: reason.to_string(),
+            }),
+            SessionOrigin::Continues(Earlier {
+                from: EarlierFrom::Task,
+                ..
+            })
+            | SessionOrigin::Fresh(None) => None,
+        }
+    }
+
     /// Where a session from this origin starts from once its harness could
     /// not continue the earlier session, saying `error`: fresh, for that
     /// reason, where the earlier session is a run's. `None` where there is
@@ -379,5 +403,38 @@ mod tests {
             reason.to_string(),
             "the session of run 12 could not be continued: No conversation found"
         );
+    }
+
+    #[test_log::test]
+    fn a_session_says_it_started_from_the_run_it_continues_or_the_reason_it_started_fresh() {
+        let earlier = of_run(7, HarnessKind::Claude, now());
+        let stale = FreshReason::Stale {
+            run: run(7),
+            after: TimeDelta::days(14),
+        };
+        assert_eq!(
+            [
+                SessionOrigin::Continues(earlier).started_from(),
+                SessionOrigin::Fresh(Some(stale)).started_from(),
+            ],
+            [
+                Some(StartedFrom::Continued {
+                    continued_from_run: run(7)
+                }),
+                Some(StartedFrom::Fresh {
+                    fresh_reason: "the session of run 7 last worked more than 14 days ago".into()
+                }),
+            ]
+        );
+    }
+
+    #[test_log::test]
+    fn a_session_fresh_for_no_reason_or_continuing_a_tasks_session_says_nothing_of_it() {
+        for origin in [
+            SessionOrigin::Fresh(None),
+            SessionOrigin::Continues(from_task()),
+        ] {
+            assert_eq!(origin.started_from(), None, "{origin:?}");
+        }
     }
 }

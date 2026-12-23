@@ -2616,3 +2616,143 @@ fn where_an_earlier_release_followed_a_transcript_to_takes_each_session_before_i
          thing made at its second line"
     );
 }
+
+/// The line that says a session started `at` from `from`.
+fn starting(at: &str, from: &transcript::StartedFrom) -> String {
+    transcript::session_started(time(at), from.clone()) + "\n"
+}
+
+/// A session that continued run 7's session and made its clone, then one
+/// that started fresh for a reason, and one that started fresh for none.
+fn after_starting() -> [SessionRecord; 3] {
+    let [cloned, _] = after_cloning();
+    let continued = transcript::StartedFrom::Continued {
+        continued_from_run: item_run(7),
+    };
+    let fresh = transcript::StartedFrom::Fresh {
+        fresh_reason: "the session of run 6 ran on antigravity".into(),
+    };
+    [
+        SessionRecord {
+            output: starting("2026-10-13T10:08:50Z", &continued) + &cloned.output,
+            ..cloned.clone()
+        },
+        SessionRecord {
+            output: starting("2026-10-13T10:20:00Z", &fresh)
+                + &cloning("2026-10-13T10:20:00Z", Some((2.0, None))),
+            ..SessionRecord::default()
+        },
+        SessionRecord {
+            output: cloning("2026-10-13T10:30:00Z", Some((2.0, None))),
+            ..SessionRecord::default()
+        },
+    ]
+}
+
+#[test_log::test]
+fn a_session_that_continues_or_started_fresh_for_a_reason_begins_with_where_it_started_from() {
+    let transcript = of(&after_starting());
+
+    let shown = transcript::render(&transcript, Verbosity::Compact, false);
+
+    let shown: Vec<&str> = shown.lines().collect();
+    assert_eq!(
+        shown[..4],
+        [
+            "Run 105",
+            "Session 1, started 2026-10-13 10:08:50 UTC",
+            " 0:00  Continued from run 7",
+            " 0:00  Clone → 6s",
+        ]
+    );
+    assert_eq!(
+        shown[shown.len() - 5..],
+        [
+            "Session 2, started 2026-10-13 10:20:00 UTC",
+            " 0:00  Started fresh: the session of run 6 ran on antigravity",
+            " 0:00  Clone → 2s",
+            "Session 3, started 2026-10-13 10:30:00 UTC",
+            " 0:00  Clone → 2s",
+        ]
+    );
+}
+
+#[test_log::test]
+fn json_gives_the_run_a_session_continues_or_the_reason_it_started_fresh() {
+    let lines = json_objects(&transcript::json_lines(
+        &of(&after_starting()),
+        Verbosity::Compact,
+    ));
+    let starts: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter(|line| line["type"] == "session-start")
+        .collect();
+
+    assert_eq!(
+        starts,
+        [
+            &json!({
+                "type": "session-start",
+                "session": 1,
+                "at": "2026-10-13T10:08:50Z",
+                "elapsed_seconds": 0,
+                "depth": 0,
+                "continued_from_run": 7,
+            }),
+            &json!({
+                "type": "session-start",
+                "session": 2,
+                "at": "2026-10-13T10:20:00Z",
+                "elapsed_seconds": 0,
+                "depth": 0,
+                "fresh_reason": "the session of run 6 ran on antigravity",
+            }),
+        ]
+    );
+    let line = serde_json::from_value::<transcript::Line>(starts[1].clone()).unwrap();
+    assert_eq!(
+        transcript::render_line(&line, Verbosity::Compact, false),
+        " 0:00  Started fresh: the session of run 6 ran on antigravity\n"
+    );
+}
+
+#[test_log::test]
+fn following_gives_where_a_session_started_from_again_once_it_starts_fresh_after_all() {
+    let continued = transcript::StartedFrom::Continued {
+        continued_from_run: item_run(7),
+    };
+    let refused = transcript::StartedFrom::Fresh {
+        fresh_reason: "the session of run 7 could not be continued: No conversation found".into(),
+    };
+    let first = SessionRecord {
+        output: starting("2026-10-13T10:00:00Z", &continued),
+        ..SessionRecord::default()
+    };
+    let then = SessionRecord {
+        output: first.output.clone() + &starting("2026-10-13T10:00:05Z", &refused),
+        ..SessionRecord::default()
+    };
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
+
+    let once_started = text(&follower.update(std::slice::from_ref(&first)));
+    let after_all = text(&follower.update(std::slice::from_ref(&then)));
+
+    assert_eq!(
+        [once_started, after_all],
+        [
+            "Run 105\n\
+             Session 1, started 2026-10-13 10:00:00 UTC\n \
+             0:00  Continued from run 7\n"
+                .to_string(),
+            " 0:05  Started fresh: the session of run 7 could not be continued: No conversation found\n"
+                .to_string(),
+        ]
+    );
+    let whole = transcript::render(&of(&[then]), Verbosity::Compact, false);
+    assert_eq!(
+        whole,
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:00  Started fresh: the session of run 7 could not be continued: No conversation found\n"
+    );
+}

@@ -19,6 +19,7 @@ use linewright_core::runs::{Ending, Outcome, RunId, Runs};
 use linewright_core::session::{FreshReason, SessionOrigin};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target, Task};
 use linewright_core::testing::*;
+use linewright_core::transcript::{self, SessionRecord, StartedFrom, Written};
 use serde_json::{Value, json};
 
 use crate::trial::{ran_trial_with, repository_files};
@@ -171,6 +172,46 @@ async fn fresh_reason(world: &World, n: u64) -> FreshReason {
     }
 }
 
+/// Where the transcript of run `n`'s first session says it started from,
+/// `None` where it says nothing.
+async fn transcript_start(world: &World, n: u64) -> Option<StartedFrom> {
+    let recorded = runs_of(world).await.get(run(n)).await.unwrap().unwrap();
+    let record = SessionRecord::read(&recorded.sessions[0].dir).unwrap();
+    transcript::parse(&record, Written::Whole)
+        .start
+        .map(|start| start.from)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_continuing_sessions_transcript_begins_with_the_run_it_continues() {
+    let (mut world, pull) = with_a_pull_request_opened().await;
+
+    reviewed(&mut world, pull).await;
+
+    assert_eq!(transcript_start(&world, 1).await, None);
+    assert_eq!(
+        transcript_start(&world, 2).await,
+        Some(StartedFrom::Continued {
+            continued_from_run: run(1)
+        })
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_that_starts_fresh_for_a_reason_begins_its_transcript_with_the_reason() {
+    let (mut world, pull) = with_a_pull_request_opened().await;
+    world.clock.advance(TimeDelta::days(15));
+
+    reviewed(&mut world, pull).await;
+
+    assert_eq!(
+        transcript_start(&world, 2).await,
+        Some(StartedFrom::Fresh {
+            fresh_reason: "the session of run 1 last worked more than 14 days ago".into()
+        })
+    );
+}
+
 #[test_log::test(tokio::test)]
 async fn a_session_whose_earlier_session_the_harness_cannot_continue_starts_fresh_in_the_same_session()
  {
@@ -197,6 +238,12 @@ async fn a_session_whose_earlier_session_the_harness_cannot_continue_starts_fres
     assert_eq!(
         reason.to_string(),
         "the session of run 1 could not be continued: No conversation found with session ID: 0e136eb8"
+    );
+    assert_eq!(
+        transcript_start(&world, 2).await,
+        Some(StartedFrom::Fresh {
+            fresh_reason: reason.to_string()
+        })
     );
 }
 
