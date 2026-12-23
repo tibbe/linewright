@@ -58,18 +58,17 @@ teammate's:
   branch. Linewright refuses any push from an agent that would overwrite commits
   pushed by someone else.
 - **Leave failed checks and conflicts to Linewright.** In the starter
-  pipeline, when the checks on the pull request's head commit finish or the
-  pull request comes to conflict with its base, a run of `shepherd` fixes the
-  failure or resolves the conflict and pushes. After 5 runs from finished
-  checks without a person acting on the pull request, Linewright stops,
-  comments and adds `ready-for-human`. Comment on the pull request to let it
-  go on.
+  pipeline, when checks on the head commit finish or the branch conflicts with
+  its base, a `shepherd` run fixes the failure or resolves the conflict and
+  pushes. After 5 check-triggered runs without human activity on the pull
+  request, Linewright stops, posts a comment, and adds `ready-for-human`.
+  Comment on the pull request to let Linewright continue.
 - **Merge or close.** Merge the pull request with your preferred merge method,
   or close it to stop Linewright's work on it. In the starter pipeline,
-  `shepherd` merges the pull request once its checks pass and nothing else
-  blocks the merge, such as a review requesting changes, an unresolved thread
-  or a draft. Where the merge waits for you, your next
-  review or comment starts `shepherd` again, which merges it.
+  `shepherd` merges the pull request once its checks pass and nothing blocks
+  the merge, such as a review requesting changes, an unresolved thread, or
+  draft status. When the merge waits on you, your next review or comment starts
+  `shepherd` again to merge it.
 
 ## Check where work stands
 
@@ -82,26 +81,27 @@ Open the web UI at the `https://` address provided by your operator.
 - **See why an item is not moving:** Click the item's title on the board to open
   its **Item** page (or run `lw explain <number>` on the server). The page shows
   the item's current status (such as running CI checks or missing reviews) and a
-  **Waiting for** table whenever an open blocking issue, the usage limit of the
-  harness its next session uses, the daily cost limit, or the `max-runs` limit
-  delays the next run.
+  **Waiting for** table whenever an open blocking issue, the usage limit for the
+  next session's harness, the daily cost limit, or the `max-runs` limit delays
+  the next run.
 - **Watch an agent or inspect a run:** Open **Runs** and select a run to view
   each stage's outcome, the issues and pull requests it created, and live agent
   transcripts.
 
 ## See where agent costs go
 
-1. Open **Dashboard** in the web UI. Its **Cost by stage** chart stacks what
-   every pipeline run and benchmark session cost, one band for each stage, with
-   **Benchmarks** and **Other** beside them.
-2. Choose **7d**, **30d** or **90d** to look over the last 7, 30 or 90 days.
-   The address keeps the choice, so you can share or bookmark it.
-3. Point at the chart, or tab into it and move along it with the arrow keys, to
-   see a day's or week's total and what each stage cost of it, highest first.
-4. Point at or tab to a stage in the legend to pick out its band.
-5. Check the line under the total, such as **3 without a cost**: that many
-   ended stage visits or benchmark sessions recorded no cost, so the total
-   leaves them out.
+1. Open **Dashboard** in the web UI. The **Cost by stage** chart stacks the
+   cost of all pipeline runs and benchmark sessions, with one band per stage
+   plus **Benchmarks** and **Other**.
+2. Choose **7d**, **30d**, or **90d** to view the last 7, 30, or 90 days. The
+   URL stores your selection so you can share or bookmark it.
+3. Hover over the chart—or focus it with Tab and move with the arrow keys—to
+   see each day's or week's total and its per-stage breakdown, sorted highest
+   first.
+4. Hover over or focus a stage in the legend to highlight its band.
+5. Check the note below the total (for example, **3 without a cost**). It
+   counts completed stage visits and benchmark sessions that recorded no cost
+   and are excluded from the total.
 
 To read the same figures from an agent, call `get_dashboard` over MCP.
 

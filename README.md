@@ -3,44 +3,48 @@
 Linewright is a spec-driven software factory: you write the specification, and
 coding agents turn it into working software.
 
-A pipeline, one file in your repository, lists the steps that its work goes
-through. An event on GitHub, such as a label on an issue or a merged change to
-the spec, starts a run of it. [Claude Code](https://code.claude.com) or
-[Google Antigravity](https://antigravity.google) agents do the work of each
-stage. The pipeline to start from takes a merged spec change or an issue to a
-pull request, then answers each finished check, review, comment and conflict on
-that pull request until it merges.
+A single pipeline file in your repository defines the steps your work goes
+through. A GitHub event, such as labeling an issue or merging a spec change,
+starts a pipeline run. [Claude Code](https://code.claude.com) or
+[Google Antigravity](https://antigravity.google) agents carry out each stage.
+The starter pipeline turns a merged spec change or an issue into a pull
+request, then responds to finished checks, reviews, comments, and conflicts
+until the pull request merges.
 
 ## How it works
 
-- **Your pipeline.** `.linewright/pipeline.yaml` lists what starts a run, the
-  stages that it goes through, and which stage follows each. Each agent stage
+- **Your pipeline.** `.linewright/pipeline.yaml` defines what starts a run, the
+  stages a run executes, and which stage follows each outcome. Each agent stage
   has a prompt and a result schema.
 - **Agents judge, the pipeline decides, Linewright writes.** An agent ends its
-  stage with a result, such as `done`. The pipeline says which writes to
-  GitHub it may ask for, and which stage follows.
-- **Everything happens on GitHub.** Linewright works as a GitHub user of its
-  own, and you work with it through issues, labels and pull requests.
-- **Failed runs can resume** where they stopped.
-- **Tuned against real work.** Save a run, or one stage of it, as a task. Try a
-  change to a prompt, a setting or the pipeline on it before the change
-  reaches new work.
+  stage with a result, such as `done`. The pipeline controls which GitHub writes
+  the agent may request and which stage runs next.
+- **Everything happens on GitHub.** Linewright runs under its own GitHub
+  account, and you interact with it through issues, labels, and pull requests.
+- **Failed runs can resume** from where they stopped.
+- **Tuned against real work.** Save a run or a single stage as a benchmark task,
+  then test prompt, setting, or pipeline changes against it before rolling them
+  out.
 
 ## Requirements
 
-- `git` 2.45 or later, `bash` and Claude Code (`claude`) on the path
-- your project's toolchain, so agents can build and test it
-- a GitHub account for Linewright with write access to the repository, and its
-  token
-- an Anthropic API key, or any login Claude Code already has
+- `git` 2.45 or later, `bash`, and a supported agent harness on `PATH`:
+  [Claude Code](https://code.claude.com) (`claude`) or
+  [Google Antigravity](https://antigravity.google) (`agy`)
+- your project's toolchain, so agents can build and test the repository
+- a GitHub account for Linewright with write access to the repository, and a
+  token for that account
+- credentials for your chosen harness (such as `ANTHROPIC_API_KEY` or an
+  existing Claude Code login, or `GEMINI_API_KEY`, Google Cloud ADC, or an
+  Antigravity login)
 
 ## Quick start
 
 1. Download `lw` from the
    [latest release](https://github.com/tibbe/linewright/releases/latest), or
    build it from source with `cargo install --path crates/linewright`.
-2. Copy the pipeline to start from into your repository. This adds
-   `.linewright/` and the skills in `.claude/skills/`:
+2. Copy the starter pipeline into your repository. This adds `.linewright/` and
+   the skills in `.claude/skills/`:
 
    ```sh
    cp -r path/to/linewright/examples/default/. .
@@ -57,17 +61,18 @@ that pull request until it merges.
    lw --repo owner/name --model claude/opus serve
    ```
 
-6. Label an issue `needs-triage`. Linewright triages it, designs it and builds
-   it into a pull request. It then fixes the pull request's failed checks,
-   answers your reviews and comments, resolves its conflicts and merges it.
+6. Label an issue `needs-triage`. Linewright triages, designs, and implements
+   the issue into a pull request. It then fixes failed checks, responds to
+   reviews and comments, resolves conflicts, and merges the pull request.
 
-To run it in a container, see
+To run Linewright in a container, see
 [Running Linewright](docs/running.md#run-it-in-a-container).
 
 > [!WARNING]
-> Agent sessions run commands and can read every file of the user Linewright
-> runs as. Run it as its own user, or in a container, without other
-> credentials, and give sessions a read-only GitHub token where you can. See
+> Agent sessions run commands and can read every file accessible to the OS user
+> running Linewright. Run Linewright under a dedicated OS user or in a
+> container without extra credentials, and give sessions a read-only GitHub
+> token where possible. See
 > [Keep secrets from sessions](docs/running.md#keep-secrets-from-sessions).
 
 ## Documentation

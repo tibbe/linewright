@@ -8,16 +8,17 @@ variable, see [Settings](settings.md).
 
 ## Install and start Linewright
 
-1. Install `git` (2.45 or later), `bash`, the harness your sessions run on
-   ([Claude Code](https://code.claude.com)'s `claude`, or Google Antigravity's
-   `agy`, see
-   [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity)),
-   and your project's build toolchain on `PATH`. Agent sessions always run
-   commands in `bash`, regardless of your login shell. `lw serve` looks each
-   harness's program up on its own `PATH` every time a session runs it. A
-   session whose program is missing ends at once, without a retry, saying that
-   the harness is not installed: its run fails, or its scorer makes no score.
-   Install the program and resume the run.
+1. Install `git` (2.45 or later), `bash`, your project's build toolchain, and
+   the agent harness your sessions use on `PATH`:
+   [Claude Code](https://code.claude.com) (`claude`) or Google Antigravity
+   (`agy`; see
+   [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity)).
+   Agent sessions always run commands in `bash`, regardless of your login shell.
+   `lw serve` looks up each harness executable on its own `PATH` every time a
+   session starts. If the executable is missing, the session stops immediately
+   without retrying and reports that the harness is not installed. The run fails
+   (or, for a benchmark, the scorer produces no score). Install the missing
+   harness and resume the run.
 2. Create a dedicated GitHub user account for Linewright with write access to
    your repository, and generate a personal access token for that account.
 3. Install `lw` from the
@@ -71,11 +72,11 @@ model: claude/sonnet
 max-runs: 2
 ```
 
-- **Model selection:** `model` is required for `lw serve`, as `HARNESS/MODEL`:
-  the harness that runs the session, then the model it runs, such as
-  `claude/opus`. The harnesses are `claude`, Claude Code, and `antigravity`,
-  Google Antigravity's `agy`. Individual workers
-  can override `model`, `effort`, or `session-timeout` under `workers` in
+- **Model selection:** `model` is required for `lw serve` and uses the
+  `HARNESS/MODEL` format (such as `claude/opus` or
+  `antigravity/gemini-4-neon`). Supported harnesses are `claude` (Claude Code)
+  and `antigravity` (Google Antigravity's `agy`). Individual workers can
+  override `model`, `effort`, or `session-timeout` under `workers` in
   `.linewright/pipeline.yaml`.
 - **Repository defaults:** A repository can set pipeline-wide session settings,
   `setup`, and `maintenance` in `.linewright/config.yaml` on its default branch.
@@ -84,26 +85,26 @@ max-runs: 2
 
 ## Run sessions on Google Antigravity
 
-Linewright runs a session on Google Antigravity when its model starts with
-`antigravity/`. It runs Antigravity CLI's `agy` unmodified, in headless mode,
-and never updates it.
+Linewright runs a session on Google Antigravity when its `model` starts with
+`antigravity/`. It invokes Antigravity CLI's `agy` directly in headless mode
+and never auto-updates it.
 
 1. Install [Antigravity CLI](https://antigravity.google/docs/cli) so that `agy`
-   is on `PATH` for the user that runs `lw serve`.
-2. Give sessions one way to sign in. Linewright uses the first that a session's
-   environment makes available:
+   is on `PATH` for the user running `lw serve`.
+2. Configure one authentication method. Linewright uses the first method
+   available in the session's environment:
 
-   | Way | What to set where `lw serve` runs |
+   | Method | Configuration where `lw serve` runs |
    | --- | --- |
-   | Google Cloud Application Default Credentials | `AGY_ADC_AUTH=true` after `gcloud auth application-default login --project PROJECT`, and optionally `GOOGLE_CLOUD_QUOTA_PROJECT` and `GOOGLE_CLOUD_LOCATION` |
-   | The Gemini API | `GEMINI_API_KEY`, and optionally `GOOGLE_GEMINI_BASE_URL` for another Gemini-compatible endpoint |
-   | The host's Antigravity login | Neither of the above: sign in once with `agy login` as the user that runs `lw serve`, and keep its keyring reachable through `DBUS_SESSION_BUS_ADDRESS` |
+   | Google Cloud Application Default Credentials | Set `AGY_ADC_AUTH=true` after running `gcloud auth application-default login --project PROJECT`. Optionally set `GOOGLE_CLOUD_QUOTA_PROJECT` and `GOOGLE_CLOUD_LOCATION`. |
+   | Gemini API | Set `GEMINI_API_KEY`. Optionally set `GOOGLE_GEMINI_BASE_URL` for another Gemini-compatible endpoint. |
+   | Host Antigravity login | Leave both options above unset. Sign in once with `agy login` as the user running `lw serve`, and keep its keyring reachable via `DBUS_SESSION_BUS_ADDRESS`. |
 
-   Sessions receive these without `session-pass-env`. Linewright treats
-   `GEMINI_API_KEY` as a secret and redacts it.
-3. Choose the model, as a slug that `agy models` lists after `antigravity/`.
-   Set it for the whole pipeline in `linewright.yaml`, or for one worker in
-   `.linewright/pipeline.yaml`:
+   Sessions receive these variables automatically without `session-pass-env`.
+   Linewright treats `GEMINI_API_KEY` as a secret and redacts it.
+3. Choose a model slug listed by `agy models` and prefix it with
+   `antigravity/`. Set it pipeline-wide in `linewright.yaml`, or for a single
+   worker in `.linewright/pipeline.yaml`:
 
    ```yaml
    workers:
@@ -112,29 +113,31 @@ and never updates it.
        effort: high
    ```
 
-   Linewright passes `effort` as `--effort`, moved to the nearest level the
-   model offers. An Orchestrator model, such as
-   `antigravity/gemini-pro-orchestrator`, takes no effort, so its sessions
-   get none and record none.
+   Linewright passes `effort` as `--effort`, mapped to the nearest level the
+   model supports. Orchestrator models (such as
+   `antigravity/gemini-pro-orchestrator`) do not support effort levels, so
+   Linewright omits `--effort` and records no effort.
 
-Linewright prices Antigravity sessions from its own price list, since `agy`
-reports tokens but no cost. When Antigravity ends a session's turn for its
-usage limit, the session waits for the reset time that Antigravity states, and
-the hold keeps back only runs whose next session runs on Antigravity. A turn
-ended for the usage limit without a reset time fails.
+Because `agy` reports token counts without dollar costs, Linewright estimates
+Antigravity session costs from its built-in pricing catalog. When Antigravity
+stops a turn for a usage limit, the session waits until the reset time
+Antigravity reports. This hold pauses only runs whose next session uses
+Antigravity. If Antigravity reports a usage limit without a reset time, the
+turn fails.
 
 Linewright copies an Antigravity session by forking its conversation through
-`agy acp`, then continues the fork in headless mode. A copy of a record that
-ends at an earlier turn, such as a task's, needs `agy` 1.6.0 or later. Where
-a run's session cannot fork the earlier session's conversation, it starts
-fresh and records why.
+`agy acp`, then continues the fork in headless mode. Copying a session from an
+earlier turn (such as a captured benchmark task) requires `agy` 1.6.0 or later.
+If a run cannot fork the earlier conversation, it starts a fresh session and
+records the reason.
 
 ## Run it in a container
 
 The published base image, `ghcr.io/tibbe/linewright`, includes `lw`, `git`,
 `gh`, `jq`, `python3`, and `ripgrep` on Debian (without Node.js) for
-`linux/amd64` and `linux/arm64`. It carries no harness. Extend it with each
-harness your configuration and pipeline use, and your project's toolchain:
+`linux/amd64` and `linux/arm64`. It does not include any agent harness. Extend
+the image with the harnesses your configuration and pipeline use, plus your
+project's build toolchain:
 
 ```dockerfile
 FROM ghcr.io/tibbe/linewright:latest
@@ -165,9 +168,9 @@ See [`deploy/`](../deploy/README.md) for a complete production container setup.
 
 ## Keep secrets from sessions
 
-Agent sessions can read Claude Code's credentials and every file accessible to
+Agent sessions can read your harness credentials and every file accessible to
 the OS user running `lw serve`. Run Linewright under a dedicated OS user or
-inside a container with its own Claude Code credential, and check that
+inside a container with dedicated harness credentials, and verify that
 `~/.config/gh`, `~/.netrc`, `~/.aws`, and `~/.git-credentials` contain no extra
 secrets.
 
@@ -183,10 +186,10 @@ access, and `lw serve` logs a warning at startup. Where GitHub supports it, set
 | Organization where Linewright's account is an outside collaborator | A classic token with `repo` scope from a second account granted Read access to the repository |
 | Personal GitHub account | Leave unset (GitHub does not offer read-only tokens for private personal repositories) |
 
-Linewright reads a pull request's checks with its own token and gives them in
-`{{item}}`, so sessions don't need to read checks themselves. With the
-fine-grained token, a session reads a failed check's log with
-`gh run view --job JOB --log`, using the check's `job` from `{{item}}`.
+Linewright reads pull request checks with its own token and includes them in
+`{{item}}`, so sessions do not need to fetch check lists themselves. With the
+fine-grained token, a session can read a failed check's log with
+`gh run view --job JOB --log`, using the check's `job` ID from `{{item}}`.
 
 ### Pass build variables and redact secrets
 
@@ -360,13 +363,14 @@ them except `export` for machine-readable JSON):
 
 - **Check server health and holds:** Run `lw status` (or open **Server** in the
   web UI) to inspect active runs, poll status, environment builds, items waiting
-  on a person, and active holds such as a drain or a harness's usage limit
-  (one line per held harness, such as `claude usage limit: in force until
-  TIME`). A usage limit holds only the runs, trials and scorers whose next
-  session uses that harness. With `max-daily-cost` set, `cost today: $SPENT of
-  $LIMIT` shows the day's cost, and once it reaches the limit, `; no run starts
-  until TIME` says when the next UTC day begins. To end that hold sooner,
-  restart `serve` with `max-daily-cost` unset or above the day's cost.
+  on a person, and active holds such as a drain or a harness usage limit (one
+  line per held harness, such as `claude usage limit: in force until TIME`). A
+  usage limit pauses only runs, trials, and scorers whose next session uses that
+  harness. When `max-daily-cost` is set, `lw status` shows
+  `cost today: $SPENT of $LIMIT`. Once daily spend reaches the limit, it appends
+  `; no run starts until TIME` showing the next UTC midnight. To lift this hold
+  early, restart `lw serve` with `max-daily-cost` unset or raised above the
+  current spend.
 - **Check why an item is not moving:** Run `lw explain <number>` to see an
   issue or pull request's status, active wait conditions, and recent runs.
 - **List runs:** Run `lw runs` for all runs, `lw runs <number>` for one item's
@@ -374,10 +378,10 @@ them except `export` for machine-readable JSON):
 - **Stream a run's transcript:** Run `lw logs <number> --follow` (or
   `lw logs --run <run-id> --follow`) to watch an agent's tool calls and messages
   live. Add `--verbose` for full tool inputs and outputs.
-- **Read a transcript as JSON:** Run `lw logs <number> --json` for one JSON
-  object per transcript entry, such as a message or a tool call with its
-  argument and account, in Linewright's own form rather than the agent's raw
-  output. It leaves out the "thought" and "worked for" entries.
+- **Read a transcript as JSON:** Run `lw logs <number> --json` to output one
+  JSON object per transcript entry (such as a message or a tool call with its
+  arguments and summary) in Linewright's normalized format rather than raw
+  harness output. It omits "thought" and "worked for" entries.
 - **Inspect environment builds:** Run `lw environment` (or `lw environment
   --follow` during a build) to read setup command output.
 - **Export a run to disk:** Run `lw export <run-id> <dir>` to write a run's
@@ -444,12 +448,12 @@ local filesystem; SQLite WAL mode does not work reliably over NFS or SMB.
 ### Upgrade Linewright
 
 1. Back up `work-dir`.
-2. When upgrading from 0.30 or earlier, move `.linewright/pipeline.yaml` on the
-   default branch off waits first: remove every stage with `wait` and
-   `deadline`, and start runs from events such as
-   `pull_request_checks_completed` instead. A stage with `wait` is a pipeline
-   error in later releases, so `lw serve` keeps using the last valid files and
-   reports the error until the pipeline is fixed.
+2. When upgrading from v0.30 or earlier, update `.linewright/pipeline.yaml` on
+   the default branch to remove `wait` stages first. Delete every stage with
+   `wait` and `deadline`, and trigger runs from events such as
+   `pull_request_checks_completed` instead. Later releases reject `wait` stages
+   as a pipeline error, so `lw serve` keeps using the last valid files and
+   reports the error until the pipeline is updated.
 3. Run `lw drain` and wait for the running `lw serve` process to exit.
 4. Install the new `lw` binary (or pull the new container image) and start
    `lw serve` while no other `lw` process has `linewright.db` open.
@@ -461,15 +465,16 @@ migrated (for example, upgrading from 0.27 removes pre-pipeline runs and
 benchmarks while keeping people, roles, and the environment), `lw serve` logs
 the removed counts and any affected waiting or failed items at startup.
 
-When upgrading from a release with waits (0.30 or earlier), the upgrade keeps
-every run, and changes those whose kept pipeline has a wait:
+When upgrading from v0.30 or earlier, the migration keeps all runs and adjusts
+any run whose snapshot pipeline included a `wait` stage:
 
-- a run in flight ends `cancelled`;
-- a failed run is discarded, so it can no longer be resumed;
-- a run that went through a wait no longer lists the wait among its stages;
-- a benchmark trial whose run came to a wait counts as having ended `done`.
+- in-flight runs end with status `cancelled`;
+- failed runs are discarded and can no longer be resumed;
+- runs that passed through a `wait` stage no longer list that stage;
+- benchmark trials that reached a `wait` stage count as ending `done`.
 
-`lw serve` logs the item of each run that the upgrade cancels or discards.
+`lw serve` logs the item number for each run canceled or discarded during the
+upgrade.
 
 ### Roll back to an earlier release
 

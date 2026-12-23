@@ -1,282 +1,278 @@
 # How Linewright works
 
-Linewright works in a repository beside its people, as a GitHub user of its
-own. People work with it the way they work with a teammate: through issues,
-labels, comments and pull requests. The repository's pipeline decides what
-starts its work and what it does.
+Linewright works alongside your team under its own GitHub account. You interact
+with it the same way you work with a teammate: through issues, labels,
+comments, and pull requests. The repository's pipeline defines what triggers
+Linewright and what steps it takes.
 
 ## The pipeline
 
-Each repository has its own steps: one wants every issue triaged, another wants
-a second agent to review each change. A repository lists its steps in its
-pipeline, `.linewright/pipeline.yaml` on the default branch. The pipeline says:
+Each repository can define its own workflow—one might triage every issue, while
+another runs a second agent to review each change. A repository defines its
+workflow in `.linewright/pipeline.yaml` on the default branch. The pipeline
+specifies:
 
-- **What starts a run,** under `on`: something that happens on GitHub, such as
-  an issue getting a label, or a schedule.
-- **The stages** that a run goes through, under `stages`. An agent stage is an
-  agent working on a prompt. It ends with a result, such as `done` or
-  `gave-up`. A group holds stages of its own and ends
-  with one outcome, as a stage does, so that one piece of work reads as one
-  stage. A loop is a group that repeats its stages, up to a number of rounds.
-- **What an agent may ask Linewright to write,** under an agent stage's `can`:
-  outputs such as a comment or a pull request, each with limits, such as how
-  many or which labels.
-- **What follows each outcome,** under each stage's `next`.
+- **Triggers (`on`).** GitHub events or cron schedules that start a run, such
+  as labeling an issue.
+- **Stages (`stages`).** The steps a run executes. An agent stage runs an agent
+  on a prompt and ends with a result, such as `done` or `gave-up`. A group
+  contains child stages and ends with a single outcome, so multi-step work
+  reads as one stage. A loop is a group that repeats its stages up to a fixed
+  number of rounds.
+- **Allowed writes (`can`).** The GitHub outputs an agent stage may request,
+  such as posting a comment or opening a pull request, along with limits on
+  quantity or allowed labels.
+- **Transitions (`next`).** Which stage runs next for each outcome.
 
 Agents judge, the pipeline decides, and Linewright writes. An agent ends its
-stage with a result that says what it concluded and which writes it wants. The
-pipeline limits which writes each stage may ask for, and picks the next stage.
-Linewright makes every write to GitHub itself. So a pipeline does only what its
-file allows, and the order of the work can change without changing an agent's
-instructions.
+stage with a structured result stating its outcome and any requested writes.
+The pipeline enforces which writes each stage may request and chooses the next
+stage. Linewright performs every GitHub write itself. This separation ensures
+that a pipeline only performs actions allowed by its configuration, and lets
+you reorder stages without rewriting agent prompts.
 
-A change to the pipeline is a pull request like any other, and Linewright uses
-it once it is merged. A run keeps the files that it started with to its end.
-Linewright refuses a pipeline with a mistake before any run uses it. Every
-repeat has a limit, so no run goes on without end. See
+You update the pipeline through a normal pull request, and Linewright adopts
+the change as soon as it merges. Each run keeps the pipeline files it started
+with until it finishes. Linewright rejects invalid pipelines before any run
+uses them. Every loop has a round limit, so no run can repeat forever. See
 [Pipeline syntax](pipeline-syntax.md).
 
 ## The starter pipeline
 
-The pipeline in [`examples/default/`](../examples/default/) takes a merged
-spec change or an issue to a pull request, and then answers each event on that
-pull request until it merges. A spec change is designed into issues. An issue
-is triaged, designed, and built by `implement`, which opens the pull request
-and ends its run.
+The starter pipeline in [`examples/default/`](../examples/default/) turns a
+merged spec change or an issue into a pull request, then handles every event on
+that pull request until it merges. A spec change is designed into issues. An
+issue is triaged, designed, and built by `implement`, which opens the pull
+request and ends its run.
 
-From then on, no run stays on the pull request. Each event on it, such as its
-checks finishing, a review, a comment or a conflict with its base, starts a
-short run of the single `shepherd` stage. `shepherd` runs on the `implement`
-worker, so its session continues the session that wrote the change, and it knows
-why the change is as it is. Its agent fixes failed checks, answers feedback and
-resolves conflicts, and pushes, which brings the next event once the new
-commit's checks finish. Once the checks pass and nothing blocks the merge, it
-merges the pull request. Where it can't go on, it hands the pull request to a
-person with the `ready-for-human` label.
+After that, no run stays open on the pull request. Each event on the pull
+request—such as finished checks, a review, a comment, or a merge conflict—starts
+a short run of the `shepherd` stage. Because `shepherd` uses the `implement`
+worker, its session continues from the session that wrote the code and retains
+its context. The agent fixes failed checks, responds to feedback, resolves
+conflicts, and pushes commits, which triggers the next event once the new
+commit's checks finish. When checks pass and nothing blocks the merge,
+`shepherd` merges the pull request. If the agent cannot proceed, it adds the
+`ready-for-human` label to hand the pull request to a person.
 
-A push that fails its checks starts the next run, which can push again. So the
-entry for finished checks has a `limit` of 5: after 5 runs from it without a
-person acting on the pull request, Linewright hands the pull request to a
-person instead of starting another.
+A push that fails checks starts another run, which could push again. To prevent
+an endless cycle, the `pull_request_checks_completed` rule sets `limit: 5`.
+After 5 check-triggered runs without human activity on the pull request,
+Linewright hands the pull request to a person instead of starting another run.
 
 ## Runs and items
 
-A run is one pass through the pipeline, from the stage that its `on` entry names
-until it ends. Most runs are about an item: an issue or a pull request.
+A run is one pass through the pipeline, from the stage specified by its `on`
+entry until completion. Most runs target an item: an issue or a pull request.
 
-- **One run at a time.** An item has at most one run working on it. A run
-  holds its item and the pull request that it opens from its start to its end.
-  When an event comes for an item that a run holds, the entry's `overlap`
-  decides: the event waits for the run to end, or starts nothing. No event
-  stops a working run. A run on a pull request is short: each event on the
-  pull request, such as its checks finishing or a review, starts a run of its
-  own once the run before has ended.
+- **One run at a time.** At most one run works on an item at a time. A run owns
+  its triggering item—and any pull request it opens—until the run ends. When
+  another event arrives for an item with an active run, the matching `on`
+  entry's `overlap` setting decides whether to queue the event or drop it. No
+  event interrupts an active run. Pull request runs are short: each event on a
+  pull request starts its own run once the previous run ends.
 - **One waiting event per entry.** For each `on` entry and item, at most one
-  event waits to start a run, whatever it waits for. A newer event for the
-  same entry and item replaces it: two comments on an item that a run holds
-  start one run once that run ends, for the newer comment. A waiting
-  `pull_request_conflicted` or `pull_request_checks_completed` is dropped
-  once its pull request's head commit changes.
-- **Assignment.** Linewright assigns itself to an item for as long as a run is
-  on it, beside anyone else assigned. An item assigned to Linewright has a run
-  working on it.
-- **Runs without an item.** A schedule, a push, a commit status, or a check
-  suite or workflow run that GitHub links to no one pull request, starts a run
-  that has no item, such as one that files issues for a weekly sweep.
-- **A limit on work.** At most `max-runs` runs work at once.
-- **A limit on cost.** With `max-daily-cost` set, no run starts once the turns
-  of runs' sessions that ended during the UTC day cost that much, until the
-  next day begins at 00:00 UTC. The runs that work, and the failed runs that a
-  person resumes, go on. Trials and scorers of benchmark runs do not count.
+  event can wait to start a run, regardless of the hold reason. A newer event
+  for the same entry and item replaces the waiting one: two comments posted
+  during an active run start a single run for the newer comment once the active
+  run finishes. Linewright drops a waiting `pull_request_conflicted` or
+  `pull_request_checks_completed` event if the pull request's head commit
+  changes.
+- **Assignment.** Linewright assigns itself to an item while a run is active on
+  it, alongside any existing assignees. An item assigned to Linewright has an
+  active run.
+- **Runs without an item.** A schedule, push, commit status, or a check suite
+  or workflow run not linked to a single pull request starts an itemless run,
+  such as a weekly sweep that files new issues.
+- **Concurrency limit.** At most `max-runs` runs execute at once.
+- **Daily cost limit.** When `max-daily-cost` is set, Linewright stops starting
+  new runs once completed session turns for the current UTC day reach that
+  limit. New runs resume at 00:00 UTC. Active runs and manually resumed failed
+  runs continue normally, and benchmark trials and scorers do not count toward
+  the limit.
 
 ## What starts a run
 
-A run starts when something happens on GitHub that an entry of `on` names. Only
-the first entry whose event and filter fit starts it.
+A run starts when a GitHub event matches an entry under `on`. Only the first
+entry whose event and filter match starts a run.
 
-- **Only what happens.** What already exists when Linewright first sees the
-  repository starts nothing. An issue that already has a label starts a run only
-  if it gets the label again. A change undone before Linewright reads it, such
-  as a label added and removed, starts nothing.
-- **A new entry's event.** When an entry of `on` starts using an event that no
-  entry used before, only what happens from then on starts a run. While no
-  entry uses `push`, `pull_request_synchronized`, `check_suite_completed`,
-  `commit_status`, `workflow_run_completed` or
-  `pull_request_checks_completed`, Linewright skips the GitHub
-  reads that only that event needs, so a commit pushed or a workflow run
-  finished before the entry starts nothing. A restart doesn't count as a new
-  entry: what happens while Linewright is stopped still starts runs.
-- **Linewright's own changes,** such as a label that a run adds, are events like
-  any other. By default they start no run, and neither does another bot's
-  change. An entry's `skip_bots` can change that.
+- **Only new events.** State that already exists when Linewright first reads
+  the repository starts nothing. An issue that already has a label triggers a
+  run only if the label is added again. A change undone before Linewright reads
+  it, such as adding and immediately removing a label, starts nothing.
+- **Newly added event types.** When an `on` entry starts using an event type
+  that no entry used before, only events occurring afterward start runs. While
+  no entry uses `push`, `pull_request_synchronized`, `check_suite_completed`,
+  `commit_status`, `workflow_run_completed`, or
+  `pull_request_checks_completed`, Linewright skips the GitHub reads needed
+  only for those events. As a result, commits pushed or workflow runs finished
+  before the entry was added start nothing. A restart does not count as a new
+  entry: events that happen while Linewright is stopped still start runs.
+- **Bot and self events.** Linewright's own changes (such as adding a label)
+  are events like any other. By default, events from Linewright or other bots
+  do not start runs; an entry's `skip_bots` filter can override this behavior.
 - **CI found by polling.** While an entry uses `check_suite_completed` or
-  `commit_status`, a poll reads the check suites and commit statuses of two
+  `commit_status`, each poll reads check suites and commit statuses for two
   sets of commits:
-  - the head of every open pull request;
-  - every commit pushed in the last 24 hours, if Linewright had already
-    polled the repository and an entry used one of those events when it was
-    pushed.
+  - the head commit of every open pull request;
+  - every commit pushed in the last 24 hours, provided Linewright had already
+    polled the repository and an entry used one of those events when the commit
+    was pushed.
 
-  A poll doesn't read every commit in those sets on every poll. It reads a
-  commit while its CI is still running, in its first 10 minutes in those
-  sets, and after a workflow run attempt on it completes, such as a re-run's.
-  A check suite with no check runs, such as one that an installed app never
-  fills, doesn't count as still running. It reads every other commit in those
-  sets once an hour. So without webhooks, a check suite or status from a CI
-  other than GitHub Actions, on a commit whose CI had finished, can take up to
-  an hour to start a run.
+  Linewright does not re-read every commit in those sets on every poll. It
+  reads a commit while its CI is still running, during its first 10 minutes in
+  those sets, and after a workflow run attempt on it finishes (such as a
+  re-run). A check suite with no check runs—such as one from an installed app
+  that never reports checks—does not count as running. Linewright reads all
+  other commits in those sets once an hour. Without webhooks, a check suite or
+  status from a non-Actions CI system on a commit whose CI already finished can
+  take up to an hour to start a run.
 - **Pull request checks found by polling.** While an entry uses
-  `pull_request_checks_completed`, a poll reads the checks on the head of
-  every open pull request, as often as the CI above, along with the checks
-  its base branch requires and the workflow runs on the head. When they have
-  settled with a conclusion that Linewright hasn't reported for that commit,
-  the event fires. For a failure, Linewright reads the logs of the failed
-  jobs once, to give each failed check its log excerpt. Checks that had
-  already settled when the entry started using the event start nothing.
-- **CI found by webhook.** With webhooks, a check suite, commit status or
-  workflow run delivery starts its run from what the delivery says, on any
-  commit, without reading that check suite, status or run from GitHub. Like
-  every CI delivery, a check run delivery has Linewright read at once whether
-  the checks on its commit have settled, but its payload starts no run itself.
-  These CI deliveries start nothing from their payload either:
-  - a change that Linewright has already seen, by a poll or by another
-    delivery;
-  - a check suite's completion, when a later completion of the same check
-    suite has already arrived;
-  - a commit status, when a later status of the same name on the same commit
-    has already arrived;
-  - a delivery that arrives more than 24 hours after its change;
-  - a delivery that arrives before Linewright's first poll.
+  `pull_request_checks_completed`, polling reads the checks on each open pull
+  request's head commit at the same cadence as above, along with the base
+  branch's required checks and workflow runs on that head. When checks settle
+  with a conclusion Linewright has not yet reported for that commit, the event
+  fires. On failure, Linewright fetches each failed job's log once to attach a
+  log excerpt. Checks that had already settled before the entry started using
+  this event start nothing.
+- **CI found by webhook.** With webhooks enabled, a check suite, commit status,
+  or workflow run delivery starts its run directly from the webhook payload on
+  any commit without extra GitHub reads. A check run delivery does not start a
+  run on its own, but—like every CI delivery—it prompts Linewright to check
+  immediately whether the commit's checks have settled. Linewright also ignores
+  CI deliveries in these cases:
+  - Linewright already saw the change via polling or another delivery;
+  - a later completion of the same check suite has already arrived;
+  - a later status with the same context name on the same commit has already
+    arrived;
+  - the delivery arrived more than 24 hours after the change;
+  - the delivery arrived before Linewright's first poll.
 - **Pull request checks found by webhook.** While an entry uses
-  `pull_request_checks_completed`, a CI delivery of any kind, check runs
-  included, for the head commit of an open pull request has Linewright read
-  that commit's checks at once, as a poll would, so the event fires within
-  seconds of the checks settling. A delivery for a commit that is no open
-  pull request's head, as Linewright last read the heads, reads nothing
-  more.
-- **Pushes found by webhook.** With webhooks, a push delivery starts its
-  `push` run with the paths that one comparison of the branch's heads before
-  and after the push gives, so a force push has the paths that GitHub's
-  comparison shows rather than those of the commits it lists. A push seen by
-  both a poll and a delivery starts one run, whichever came first. As with CI,
-  a push delivered more than 24 hours late or before Linewright's first poll
-  starts nothing. A push to the default branch also has Linewright read every
-  open pull request, which can come to conflict. A delivery of a push to a tag,
-  or of a branch's deletion, starts nothing.
-- **A blocked issue.** No run starts on an issue while an open issue blocks it.
-  The event waits, and starts the run once the last blocking issue is closed.
-- **The required label.** If `require-label` is set, an event starts a run on an
+  `pull_request_checks_completed`, any CI delivery (including check runs) for
+  the head commit of an open pull request prompts Linewright to read that
+  commit's checks immediately, so the event fires within seconds of checks
+  settling. A delivery for a commit that is not an open pull request's head
+  (as last read by Linewright) triggers no extra reads.
+- **Pushes found by webhook.** With webhooks enabled, a push delivery starts
+  its `push` run using the changed file paths from GitHub's before-and-after
+  branch comparison, so force pushes reflect the net diff rather than
+  individual listed commits. A push seen by both polling and a webhook starts
+  only one run, whichever arrives first. As with CI, a push delivered more than
+  24 hours late or before Linewright's first poll starts nothing. A push to the
+  default branch also prompts Linewright to re-read every open pull request in
+  case any now conflict. Tag pushes and branch deletions start nothing.
+- **Blocked issues.** No run starts on an issue while an open issue blocks it.
+  The event waits and starts the run once the last blocking issue closes.
+- **Required label.** If `require-label` is set, an event starts a run on an
   item only while the item has that label.
 
 ## Agents and their sessions
 
-A worker is an agent as the pipeline configures it, under `workers`. An agent
-stage runs in a session of its worker, on the harness its `model` names:
+A worker is an agent configuration defined under `workers`. Each agent stage
+runs in a session of its worker using the harness specified by its `model`:
 Claude Code for `claude/`, or Google Antigravity's `agy` for `antigravity/`. A
-worker has one session per run, so a later stage of the same worker goes on in
-it, with what the earlier stage learned.
+worker has one session per run, so later stages using the same worker continue
+in that session with everything the earlier stages learned.
 
-A worker also keeps its context across the runs on an item. A new run's
-session of a worker continues from a copy of the worker's latest session among
-the earlier runs that held the item, even one that failed in the middle of a
-turn. For example, when a review of a pull request starts a run, the
-`implement` session of that run knows why the session that opened the pull
-request wrote the change as it did. The earlier session's record stays as it
-ended, and the new session is a session of its own: it gets the full
-`session-timeout`, and its cost and transcript cover only its own turns. Each
-harness copies a session with its program's own fork of a conversation, so
-the copy carries the prompts, the agent's messages and the tool calls with
-their results. On Antigravity, Linewright forks the conversation through
-`agy acp`.
+A worker also retains context across runs on the same item. A new run's session
+continues from a copy of that worker's most recent session on the item—even if
+that earlier session failed mid-turn. For example, when a pull request review
+starts a run, the `implement` session remembers why the earlier session wrote
+the code the way it did. The earlier session record remains unchanged, and the
+new session is independent: it gets a full `session-timeout`, and its cost and
+transcript cover only its own turns. Each harness copies a session using its
+native conversation-forking feature, preserving prompts, agent messages, and
+tool calls with their results. On Antigravity, Linewright forks the
+conversation through `agy acp`.
 
-A session starts fresh instead, with none of that context, when the worker has
-no earlier session on the item, when the earlier session ran on another
-harness, when it last worked more than 14 days ago, or when the harness cannot
-continue it. Linewright records which run's session each session continues, or
-why it started fresh, and the session's transcript begins with it: "Continued
-from run ID" or "Started fresh: REASON", in `lw logs` and on the **Run** page.
+A session starts fresh instead—with no prior context—when the worker has no
+earlier session on the item, when the earlier session used a different harness,
+when it last worked more than 14 days ago, or when the harness cannot fork it.
+Linewright records which earlier run a session continued from (or why it
+started fresh) and prints `"Continued from run ID"` or
+`"Started fresh: REASON"` at the top of the transcript in `lw logs` and on the
+**Run** page.
 
-A session works in its own clone of the repository, with the run's branch
-checked out. On Claude Code, it ignores the Claude Code setup of the user that
-Linewright runs as: its settings, skills, plugins, MCP servers, `CLAUDE.md` and
-claude.ai connectors, and any `CLAUDE.md` above the clone. It reads what Claude
-Code reads from the repository itself, such as `AGENTS.md`, `CLAUDE.md` and
-`.claude/`. So the repository decides what a session knows. Auto-memory is
-always off. On Antigravity, a session runs `agy` headless with every tool call
-approved and never waits for a person to review a plan; it signs in as
+Each session works in its own clone of the repository with the run's branch
+checked out. On Claude Code, a session ignores the host user's personal Claude
+Code configuration—settings, skills, plugins, MCP servers, user `CLAUDE.md`,
+claude.ai connectors, and any `CLAUDE.md` above the clone—and reads only what
+lives in the repository itself (such as `AGENTS.md`, `CLAUDE.md`, and
+`.claude/`). Auto-memory is always off. On Antigravity, a session runs `agy`
+headless with all tool calls approved and never pauses for plan review; see
 [Run sessions on Google Antigravity](running.md#run-sessions-on-google-antigravity)
-describes.
+for authentication details.
 
-A session gets only the environment variables that it needs: a shell's basic
-ones, its harness's own, and those that the
-[session settings](settings.md#session-settings) let through.
+A session receives only the environment variables it needs: basic shell
+variables, its own harness variables, and any variables allowed by
+[session settings](settings.md#session-settings).
 
-A session's cost is its time, its tokens for each model and what those tokens
-cost in US dollars. On Claude Code, the dollar cost is Claude Code's own
-estimate. Where the harness counts a model's tokens but gives no dollar cost,
-as Antigravity never does, Linewright estimates it from a pricing catalog built
-into Linewright, at each vendor's standard API rates. A model missing from the
-catalog has no dollar cost. Either estimate can differ from what you pay, such
-as under a subscription.
+A session's cost tracks duration, per-model token counts, and estimated US
+dollar cost. On Claude Code, the dollar amount comes from Claude Code's own
+estimate. When a harness reports token counts without dollar costs (as
+Antigravity does), Linewright estimates the cost from its built-in pricing
+catalog using standard API rates. Models absent from the catalog record no
+dollar cost. These estimates may differ from your actual billing, such as under
+a subscription plan.
 
 ## The environment
 
-Linewright can install the project's dependencies once, in the environment,
-instead of in every session. Each run's clone starts as a copy of it. The setup
-command builds the environment from the default branch. The maintenance command
-runs in each new clone and brings it up to date with the run's branch, such as
-by installing dependencies that the branch changed.
+Linewright can install project dependencies once in a shared environment
+instead of repeating the install in every session. Each run's clone starts as a
+copy of that environment. The setup command builds the environment from the
+default branch, and the maintenance command updates each new clone for its
+checked-out branch (for example, installing branch-specific dependencies).
 
-Linewright builds the environment again when its setup changes or it grows old.
-A failed build never replaces a good one, so sessions keep starting from the
-last good environment.
+Linewright rebuilds the environment when its setup configuration changes or
+exceeds `setup.max-age`. A failed build never replaces a working environment,
+so sessions continue starting from the last good build.
 
 ## When a run fails
 
-A run fails when it cannot go on: a session times out or ends without a usable
-result, its harness's program is not on `serve`'s `PATH`, a loop runs out of
-rounds, or an output fails. A failed output does not stop the outputs that do
-not depend on it: the run fails after Linewright has tried every output that it
-could make. Linewright then comments on the item and labels it
-`ready-for-human`.
+A run fails when it cannot continue: a session times out or ends without a
+usable result, its harness executable is missing from `lw serve`'s `PATH`, a
+loop runs out of rounds, or an output fails. A failed output does not block
+independent outputs: the run fails after Linewright attempts every output that
+does not depend on the failed one. Linewright then comments on the item and
+adds the `ready-for-human` label.
 
-A failed run is not lost. Linewright keeps its clone, with the work that was not
-pushed, its agents' sessions and the stages that it went through. Once someone
-has fixed the cause, resuming the run restarts it at the failed stage, without
-the stages before it.
+A failed run is not lost. Linewright preserves its clone (including unpushed
+commits), its agent sessions, and its completed stages. Once you fix the
+underlying cause, resuming the run restarts it from the failed stage without
+re-running earlier stages.
 
 ## Benchmarks
 
-A change to a prompt or a model can make the work better on one item and worse
-on another. A benchmark tries the change on past work before it reaches new
-work.
+A prompt or model change can improve results on one item while regressing on
+another. Benchmarks let you test changes against past work before rolling them
+out.
 
-- **A task** is a past run, saved to try changes on. It holds the items, the
-  event that started the run, the repository as it was, and criteria for a good
-  result. A benchmark holds tasks of one agent stage, of one group, or of the
-  whole pipeline. A trial of a group enters it where the run did, and ends
-  when the group ends.
-- **A task's sessions** give each worker the context its session had. For a
-  worker of the task's stage or group, a task holds the worker's session as it
-  stood when the run came to that stage or group. For a worker whose session
-  started later in the run, or anywhere in a run captured whole, and continued
-  a session of an earlier run, the task holds that earlier session. A trial
-  goes on in a copy of each, however old it is.
-- **A trial** runs a task again, apart from GitHub: no check runs, and nobody
-  reviews. A pull request shows the checks that were on its head when the task
-  was saved, until a stage of the trial pushes to its branch. A trial runs on
-  Linewright's files as they were on the default branch when the benchmark run
-  launched, except where its configuration replaces them, and not on those the
-  task saved. Its environment is built from the head of the task's default
-  branch, with the `setup` of those files and not the task's.
-- **A scorer** is an agent in its own session. It scores what a trial made
-  against the task's criteria. It also looks for a leak: a session that learned
-  how the work turned out, such as from the merged pull request. Its settings
-  are the operator's `scorer` mapping over the repository's settings from the
-  files the benchmark run launched with.
-- **A configuration** is the change to try. It replaces the repository's
-  pipeline file, prompts, result schemas, `model`, `effort` or
+- **Task.** A saved snapshot of a past run, containing the items, the
+  triggering event, the repository state, and pass criteria. A benchmark groups
+  tasks targeting one agent stage, one stage group, or the whole pipeline. A
+  trial of a group enters where the original run entered and ends when the
+  group exits.
+- **Task sessions.** Saved session state giving each worker its original
+  context. For a worker in the task's target stage or group, the task stores
+  the worker's session as it stood when the run reached that stage or group.
+  For a worker whose session started later in the run (or anywhere in a
+  whole-pipeline task) and continued an earlier run's session, the task stores
+  that earlier session. A trial forks each saved session regardless of its age.
+- **Trial.** A replay of a task isolated from GitHub: no CI checks run and no
+  one reviews pull requests. A pull request keeps the checks recorded when the
+  task was saved until a stage in the trial pushes to its branch. A trial uses
+  the `.linewright/` files from the default branch at benchmark launch time
+  (with any configuration overrides applied), rather than the files saved with
+  the task. Its environment is built from the task's default branch head using
+  the launch-time `setup` command.
+- **Scorer.** An agent in its own session that grades a trial's output against
+  the task's criteria. It also checks for leaks—signs that the trial learned
+  the real outcome, such as from a merged pull request. A scorer uses the
+  operator's `scorer` settings layered over the repository settings from
+  benchmark launch time.
+- **Configuration.** A candidate change to test, overriding the repository's
+  pipeline file, prompts, result schemas, `model`, `effort`, or
   `session-timeout`.
-- **A benchmark run** runs every task of a benchmark under several
-  configurations, one of them `as-is`, which changes nothing. It compares how
-  many of each configuration's trials pass, and their cost and time.
+- **Benchmark run.** Executes every task in a benchmark across multiple
+  configurations, including `as-is` (no overrides), and compares pass rates,
+  cost, and duration.

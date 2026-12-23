@@ -34,7 +34,7 @@ stages:
 | Path | Purpose |
 | --- | --- |
 | `.linewright/pipeline.yaml` | Pipeline definition (YAML 1.2). Allowed top-level keys: `workers`, `on`, `stages`. |
-| `.linewright/config.yaml` | Optional repository settings ([Settings](settings.md#the-repositorys-file)). |
+| `.linewright/config.yaml` | Optional repository settings ([Settings](settings.md#the-repository-file)). |
 | `.linewright/<path>` | Prompt files and JSON Schema result files referenced by `pipeline.yaml`. |
 
 - **Unreferenced files:** Any non-hidden file under `.linewright/` other than
@@ -181,42 +181,42 @@ pull request from its start to its end.
 | `queue` | Queues the event until the active run ends, then evaluates it. |
 | `skip` | Drops the event without starting a run. |
 
-At most one event per entry and item (or per entry, for itemless runs) waits
-to start a run, whatever it waits for: a working run, a blocking issue, a hold
-or a place under `max-runs`. A newer event for the same entry and item
-replaces the waiting one. For `cron_fired`, a newer scheduled time replaces
-the one that waits.
+At most one event per entry and item (or per entry, for itemless runs) can wait
+to start a run, regardless of the hold reason (an active run, a blocking issue,
+a hold, or a `max-runs` slot). A newer event for the same entry and item
+replaces the queued event. For `cron_fired`, a newer scheduled time replaces
+the queued one.
 
 ### `on[*].limit`
 
 **Type:** integer ≥ 1 · **Required:** no (disallowed on `push`,
-`commit_status` and `cron_fired`, whose runs have no item)
+`commit_status`, and `cron_fired`, whose runs have no item)
 
-Caps how many runs the entry starts on one issue or pull request without a
-person acting on it. Use it to end a loop such as a run that pushes, whose
-failing checks start the next run.
+Caps how many runs the entry can start on one issue or pull request without
+human activity. Use this setting to stop loops where a run pushes commits whose
+failing checks trigger another run.
 
-- **Count.** For each item, Linewright counts the runs the entry started on it
-  since a person last acted on the item, whatever their outcome.
-- **A person's action.** Any issue or pull request event on the item, such as
-  a comment, a review, a label or a push to the pull request's branch, by an
-  account that is neither a bot nor Linewright's own. It counts whether or not
-  an `on` entry matches it.
+- **Count.** For each item, Linewright counts every run the entry started on
+  that item since a person last acted on it, regardless of run outcome.
+- **Human activity.** Any issue or pull request event on the item—such as a
+  comment, review, label change, or push to the pull request branch—by an
+  account that is neither a bot nor Linewright itself. Activity resets the
+  count whether or not any `on` entry matches it.
 - **Reaching the limit.** When an event is about to start a run through the
-  entry (for a waiting event, once nothing holds it back) and the count has
-  reached `limit`, no run starts. Linewright adds `ready-for-human` to the item
-  and comments once: "Linewright started 5 runs on this pull request from
+  entry (for a queued event, once all holds clear) and the count has reached
+  `limit`, no run starts. Linewright adds `ready-for-human` to the item and
+  comments once: "Linewright started 5 runs on this pull request from
   `pull_request_checks_completed`, which is the pipeline's limit. It starts no
   more runs from `pull_request_checks_completed` until a person acts on the pull
   request, such as by commenting."
-- **Later events.** Further events through the entry on that item start no
-  run, and add no comment or label, until a person acts on the item.
-- **Events without an item.** A limit never refuses an event that has no item,
-  such as a workflow run with no linked pull request.
+- **Later events.** Further events through the entry on that item start no run,
+  and add no comment or label, until a person acts on the item.
+- **Itemless events.** A limit never blocks an event that has no item, such as
+  a workflow run with no linked pull request.
 
-The count belongs to the entry's `event`, `filter`, `schedule` and `then`, so
-it survives reordering the entries of `on` or changing the entry's `overlap`
-or `limit`.
+Linewright keys the counter by the entry's `event`, `filter`, `schedule`, and
+`then`. Reordering `on` entries or changing `overlap` or `limit` preserves the
+count.
 
 ```yaml
 on:
@@ -499,29 +499,32 @@ contains `"event": "<name>"` plus the fields in the final column.
   branch commit)` pair that conflicts. An event that waits to start a run is
   dropped once the pull request's head commit changes.
 - **`pull_request_checks_completed`:** Fires when the checks on an open pull
-  request's head commit have settled: at least one check has reported, none
-  is still running, every check the base branch requires has reported, and no
-  GitHub Actions workflow run on the commit is unfinished or waiting for
-  approval. The conclusion is `failure` when any check failed, and `success`
-  otherwise. Checks include both check runs and commit statuses. Each check
-  counts once, by its latest run. Checks of the same name from different
-  sources count separately: the jobs of two workflows, the runs of one job
-  triggered by `push` and by `pull_request`, the check runs of two GitHub Apps,
-  and a commit status. A workflow triggered again on the same commit, such as
-  by a label, gives a newer run of the same checks. Linewright reads the
-  checks the base branch's rulesets and branch protection require; while it
-  cannot read them, the checks have not settled. It fires once per head
-  commit, and again for that commit only when its checks settle with another
-  conclusion, such as after a re-run.
-  `failed_checks` lists the failed checks by name. A failed check that a
-  GitHub Actions job reported has its job's ID in `job`, and in `log` the 100
-  lines of the job's log that end at its last `##[error]` line, or its last
-  100 lines when it has none; `log` is left out when the log can't be read.
-  An event that waits to start a run is dropped once the pull request's head
-  commit changes.
-- **A new entry:** When an entry starts using an event that no entry used
-  before, only what happens after Linewright reads the entry produces that
-  event.
+  request's head commit settle:
+  - **Settling rules.** At least one check has reported, none is still running,
+    every check required by the base branch's rulesets and branch protection
+    has reported, and no GitHub Actions workflow run on the commit is
+    unfinished or awaiting approval. While Linewright cannot read the base
+    branch's required checks, checks do not count as settled.
+  - **Counting checks.** Checks include both check runs and commit statuses,
+    each counted once by its latest run. Checks with the same name from
+    different sources count separately: jobs in different workflows, runs of
+    one job triggered by `push` vs. `pull_request`, check runs from different
+    GitHub Apps, and commit statuses. Re-triggering a workflow on the same
+    commit (such as via a label) replaces the previous run of those checks.
+  - **Conclusion and re-firing.** The conclusion is `failure` if any check
+    failed, and `success` otherwise. The event fires once per head commit, and
+    fires again for that commit only if its checks settle with a different
+    conclusion (such as after a re-run).
+  - **Failed check details.** `failed_checks` lists failed checks sorted by
+    name. A failed check from a GitHub Actions job includes its job ID in `job`
+    and a log excerpt in `log` (the 100 lines ending at the last `##[error]`
+    line, or the last 100 lines if there is none). `log` is omitted if the log
+    cannot be read.
+  - **Head commit changes.** A queued event is dropped if the pull request's
+    head commit changes before the run starts.
+- **Newly added event types:** When an entry starts using an event type that no
+  entry used before, only occurrences after Linewright reads the entry produce
+  that event.
 
 ## Filter keys
 
@@ -919,28 +922,29 @@ disallows `merge_method`; treats an already-merged pull request as succeeded.
 Skips the merge (and records why) if the pull request is a draft, has conflicts,
 has a review requesting changes, has unresolved review threads, fails the
 output's settings, or GitHub does not report that it can merge under its base
-branch's rules (for example, while it is behind a base branch that requires it
-up to date, lacks a required review, or GitHub has not yet worked out whether
-it can merge). While GitHub has not worked that out, Linewright reads the pull
-request again up to 3 times, after 1, 2 and 4 seconds. If GitHub still has not
-worked it out after the last read, it does not permit the merge.
+branch rules (for example, it is behind a base branch that requires up-to-date
+branches, lacks a required review, or GitHub has not finished computing its
+merge state). While the merge state is still undetermined, Linewright re-reads
+the pull request up to 3 times (after 1, 2, and 4 seconds). If the state
+remains undetermined after the final read, Linewright treats the merge as not
+permitted.
 
 After skipping a merge, Linewright hands the pull request to a person: it adds
-`ready-for-human` and comments "Linewright did not merge this pull request:
-REASONS." `REASONS` joins, with "; " and in this order, "it is a draft", "it
-conflicts with its base branch", "a review requests changes", "it has unresolved
-review threads" and "GitHub does not permit merging it", for each condition
-unmet. It does neither when:
+`ready-for-human` and comments `"Linewright did not merge this pull request:
+REASONS."` `REASONS` joins each unmet condition with `"; "` in this order:
+`"it is a draft"`, `"it conflicts with its base branch"`, `"a review requests
+changes"`, `"it has unresolved review threads"`, and `"GitHub does not permit
+merging it"`. Linewright skips both the label and the comment when:
 
 - the pull request fails the output's settings;
-- GitHub's permission is the only unmet condition and the checks on the head
-  commit have not settled;
-- Linewright's latest comment on the pull request is that same comment, with
-  the same reasons, posted for the same head commit.
+- GitHub's permission is the only unmet condition and checks on the head commit
+  have not yet settled;
+- Linewright's latest comment on the pull request is the same comment, with the
+  same reasons, posted for the same head commit.
 
-So a new head commit, new reasons, a deleted comment or a later comment of
-Linewright's each lead to a new comment. A failed comment or label leaves the
-output skipped.
+Each new head commit, change in reasons, deleted comment, or later Linewright
+comment triggers a new comment. If posting the comment or adding the label
+fails, the merge output remains skipped.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
