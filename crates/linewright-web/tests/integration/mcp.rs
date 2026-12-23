@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use linewright_core::testing::oauth::authorized_by_back_door;
+use linewright_shell::testing::oauth::authorized_by_back_door;
 
 use super::oauth::{query_value, tokens_of};
 use super::sign_in::{Browsing, signing};

@@ -4,14 +4,14 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use linewright::COMMIT;
+use linewright::cli::{self, Systems};
 use linewright_antigravity::Antigravity;
 use linewright_claude::ClaudeCode;
-use linewright_core::cli::{self, Systems};
 use linewright_core::domain::Repo;
 use linewright_core::harness::{Harness, HarnessKind, HarnessSettings, Program};
-use linewright_core::serving::UiRouter;
 use linewright_core::store::Store;
 use linewright_github::GitHub;
+use linewright_shell::serving::UiRouter;
 
 /// GitHub, the harnesses and the web UI.
 struct Real;
@@ -38,6 +38,10 @@ impl Systems for Real {
 
     fn ui(&self) -> UiRouter {
         linewright_web::router
+    }
+
+    fn webhook_receiver(&self) -> Arc<dyn linewright_core::webhook::Receiver> {
+        Arc::new(linewright_github::webhook::GitHubWebhooks)
     }
 }
 

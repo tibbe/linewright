@@ -6,15 +6,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use linewright::fake_agy::scenario::{
+    CONVERSATION, ConversationTurn, Conversations, Scenario, Step,
+};
 use linewright_antigravity::Antigravity;
 use linewright_antigravity::Authentication;
 use linewright_antigravity::acp::Acp;
 use linewright_claude::ClaudeCode;
 use linewright_core::clock::Clock as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
-use linewright_core::fake_agy::scenario::{
-    CONVERSATION, ConversationTurn, Conversations, Scenario, Step,
-};
 use linewright_core::harness::{
     GhReach, Harness, HarnessKind, HarnessSettings, Harnesses, Purpose, Reported, Reporter,
     SessionError, SessionRef, SessionSpec,
@@ -22,16 +22,15 @@ use linewright_core::harness::{
 use linewright_core::redaction::Redaction;
 use linewright_core::runs::RunId;
 use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
-use linewright_core::task::Task;
-use linewright_core::testing::scores::*;
-use linewright_core::testing::trial_runs;
-use linewright_core::testing::{
-    FakeClock, LoggedTurn, REPO, config, edit_work, model, triage_output,
-};
+use linewright_core::testing::{FakeClock, LoggedTurn, REPO, model};
 use linewright_core::transcript::{self, Transcript, Verbosity, Written};
-use linewright_core::trial::scorer::{self, ScorerRecord};
 use linewright_core::usage_limit::UsageLimitWaits;
 use linewright_core::work_settings::{Effort, RepoSettings};
+use linewright_shell::task::Task;
+use linewright_shell::testing::scores::*;
+use linewright_shell::testing::trial_runs;
+use linewright_shell::testing::{config, edit_work, triage_output};
+use linewright_shell::trial::scorer::{self, ScorerRecord};
 use serde_json::{Value, json};
 
 use crate::programs::{fake_agy_running, fake_claude};
@@ -80,7 +79,7 @@ fn turning(dir: &Path, turn: Vec<Step>) -> Antigravity {
 fn answering(result: Value) -> Step {
     Step::Answer {
         result,
-        usage: linewright_core::fake_agy::scenario::answered_usage(),
+        usage: linewright::fake_agy::scenario::answered_usage(),
     }
 }
 

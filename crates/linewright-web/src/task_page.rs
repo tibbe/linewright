@@ -9,10 +9,10 @@ use axum::response::{IntoResponse, Response};
 use tracing::warn;
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions;
-use linewright_core::actions::{Action, TaskFactsScreen, TaskScreen};
-use linewright_core::api::Sources;
 use linewright_core::benchmarks::{CriteriaAnswer, TaskId};
+use linewright_shell::actions;
+use linewright_shell::actions::{Action, TaskFactsScreen, TaskScreen};
+use linewright_shell::api::Sources;
 
 use super::buttons::{ScreenButton, Verb};
 use super::caller::Reader;

@@ -5,7 +5,7 @@ use serde::Serialize;
 
 /// Records `value` at `path`, whole: a crash leaves the old record or the
 /// new one.
-pub(crate) fn save(path: &Path, value: &impl Serialize, what: &str) -> Result<()> {
+pub fn save(path: &Path, value: &impl Serialize, what: &str) -> Result<()> {
     let dir = path.parent().context("the record has a directory")?;
     std::fs::create_dir_all(dir).context("creating the work directory")?;
     let mut file =

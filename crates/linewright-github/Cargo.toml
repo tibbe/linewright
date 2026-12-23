@@ -24,6 +24,7 @@ chrono = { workspace = true }
 form_urlencoded = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
+hmac = { workspace = true }
 humantime = { workspace = true }
 linewright-core = { workspace = true }
 reqwest = { workspace = true }

@@ -4,11 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use linewright_core::access::people::People;
-use linewright_core::access::providers::fake::{
+use linewright_db::access::people::People;
+use linewright_shell::access::providers::fake::{
     FakeAccount, FakeGitHub, FakeGitHubAccount, FakeGoogle,
 };
-use linewright_core::access::providers::{
+use linewright_shell::access::providers::{
     ClientId, ClientSecret, GitHub, Google, Provider, Providers, SignUpDomains, SignUpOrgs,
 };
 
@@ -119,10 +119,10 @@ async fn signing_offering(offering: Offering, manager: Option<&str>) -> Signing 
         Offering::GitHubAlone => Providers::GitHub(github_settings),
     };
     let manager = manager.map(|name| {
-        linewright_core::access::people::ManagerName::parse(name, &providers)
+        linewright_core::access::people::ManagerName::parse(name, |p| providers.offer(p))
             .unwrap_or_else(|e| panic!("{name}: {e:?}"))
     });
-    let ui = linewright_core::config::Ui {
+    let ui = linewright_shell::config::Ui {
         providers,
         manager,
         ..ui()
@@ -856,11 +856,13 @@ async fn an_event_stream_says_its_reader_signed_out_and_ends() {
 async fn each_request_is_taken_as_the_persons_record_has_them_then() {
     let pages = Pages::of(a_ticket()).await;
     let viewer = pages.as_viewer().await;
-    let back_door = back_door(&work_dir(&pages.dir)).await;
+    let back_door = linewright_db::testing::BackDoor::open(&work_dir(&pages.dir))
+        .await
+        .unwrap();
     let set = |change: &'static str| {
         let back_door = back_door.clone();
         async move {
-            sqlx::query(change).execute(&back_door).await.unwrap();
+            back_door.execute(change).await.unwrap();
         }
     };
     let buttons = |html: &Html| {

@@ -13,7 +13,12 @@ use crate::clock::{Clock, Instant};
 
 use crate::domain::Timestamp;
 use crate::harness::HarnessKind;
-use crate::session::lock_set_whole;
+/// Locks `mutex`, recovering the inner value if a thread panicked while holding it.
+pub fn lock_set_whole<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 use crate::transcript;
 
 /// The waits for the harnesses' usage limits under way in one process,

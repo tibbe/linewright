@@ -29,7 +29,7 @@ path = "src/bin/serve-fake/main.rs"
 required-features = ["fake-claude"]
 
 [features]
-fake-claude = ["linewright-core/test-utils", "dep:rcgen", "dep:tokio-rustls", "dep:tracing"]
+fake-claude = ["linewright-core/test-utils", "linewright-db/test-utils", "linewright-shell/test-utils", "dep:rcgen", "dep:tokio-rustls"]
 
 [lints]
 workspace = true
@@ -37,19 +37,25 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+axum = { workspace = true }
 chrono = { workspace = true }
+clap = { workspace = true }
+hyper = { workspace = true }
 linewright-antigravity = { workspace = true }
 linewright-claude = { workspace = true }
 linewright-core = { workspace = true }
+linewright-db = { workspace = true }
 linewright-github = { workspace = true }
+linewright-shell = { workspace = true }
 linewright-web = { workspace = true }
 rcgen = { workspace = true, optional = true }
+rustix = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
-sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true, optional = true }
-tracing = { workspace = true, optional = true }
+tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
@@ -57,6 +63,8 @@ tracing-subscriber = { workspace = true }
 # https://github.com/rust-lang/cargo/issues/4356
 linewright = { path = ".", features = ["fake-claude"] }
 linewright-core = { workspace = true, features = ["test-utils"] }
+linewright-db = { workspace = true, features = ["test-utils"] }
+linewright-shell = { workspace = true, features = ["test-utils"] }
 axum = { workspace = true }
 globset = { workspace = true }
 http-body-util = { workspace = true }

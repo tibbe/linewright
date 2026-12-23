@@ -3,7 +3,6 @@
 
 use std::net::IpAddr;
 
-use axum::http::{HeaderMap, header};
 use url::{Host, Url};
 
 /// A `Host` header's name: without the brackets of an IPv6 address, the
@@ -12,15 +11,6 @@ use url::{Host, Url};
 pub struct HostName(String);
 
 impl HostName {
-    /// The name in `headers`' `Host`, `None` when it is missing or
-    /// unreadable.
-    pub fn of(headers: &HeaderMap) -> Option<HostName> {
-        headers
-            .get(header::HOST)
-            .and_then(|host| host.to_str().ok())
-            .and_then(HostName::parse)
-    }
-
     /// The name in the `Host` header value `host`.
     pub fn parse(host: &str) -> Option<HostName> {
         let name = match host.strip_prefix('[') {

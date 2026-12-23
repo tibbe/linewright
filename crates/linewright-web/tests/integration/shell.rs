@@ -452,7 +452,7 @@ async fn cancel_goes_from_the_screens_buttons_through_the_stream_once_the_benchm
     }
     assert_eq!(select(&html, "dialog#cancel-benchmark-run").len(), 1);
 
-    linewright_core::benchmarks::BenchmarkRuns::new(pages.sources.runs.database().clone())
+    linewright_db::benchmarks::BenchmarkRuns::new(pages.sources.runs.database().clone())
         .cancel(
             "1".parse().unwrap(),
             "2026-11-17T14:00:00Z".parse().unwrap(),
@@ -614,11 +614,10 @@ async fn a_run_that_goes_away_while_its_page_is_open_becomes_no_such_thing() {
         "Run 1 · Linewright"
     );
 
-    let pool = back_door(&pages.path("")).await;
-    sqlx::query("DELETE FROM runs WHERE id = 1")
-        .execute(&pool)
+    let db = linewright_db::testing::BackDoor::open(&pages.path(""))
         .await
         .unwrap();
+    db.execute("DELETE FROM runs WHERE id = 1").await.unwrap();
 
     let gone = loop {
         let event = events.recv().await.unwrap();

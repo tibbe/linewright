@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use tracing::warn;
 
 use linewright_core::access::{LevelMarker, Permit};
-use linewright_core::actions::Action;
+use linewright_shell::actions::Action;
 
 use super::caller::{Asking, NotPermitted};
 use super::html;

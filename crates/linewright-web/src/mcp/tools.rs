@@ -19,9 +19,9 @@ use serde::de::DeserializeOwned;
 
 use linewright_core::access::people::ManagerName;
 use linewright_core::access::{Caller, LevelMarker, NeedsLevel, Permit};
-use linewright_core::actions::Action;
-use linewright_core::api::Sources;
 use linewright_core::phrase::Phrase;
+use linewright_shell::actions::Action;
+use linewright_shell::api::Sources;
 
 /// What a tool acts on.
 pub(super) struct Context<'a> {
@@ -276,7 +276,7 @@ pub(super) async fn call(
 fn id<T>(
     given: i64,
     parse: impl FnOnce(&str) -> Result<T, String>,
-    missing: impl FnOnce(String) -> linewright_core::actions::Missing,
+    missing: impl FnOnce(String) -> linewright_shell::actions::Missing,
 ) -> Result<T, String> {
     let given = given.to_string();
     parse(&given).map_err(|_| missing(given).to_string())
@@ -286,7 +286,7 @@ fn id<T>(
 /// required argument that holds no name.
 fn name(argument: &str, given: &str) -> Result<linewright_core::name::Name, String> {
     linewright_core::name::Name::parse(given)
-        .map_err(|_| refused(argument, linewright_core::actions::REQUIRED))
+        .map_err(|_| refused(argument, linewright_shell::actions::REQUIRED))
 }
 
 /// The refusal of the argument `argument` for `reason`.

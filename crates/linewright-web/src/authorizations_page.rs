@@ -8,11 +8,11 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use linewright_core::access::oauth::store::{AuthorizationListed, EndRefusal};
 use linewright_core::access::oauth::{AuthorizationId, client_name};
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions::{self, Action, Missing};
-use linewright_core::api::Sources;
+use linewright_db::access::oauth::store::{AuthorizationListed, EndRefusal};
+use linewright_shell::actions::{self, Action, Missing};
+use linewright_shell::api::Sources;
 
 use super::buttons::Verb;
 use super::caller::{Asking, Reader, Watch};

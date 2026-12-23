@@ -14,15 +14,15 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use tracing::{error, info};
 
-use linewright_core::access::oauth::clients::{Clients, Found};
-use linewright_core::access::oauth::store::{Asked, AuthorizationRequests, SignedIn, Tokens};
 use linewright_core::access::oauth::{
     AUTHORIZE_PATH, AuthorizeError, AuthorizeRequest, CannotSendBack, OAuthError, RedirectUri,
     RegistrationRequest, SentBack, Server, TokenForm, TokenRequest, check_authorize, client_name,
     registration,
 };
 use linewright_core::access::people::Person;
-use linewright_core::api::Sources;
+use linewright_db::access::oauth::store::{Asked, AuthorizationRequests, SignedIn, Tokens};
+use linewright_shell::access::oauth::clients::{Clients, Found};
+use linewright_shell::api::Sources;
 
 use super::caller::CrossSite;
 use super::card_page::CardPage;

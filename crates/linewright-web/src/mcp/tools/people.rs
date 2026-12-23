@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use linewright_core::access::people::{ChangeRefusal, Person, PersonId, State};
 use linewright_core::access::{Level, Manage, Permit, Read, Role};
-use linewright_core::actions::{self, Action, Missing, PersonListed};
 use linewright_core::domain::Timestamp;
+use linewright_shell::actions::{self, Action, Missing, PersonListed};
 
 use super::{Context, Tool, id};
 use crate::mcp::page::{Page, Paging};

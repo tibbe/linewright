@@ -695,14 +695,14 @@ pub struct BoardItems {
 /// An item as the board last read it, `stale` where it changed in the store
 /// since, or its last read failed.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ReadItem {
-    pub(crate) seen: ItemSeen,
-    pub(crate) stale: bool,
+pub struct ReadItem {
+    pub seen: ItemSeen,
+    pub stale: bool,
 }
 
 impl BoardItems {
     /// The board's items as kept, each under its own number.
-    pub(crate) fn kept(items: impl IntoIterator<Item = ReadItem>) -> BoardItems {
+    pub fn kept(items: impl IntoIterator<Item = ReadItem>) -> BoardItems {
         BoardItems {
             items: items
                 .into_iter()
@@ -755,7 +755,7 @@ impl BoardItems {
     }
 
     /// Each item the board read, ascending, with whether it is stale.
-    pub(crate) fn read_items(&self) -> &BTreeMap<Number, ReadItem> {
+    pub fn read_items(&self) -> &BTreeMap<Number, ReadItem> {
         &self.items
     }
 

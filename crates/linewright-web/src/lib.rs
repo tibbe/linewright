@@ -67,10 +67,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use linewright_core::access::oauth;
-use linewright_core::api::{Sources, Unanswered};
 use linewright_core::benchmarks::{BenchmarkId, BenchmarkRunId, TaskId};
-use linewright_core::config::Ui;
-use linewright_core::host::{HostName, PublicUrl};
+use linewright_core::host::PublicUrl;
+use linewright_shell::api::{Sources, Unanswered};
+use linewright_shell::config::Ui;
 
 /// The web UI: its pages, their event streams and their assets, answering
 /// only the requests whose `Host` is `ui`'s public URL's host, and signing
@@ -253,7 +253,7 @@ async fn misdirected(
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    let reason = match HostName::of(headers) {
+    let reason = match linewright_shell::host_name_of(headers) {
         Some(host) if public_url.answers(&host) => return next.run(request).await,
         Some(_) => "its Host is not the host of `public-url`",
         None if headers.contains_key(header::HOST) => "its Host cannot be read",
@@ -710,5 +710,5 @@ where
             }
         },
     );
-    linewright_core::event_stream::respond(clock, events)
+    linewright_shell::event_stream::respond(clock, events)
 }

@@ -29,6 +29,7 @@ mod head_checks;
 pub mod rate_limit;
 #[cfg(test)]
 mod skipping;
+pub mod webhook;
 use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks, JobId};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{

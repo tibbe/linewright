@@ -2,7 +2,7 @@
 //! icon set: Google's "G", from `assets/google-g.svg`, and GitHub's mark from
 //! Octicons, vendored beside this file. Their notices are beside this file too.
 
-use linewright_core::access::providers::Provider;
+use linewright_shell::access::providers::Provider;
 
 use super::html::Html;
 use super::icons::{DrawnSize, Fill, IconSize, Marker, Read, drawn_svg};

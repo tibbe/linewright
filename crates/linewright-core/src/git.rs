@@ -541,7 +541,7 @@ pub enum Merged {
 /// The tree that merges `theirs` into `ours` as of `base`, or of their merge
 /// base when there is none
 /// (<https://git-scm.com/docs/git-merge-tree>).
-pub(crate) async fn merge_tree(
+pub async fn merge_tree(
     dir: &Path,
     base: Option<&str>,
     ours: &str,

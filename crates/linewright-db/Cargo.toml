@@ -1,0 +1,39 @@
+[package]
+name = "linewright-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+test-utils = ["linewright-core/test-utils"]
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
+hex = { workspace = true }
+linewright-core = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde-saphyr = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+linewright-core = { workspace = true, features = ["test-utils"] }
+linewright-db = { path = ".", features = ["test-utils"] }
+tempfile = { workspace = true }
+test-log = { workspace = true }

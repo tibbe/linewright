@@ -17,12 +17,7 @@ use serde::Deserialize;
 use tracing::error;
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions;
-use linewright_core::actions::{Action, RunHeading, RunOutline, StageOutcome, StageScreen};
-use linewright_core::api::{EventId, FailedRunAct, Sources};
 use linewright_core::domain::Timestamp;
-use linewright_core::factory::NotDone;
-use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
 use linewright_core::runs::{Output, Ran, RunId, Visit};
 use linewright_core::transcript::said::{self, Accounted, Head, Said, Span, Written};
@@ -31,6 +26,11 @@ use linewright_core::transcript::{
     Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session, SessionRecord,
     StartedFrom, Thought, Upto, WaitPlace, WaitsShown, What, Working, whole_seconds,
 };
+use linewright_shell::actions;
+use linewright_shell::actions::{Action, RunHeading, RunOutline, StageOutcome, StageScreen};
+use linewright_shell::api::{EventId, FailedRunAct, Sources};
+use linewright_shell::factory::NotDone;
+use linewright_shell::logs::{KeptRuns, LogsError, RunRecords, Which};
 
 use super::buttons::{ScreenButton, Verb};
 use super::caller::Asking;
@@ -1968,7 +1968,7 @@ pub(super) async fn transcript_events(
         let events = stream.next().await?.into_iter().map(Ok::<_, Infallible>);
         Some((futures_util::stream::iter(events), stream))
     });
-    linewright_core::event_stream::respond(clock, futures_util::StreamExt::flatten(events))
+    linewright_shell::event_stream::respond(clock, futures_util::StreamExt::flatten(events))
 }
 
 struct RunStream {

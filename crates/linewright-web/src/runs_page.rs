@@ -11,12 +11,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions;
-use linewright_core::api::Sources;
 use linewright_core::config::{self, Since};
 use linewright_core::domain::{Number, Timestamp};
 use linewright_core::pipeline::StageName;
 use linewright_core::runs;
+use linewright_shell::actions;
+use linewright_shell::api::Sources;
 
 use super::caller::Reader;
 use super::names::Naming;
@@ -185,7 +185,7 @@ async fn listed(
             (StatusCode::OK, runs)
         }
         Err(e) => {
-            let (status, error) = unanswered(runs::ListError::Other(e));
+            let (status, error) = unanswered(linewright_db::runs::ListError::Other(e));
             (status, RunsShown::Unlisted(error))
         }
     }

@@ -136,7 +136,7 @@ impl Fingerprint {
 
     /// The fingerprint whose hash, as [`Fingerprint::as_str`] gave it, was
     /// kept.
-    pub(super) fn kept(hash: String) -> Fingerprint {
+    pub fn kept(hash: String) -> Fingerprint {
         Fingerprint(hash)
     }
 

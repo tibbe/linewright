@@ -400,8 +400,7 @@ async fn with_a_finished_lane(require_label: Option<&str>) -> Pages {
     let runs = &pages.sources.runs;
     for number in [invoices, bill] {
         let run =
-            linewright_core::testing::runs::begun(runs, Some(number.0), "2026-10-01T11:00:00Z")
-                .await;
+            linewright_db::testing::runs::begun(runs, Some(number.0), "2026-10-01T11:00:00Z").await;
         runs.done(run, at("2026-10-01T11:10:00Z")).await.unwrap();
     }
     publish_items(&pages, &[invoices, bill], require_label, vec![], vec![]).await;
@@ -774,13 +773,13 @@ pub(super) async fn with_a_pull_request() -> Pages {
         pages
             .store
             .open_linewrights_pull("bill-by-mail", "Bill by mail", "Closes #2\n\nCloses #1");
-    let run = linewright_core::testing::runs::begun(
+    let run = linewright_db::testing::runs::begun(
         &pages.sources.runs,
         Some(pull.0),
         "2026-10-01T11:50:00Z",
     )
     .await;
-    linewright_core::testing::runs::come_to(
+    linewright_db::testing::runs::come_to(
         &pages.sources.runs,
         run,
         "review",

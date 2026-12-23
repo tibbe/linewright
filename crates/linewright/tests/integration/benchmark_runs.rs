@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use linewright_core::testing::*;
+use linewright_db::testing::*;
+use linewright_shell::testing::{Log, *};
 use serde_json::json;
 
 use crate::fake_serve::FakeServe;
@@ -264,12 +266,11 @@ async fn a_benchmark_run_keeps_its_tasks_as_they_were_at_its_launch_but_their_na
     std::fs::write(repo.join("tasks/1/criteria.md"), "Hides them.\n").unwrap();
     let removed = serve.lw(&["benchmark", "remove-task", "1", "2"]).await;
     assert_eq!(removed.code, Some(0), "{}", removed.stderr);
-    let pool = back_door(&repo).await;
-    sqlx::query("UPDATE tasks SET name = 'stacks' WHERE id = 1")
-        .execute(&pool)
+    let db = linewright_db::testing::BackDoor::open(&repo).await.unwrap();
+    db.execute("UPDATE tasks SET name = 'stacks' WHERE id = 1")
         .await
         .unwrap();
-    pool.close().await;
+    db.close().await;
 
     let kept = repo.join("benchmark-runs/1/.kept/tasks");
     assert_eq!(names_in(&kept), ["1", "2"]);
@@ -834,7 +835,7 @@ async fn serve_logs_each_change_a_command_asks_for_as_the_operators_done_or_refu
         .into_iter()
         .filter(|line| line.contains(r#" identity="operator" "#))
         .filter_map(|line| {
-            let (_, said) = line.split_once("linewright_core::actions: ")?;
+            let (_, said) = line.split_once("linewright_shell::actions: ")?;
             let (action, ended) = said.split_once(": ")?;
             let ended = ended.split_whitespace().next()?;
             Some(format!("{action}: {ended}"))

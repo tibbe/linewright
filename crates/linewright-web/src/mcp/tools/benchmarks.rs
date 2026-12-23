@@ -9,10 +9,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Act, Permit, Read};
-use linewright_core::actions::{
-    self, AS_IS_KEEPS_ITS_NAME, Action, CreateError, Missing, REQUIRED, another_named, no_tasks,
-    task_taken,
-};
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, ConfigurationId,
     EditTaskError, LaunchRefusal, MakeError, RemoveError, RenameConfigurationError, RenameError,
@@ -24,6 +20,10 @@ use linewright_core::pipeline::StageName;
 use linewright_core::runs::RunId;
 use linewright_core::task::{BenchmarkChoice, Criteria, Target};
 use linewright_core::work_settings::Effort;
+use linewright_shell::actions::{
+    self, AS_IS_KEEPS_ITS_NAME, Action, CreateError, Missing, REQUIRED, another_named, no_tasks,
+    task_taken,
+};
 
 use super::{Context, Tool, id, name, refused};
 use crate::launch::{GivenConfiguration, given_launch};

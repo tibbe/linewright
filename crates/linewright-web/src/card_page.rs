@@ -1,8 +1,8 @@
 //! A page of one card in its middle, outside the shell, drawn by
 //! `card_page.html`.
 
-use linewright_core::api::Sources;
 use linewright_core::domain::Repo;
+use linewright_shell::api::Sources;
 
 use super::HASHED;
 

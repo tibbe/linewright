@@ -72,7 +72,18 @@ pub fn followup_file(n: usize) -> String {
 pub const MAINTENANCE_OUTPUT: &str = "setup.log";
 
 /// How a maintenance command ended.
-pub use crate::bash_command::Status as MaintenanceStatus;
+/// How a maintenance command ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MaintenanceStatus {
+    /// It exited with this status.
+    Exited(i32),
+    /// A signal ended it, this one.
+    Signalled(i32),
+    /// Its deadline passed while it ran.
+    TimedOut,
+    Cancelled,
+}
 
 impl MaintenanceStatus {
     /// Whether the command failed: a cancelled one did not.
@@ -83,7 +94,7 @@ impl MaintenanceStatus {
         )
     }
 
-    pub(crate) fn account(self) -> String {
+    pub fn account(self) -> String {
         match self {
             MaintenanceStatus::Exited(code) => format!("exit {code}"),
             MaintenanceStatus::Signalled(signal) => format!("signal {signal}"),
@@ -2052,7 +2063,7 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    pub(crate) fn new(started_at: Option<Timestamp>) -> Clock {
+    pub fn new(started_at: Option<Timestamp>) -> Clock {
         Clock {
             started_at,
             last: started_at,

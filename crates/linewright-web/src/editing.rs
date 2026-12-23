@@ -12,15 +12,15 @@ use serde::de::DeserializeOwned;
 use tracing::warn;
 
 use linewright_core::access::{Act, LevelMarker, Permit};
-use linewright_core::actions::{
-    self, AS_IS_KEEPS_ITS_NAME, Action, BenchmarkRunScreen, another_named, task_taken,
-};
-use linewright_core::api::Sources;
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, ConfigurationId, CriteriaAnswer,
     EditTaskError, RenameConfigurationError, RenameError, TaskAnswer, TaskChange, TaskId,
 };
 use linewright_core::name::Name;
+use linewright_shell::actions::{
+    self, AS_IS_KEEPS_ITS_NAME, Action, BenchmarkRunScreen, another_named, task_taken,
+};
+use linewright_shell::api::Sources;
 
 use super::buttons::{ScreenButton, Verb};
 use super::caller::Asking;

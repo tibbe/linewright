@@ -7,16 +7,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions::{
-    self, Action, BoardScreen, DashboardScreen, EntryScreen, ItemScreen, Missing, RunHeading,
-    ServerScreen, SessionScreen,
-};
-use linewright_core::api::Unexplained;
 use linewright_core::config;
 use linewright_core::dashboard::Window;
 use linewright_core::domain::{Number, Timestamp};
 use linewright_core::runs::{self, Run, RunId};
 use linewright_core::transcript::lines::Verbosity;
+use linewright_shell::actions::{
+    self, Action, BoardScreen, DashboardScreen, EntryScreen, ItemScreen, Missing, RunHeading,
+    ServerScreen, SessionScreen,
+};
+use linewright_shell::api::Unexplained;
 
 use super::{Context, Tool, refused};
 use crate::mcp::page::{Earlier, Latest, Paging, missing};

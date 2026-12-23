@@ -12,16 +12,16 @@ use axum::extract::Path;
 use axum::http::{StatusCode, Uri};
 use serde::Serialize;
 
-use linewright_core::actions::{self, Action, another_named, no_tasks};
-use linewright_core::api::Sources;
 use linewright_core::benchmarks::{Benchmark, LaunchRefusal, as_is_name};
 use linewright_core::config;
 use linewright_core::name::Name;
 use linewright_core::pipeline::PIPELINE_FILE;
 use linewright_core::repo_files::FileError;
 use linewright_core::settings_file;
-use linewright_core::trial::Configuration;
 use linewright_core::work_settings::{Effort, Model, Partial};
+use linewright_shell::actions::{self, Action, another_named, no_tasks};
+use linewright_shell::api::Sources;
+use linewright_shell::trial::Configuration;
 
 use super::benchmark_page::{InBenchmark, benchmark_for_making};
 use super::caller::{Asking, Reader};

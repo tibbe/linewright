@@ -30,10 +30,12 @@ use axum::Router;
 use axum::body::Body;
 use http_body_util::BodyExt as _;
 use linewright_core::access::Role;
-use linewright_core::api::Sources;
 use linewright_core::clock::Clock;
 use linewright_core::testing::*;
-use linewright_core::webhook::{Listener, Pending};
+use linewright_db::testing::*;
+use linewright_shell::api::Sources;
+use linewright_shell::testing::{Log, *};
+use linewright_shell::webhook::{Listener, Pending};
 use scraper::{ElementRef, Html, Selector};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
@@ -48,7 +50,7 @@ struct Web {
     listener: Listener,
     router: Router,
     stopping: CancellationToken,
-    store: std::sync::Arc<linewright_core::store::local::LocalStore>,
+    store: std::sync::Arc<linewright_shell::store::local::LocalStore>,
     _dir: tempfile::TempDir,
 }
 
@@ -58,13 +60,36 @@ fn work_dir(dir: &tempfile::TempDir) -> std::path::PathBuf {
     dir.path().join("work").join(REPO)
 }
 
+/// Accepts deliveries carrying a signature header and refuses unsigned ones,
+/// so web UI tests can exercise delivery counters without `linewright-github`.
+struct FakeReceiver;
+
+impl linewright_core::webhook::Receiver for FakeReceiver {
+    fn receive(
+        &self,
+        _secret: &linewright_core::webhook::Secret,
+        headers: linewright_core::webhook::Headers<'_>,
+        _body: &[u8],
+    ) -> Result<linewright_core::webhook::Delivery, linewright_core::webhook::Refusal> {
+        if headers.signature.is_some() {
+            Ok(linewright_core::webhook::Delivery::Ignored)
+        } else {
+            Err(linewright_core::webhook::Refusal::NoSignature)
+        }
+    }
+}
+
+fn fake_receiver() -> std::sync::Arc<dyn linewright_core::webhook::Receiver> {
+    std::sync::Arc::new(FakeReceiver)
+}
+
 /// What `serve` answers from, over `served` and `polling`, with webhooks
 /// off, and the runs of the database of the work directory, which it makes.
 async fn sources(
     dir: &tempfile::TempDir,
     clock: &std::sync::Arc<FakeClock>,
     since: linewright_core::domain::Timestamp,
-    served: tokio::sync::watch::Receiver<Option<linewright_core::api::Served>>,
+    served: tokio::sync::watch::Receiver<Option<linewright_shell::api::Served>>,
     polling: tokio::sync::watch::Receiver<Option<linewright_core::status::Polling>>,
 ) -> Sources {
     let runs = runs_in(&work_dir(dir)).await;
@@ -85,9 +110,9 @@ async fn sources(
         },
         runs,
         ends: linewright_core::ending::Ends::new(),
-        environment: linewright_core::api::EnvironmentLink::default(),
-        benchmark_runs: linewright_core::api::BenchmarkRunsLink::default(),
-        failed_runs: linewright_core::api::FailedRunsLink::default(),
+        environment: linewright_shell::api::EnvironmentLink::default(),
+        benchmark_runs: linewright_shell::api::BenchmarkRunsLink::default(),
+        failed_runs: linewright_shell::api::FailedRunsLink::default(),
         exiting: linewright_core::winding_up::WindingUp::new(std::sync::Arc::new(FakeClock::new()))
             .exiting(),
     }
@@ -106,9 +131,14 @@ impl Web {
         } = world;
         let since = clock.now();
         let pending = Pending::default();
-        let listener = Listener::bind(&webhooks("127.0.0.1:0"), pending.clone(), clock.clone())
-            .await
-            .unwrap();
+        let listener = Listener::bind(
+            &webhooks("127.0.0.1:0"),
+            fake_receiver(),
+            pending.clone(),
+            clock.clone(),
+        )
+        .await
+        .unwrap();
         let serving = Serving::start(factory, poll_interval, pending);
         let stopping = CancellationToken::new();
         let sources = Sources {
@@ -180,10 +210,10 @@ struct Pages {
     /// A manager's browser.
     cookie: String,
     sources: Sources,
-    served: tokio::sync::watch::Sender<Option<linewright_core::api::Served>>,
+    served: tokio::sync::watch::Sender<Option<linewright_shell::api::Served>>,
     /// Set by [`Pages::with_deliveries`].
     listener: Option<Listener>,
-    store: std::sync::Arc<linewright_core::store::local::LocalStore>,
+    store: std::sync::Arc<linewright_shell::store::local::LocalStore>,
     stopping: CancellationToken,
     dir: tempfile::TempDir,
 }
@@ -264,10 +294,14 @@ impl Pages {
             .await,
         );
         let listener = if deliveries {
-            let listener =
-                Listener::bind(&webhooks("127.0.0.1:0"), Pending::default(), clock.clone())
-                    .await
-                    .unwrap();
+            let listener = Listener::bind(
+                &webhooks("127.0.0.1:0"),
+                fake_receiver(),
+                Pending::default(),
+                clock.clone(),
+            )
+            .await
+            .unwrap();
             Some(listener)
         } else {
             None
@@ -276,7 +310,7 @@ impl Pages {
             next: view.polls.next,
             failed: None,
         };
-        let served = Some(linewright_core::api::Served::new(
+        let served = Some(linewright_shell::api::Served::new(
             view,
             store.clone(),
             linewright_core::redaction::Redaction::default(),
@@ -335,7 +369,7 @@ impl Pages {
             .borrow()
             .as_ref()
             .and_then(|served| served.files().cloned());
-        let served = linewright_core::api::Served::new(
+        let served = linewright_shell::api::Served::new(
             view,
             self.store.clone(),
             linewright_core::redaction::Redaction::default(),
@@ -383,8 +417,8 @@ impl Pages {
     }
 
     /// The web UI listening on a port of its own, at [`public_url`].
-    async fn listen(&self) -> linewright_core::serving::UiListener {
-        linewright_core::serving::UiListener::bind(
+    async fn listen(&self) -> linewright_shell::serving::UiListener {
+        linewright_shell::serving::UiListener::bind(
             &ui_on("127.0.0.1:0"),
             self.sources.clone(),
             linewright_web::router,
@@ -395,7 +429,7 @@ impl Pages {
 
     /// The pages' router, at the public URL `url`.
     fn at(&self, url: &str) -> Router {
-        let ui = linewright_core::config::Ui {
+        let ui = linewright_shell::config::Ui {
             public_url: linewright_core::host::PublicUrl::parse(url).unwrap(),
             ..ui()
         };
@@ -406,9 +440,10 @@ impl Pages {
     /// from the manager's browser.
     fn with_manager(&self, manager: &str) -> Asked {
         let ui = ui();
-        let manager = linewright_core::access::people::ManagerName::parse(manager, &ui.providers)
-            .unwrap_or_else(|e| panic!("{manager}: {e:?}"));
-        let ui = linewright_core::config::Ui {
+        let manager =
+            linewright_core::access::people::ManagerName::parse(manager, |p| ui.providers.offer(p))
+                .unwrap_or_else(|e| panic!("{manager}: {e:?}"));
+        let ui = linewright_shell::config::Ui {
             manager: Some(manager),
             ..ui
         };
@@ -426,12 +461,12 @@ impl Pages {
         &self,
         answer: impl Fn(
             linewright_core::runs::RunId,
-            linewright_core::api::FailedRunAct,
-        ) -> Result<(), linewright_core::factory::NotDone>
+            linewright_shell::api::FailedRunAct,
+        ) -> Result<(), linewright_shell::factory::NotDone>
         + Send
         + 'static,
     ) -> Asked {
-        let (publish, links) = linewright_core::api::Publish::new();
+        let (publish, links) = linewright_shell::api::Publish::new();
         tokio::spawn(async move {
             let mut asked = publish.failed_runs.asked.lock().await;
             while let Some(request) = asked.recv().await {
@@ -463,7 +498,7 @@ impl Pages {
         if let Some(fields) = input.as_object_mut() {
             fields
                 .entry("event")
-                .or_insert_with(linewright_core::testing::labeled_event);
+                .or_insert_with(linewright_db::testing::labeled_event);
         }
         keep_input(&work_dir(&self.dir), id, &input).await;
         keep_stage_input(&work_dir(&self.dir), id, 1, &input).await;
@@ -1535,8 +1570,8 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     let runs = &pages.sources.runs;
     let now = pages.clock.now();
     let start = "2026-10-01T11:00:00Z";
-    let design = linewright_core::testing::runs::begun(runs, Some(1), start).await;
-    let visit = linewright_core::testing::runs::come_to(runs, design, "design", at(start))
+    let design = linewright_db::testing::runs::begun(runs, Some(1), start).await;
+    let visit = linewright_db::testing::runs::come_to(runs, design, "design", at(start))
         .await
         .unwrap();
     runs.stage_ended(
@@ -1550,16 +1585,11 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     .await
     .unwrap();
     runs.done(design, at("2026-10-01T11:10:00Z")).await.unwrap();
-    let implement = linewright_core::testing::runs::begun(runs, Some(2), start).await;
-    linewright_core::testing::runs::come_to(
-        runs,
-        implement,
-        "implement",
-        at("2026-10-01T11:48:00Z"),
-    )
-    .await
-    .unwrap();
-    let failing = linewright_core::testing::runs::begun(runs, Some(3), start).await;
+    let implement = linewright_db::testing::runs::begun(runs, Some(2), start).await;
+    linewright_db::testing::runs::come_to(runs, implement, "implement", at("2026-10-01T11:48:00Z"))
+        .await
+        .unwrap();
+    let failing = linewright_db::testing::runs::begun(runs, Some(3), start).await;
     runs.fail(
         failing,
         &"it timed out after 30m",
@@ -1567,7 +1597,7 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     )
     .await
     .unwrap();
-    let exporting = linewright_core::testing::runs::begun(runs, Some(4), start).await;
+    let exporting = linewright_db::testing::runs::begun(runs, Some(4), start).await;
     runs.done(exporting, now).await.unwrap();
     let mut items = std::collections::BTreeMap::new();
     for number in [invoices, bill, send, export] {

@@ -26,11 +26,11 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use tracing::{error, info};
 
 use linewright_core::access::Caller;
-use linewright_core::access::oauth::store::AccessTokens;
 use linewright_core::access::oauth::{self, MCP_PATH};
 use linewright_core::access::people::ManagerName;
-use linewright_core::api::Sources;
 use linewright_core::host::PublicUrl;
+use linewright_db::access::oauth::store::AccessTokens;
+use linewright_shell::api::Sources;
 
 /// The versions of the protocol it serves.
 const PROTOCOL_VERSIONS: [ProtocolVersion; 2] =

@@ -112,12 +112,12 @@ impl Money {
     const MICROS_PER_CENT: u64 = 10_000;
 
     /// The amount of `micros` micro-dollars.
-    pub(crate) fn from_micros(micros: u64) -> Money {
+    pub fn from_micros(micros: u64) -> Money {
         Money(micros)
     }
 
     /// The amount in micro-dollars.
-    pub(crate) fn micros(self) -> u64 {
+    pub fn micros(self) -> u64 {
         self.0
     }
 }

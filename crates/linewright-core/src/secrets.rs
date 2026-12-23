@@ -6,14 +6,14 @@ use std::ffi::OsString;
 
 use aho_corasick::AhoCorasick;
 
-use crate::access::providers;
 use crate::git::Addition;
 use crate::harness::Programs;
 use crate::redaction::Redaction;
 use crate::session_env;
 use crate::store::{SESSION_TOKEN_VARIABLE, TOKEN_VARIABLES};
-use crate::variable_names::VariableNames;
-use crate::webhook;
+use crate::variable_names::{
+    GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE, VariableNames, WEBHOOK_SECRET_VARIABLE,
+};
 
 pub const SETTING: &str = "secrets";
 
@@ -23,9 +23,9 @@ pub const OWN_CREDENTIAL_VARIABLES: [&str; 6] = [
     TOKEN_VARIABLES[0],
     TOKEN_VARIABLES[1],
     SESSION_TOKEN_VARIABLE,
-    webhook::SECRET_VARIABLE,
-    providers::GOOGLE_SECRET_VARIABLE,
-    providers::GITHUB_SECRET_VARIABLE,
+    WEBHOOK_SECRET_VARIABLE,
+    GOOGLE_SECRET_VARIABLE,
+    GITHUB_SECRET_VARIABLE,
 ];
 
 /// Whether `name` is one of the variables Linewright reads a credential

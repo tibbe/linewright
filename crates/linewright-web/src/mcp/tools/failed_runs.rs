@@ -4,9 +4,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use linewright_core::access::{Act, Permit, Read};
-use linewright_core::actions::{self, Action, Missing, RunHeading};
-use linewright_core::api::FailedRunAct;
 use linewright_core::runs::RunId;
+use linewright_shell::actions::{self, Action, Missing, RunHeading};
+use linewright_shell::api::FailedRunAct;
 
 use super::{Context, Tool};
 

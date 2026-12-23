@@ -1,10 +1,6 @@
 //! What the Dashboard shows: the token cost of every session Linewright
 //! ran, by stage, over a window of UTC days.
 
-mod records;
-
-pub use records::cost_records;
-
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;

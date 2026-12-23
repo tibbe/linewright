@@ -38,18 +38,18 @@ pub(super) async fn with_a_task() -> Pages {
 /// leaves it: its row in the removed tasks, and its directory gone.
 async fn removed(pages: &Pages, id: i64) {
     let work_dir = pages.path("");
-    let pool = back_door(&work_dir).await;
+    let db = linewright_db::testing::BackDoor::open(&work_dir)
+        .await
+        .unwrap();
     for statement in [
         "INSERT INTO removed_tasks (id, benchmark, name) SELECT id, benchmark, name FROM tasks WHERE id = ?",
         "DELETE FROM tasks WHERE id = ?",
     ] {
-        sqlx::query(statement)
-            .bind(id)
-            .execute(&pool)
+        db.execute_i64(statement, id)
             .await
             .unwrap_or_else(|e| panic!("removing the task {id}: {e}"));
     }
-    pool.close().await;
+    db.close().await;
     std::fs::remove_dir_all(work_dir.join("tasks").join(id.to_string()))
         .unwrap_or_else(|e| panic!("removing the task {id}'s directory: {e}"));
 }
