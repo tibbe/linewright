@@ -40,7 +40,10 @@ use crate::programs::{fake_agy_running, fake_claude};
 /// Linewright's token `linewright-token` and nothing to redact.
 fn harness_settings(program: &Path, clock: Arc<FakeClock>) -> HarnessSettings {
     HarnessSettings {
-        program: program.to_str().unwrap().into(),
+        program: linewright_core::harness::HarnessProgram {
+            harness: linewright_core::harness::HarnessKind::Antigravity,
+            name: program.to_str().unwrap().into(),
+        },
         bash: "/bin/bash".into(),
         github_token: "linewright-token".into(),
         redaction: Redaction::default(),
@@ -342,6 +345,35 @@ async fn a_copy_of_a_session_goes_on_in_a_fork_of_its_conversation_holding_every
 }
 
 #[test_log::test(tokio::test)]
+async fn a_copy_of_a_session_with_agy_missing_is_not_forked_saying_antigravity_is_not_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), "1.6.3");
+    let copy = two_turns_copied(&harness, dir.path(), 2).await;
+    let program = dir.path().join("agy");
+    std::fs::remove_file(&program).unwrap();
+
+    let error = harness
+        .resume(
+            &session(&dir.path().join("trial")),
+            &SessionRef::Record(copy),
+            "Implement #1.",
+        )
+        .await
+        .unwrap_err();
+
+    let SessionError::NotInstalled(missing) = error else {
+        panic!("expected the harness not installed, got {error:?}");
+    };
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "the harness antigravity is not installed: {} is not on `PATH`",
+            program.display()
+        )
+    );
+}
+
+#[test_log::test(tokio::test)]
 async fn a_copy_of_a_record_truncated_to_an_earlier_turn_forks_after_that_turn() {
     let dir = tempfile::tempdir().unwrap();
     let harness = conversing(dir.path(), "1.6.0");
@@ -550,6 +582,29 @@ async fn a_transcript_shows_each_call_by_its_tool_kind_and_a_sub_agents_work_und
     ] {
         assert!(shown.contains(line), "{line:?} in:\n{shown}");
     }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_with_agy_missing_runs_and_reports_nothing_saying_antigravity_is_not_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("agy");
+    let harness = antigravity(&program, Arc::new(FakeClock::new()));
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    let error = harness.start(&session).await.unwrap_err();
+
+    let SessionError::NotInstalled(missing) = error else {
+        panic!("expected the harness not installed, got {error:?}");
+    };
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "the harness antigravity is not installed: {} is not on `PATH`",
+            program.display()
+        )
+    );
+    assert!(reports.lock().unwrap().is_empty(), "no turn started");
 }
 
 #[test_log::test(tokio::test)]

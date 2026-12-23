@@ -997,6 +997,8 @@ pub enum UnexpectedEnd {
     HarnessError { kind: String },
     /// The harness stopped without a result.
     NoResult,
+    /// The harness's program is not on `serve`'s `PATH`, so it ran no turn.
+    NotInstalled(crate::harness::NotInstalled),
 }
 
 impl fmt::Display for UnexpectedEnd {
@@ -1013,6 +1015,7 @@ impl fmt::Display for UnexpectedEnd {
             }
             UnexpectedEnd::HarnessError { kind } => write!(f, "the harness ended it with `{kind}`"),
             UnexpectedEnd::NoResult => f.write_str("the harness stopped without a result"),
+            UnexpectedEnd::NotInstalled(missing) => missing.fmt(f),
         }
     }
 }

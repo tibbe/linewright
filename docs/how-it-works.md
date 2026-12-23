@@ -234,10 +234,11 @@ last good environment.
 ## When a run fails
 
 A run fails when it cannot go on: a session times out or ends without a usable
-result, a loop runs out of rounds, or an output
-fails. A failed output does not stop the outputs that do not depend on it: the
-run fails after Linewright has tried every output that it could make. Linewright
-then comments on the item and labels it `ready-for-human`.
+result, its harness's program is not on `serve`'s `PATH`, a loop runs out of
+rounds, or an output fails. A failed output does not stop the outputs that do
+not depend on it: the run fails after Linewright has tried every output that it
+could make. Linewright then comments on the item and labels it
+`ready-for-human`.
 
 A failed run is not lost. Linewright keeps its clone, with the work that was not
 pushed, its agents' sessions and the stages that it went through. Once someone

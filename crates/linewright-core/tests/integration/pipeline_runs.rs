@@ -14,7 +14,7 @@ use linewright_core::clock::Clock as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Login, Number};
-use linewright_core::harness::{Purpose, SessionError, SessionRef};
+use linewright_core::harness::{HarnessKind, NotInstalled, Purpose, SessionError, SessionRef};
 use linewright_core::runs::{AfterFailing, Outcome, Output, RunId, Runs, StageVisit};
 use linewright_core::store::events::OVERLAP;
 use linewright_core::store::local::Write;
@@ -1153,6 +1153,68 @@ async fn a_stage_that_failed_on_its_infrastructure_before_a_turn_ended_is_retrie
         "the session that failed and the retry's: {:?}",
         recorded.sessions
     );
+}
+
+/// The harness claude, its program `claude` not on `serve`'s `PATH`.
+fn claude_not_installed() -> SessionError {
+    SessionError::NotInstalled(NotInstalled {
+        harness: HarnessKind::Claude,
+        program: "claude".into(),
+    })
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stage_whose_harness_is_not_installed_fails_its_run_at_once_and_resumed_once_installed_starts_its_session()
+ {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let installed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    world.harness.on_stage("design", {
+        let installed = installed.clone();
+        move |_| {
+            if !installed.load(Ordering::SeqCst) {
+                return Err(claude_not_installed());
+            }
+            Ok(designed().into())
+        }
+    });
+    let issue = ask_for_work(&world);
+
+    world.poll().await;
+
+    assert_eq!(world.harness.turns().len(), 1, "one attempt, not retried");
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+    let reason = "the harness claude is not installed: claude is not on `PATH`";
+    assert_eq!(recorded.state.reason(), Some(reason));
+    let issue_now = world.issue(issue);
+    assert_eq!(
+        last_comment(&issue_now),
+        format!("The run failed: {reason}."),
+        "with no log tail"
+    );
+    assert!(labels(&issue_now).contains(&"ready-for-human"));
+
+    installed.store(true, Ordering::SeqCst);
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns
+            .iter()
+            .map(|t| (t.purpose.clone(), t.from.is_some()))
+            .collect::<Vec<_>>(),
+        [
+            (Purpose::Stage("design".into()), false),
+            (Purpose::Stage("design".into()), false),
+            (Purpose::Stage("implement".into()), true)
+        ],
+        "the resumed stage starts its session as it would have started"
+    );
+    let resumed = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(resumed.outcome(), Outcome::Done);
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]

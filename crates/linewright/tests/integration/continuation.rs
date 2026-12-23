@@ -182,7 +182,10 @@ fn claude_code(programs: &Path, config: &Path, clock: Arc<FakeClock>) -> Harness
         },
     );
     let claude: Arc<dyn Harness> = Arc::new(ClaudeCode(HarnessSettings {
-        program: program.to_str().unwrap().into(),
+        program: linewright_core::harness::HarnessProgram {
+            harness: linewright_core::harness::HarnessKind::Claude,
+            name: program.to_str().unwrap().into(),
+        },
         bash: "/bin/bash".into(),
         github_token: "linewright-token".into(),
         redaction: Redaction::default(),

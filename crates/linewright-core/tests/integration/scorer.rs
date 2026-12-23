@@ -11,7 +11,7 @@ use chrono::Timelike as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::engine::Next;
 use linewright_core::factory::FactoryConfig;
-use linewright_core::harness::{HarnessKind, SessionError};
+use linewright_core::harness::{HarnessKind, NotInstalled, SessionError};
 use linewright_core::runs::UnexpectedEnd;
 use linewright_core::session::{Ended, LogTail};
 use linewright_core::task::Task;
@@ -590,6 +590,32 @@ async fn a_scorers_session_that_fails_on_its_infrastructure_again_on_the_retry_e
          harness lost it"
     );
     assert_eq!(entries(&out), vec!["outcome", "task"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_scorer_whose_harness_is_not_installed_ends_without_a_score_and_is_not_retried() {
+    let under = tempfile::tempdir().unwrap();
+    let (task, out) = triage_output(under.path(), "done").await;
+    let harness = Arc::new(ScriptedHarness::default());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    harness.on_scorer(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Err(SessionError::NotInstalled(NotInstalled {
+            harness: HarnessKind::Claude,
+            program: "claude".into(),
+        }))
+    });
+
+    let scored = scoring(&task, &out, under.path(), harness, |_| {}).await;
+
+    let unscored = scored.expect_err("a scorer whose harness is not installed makes no score");
+    assert_eq!(
+        unscored.to_string(),
+        "The scorer's session ended without a score: the harness claude is not installed: \
+         claude is not on `PATH`"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "not retried");
 }
 
 /// The path in backticks after `label` in the scorer's `prompt`, as
