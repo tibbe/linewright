@@ -434,7 +434,7 @@ impl PullShown {
                     names.join(" and ")
                 ))
             }
-            Mergeability::Unknown => {
+            Mergeability::Unknown | Mergeability::Draft => {
                 Some(format!("GitHub has not said whether {number} can merge"))
             }
         }
