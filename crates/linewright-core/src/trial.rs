@@ -646,11 +646,12 @@ struct StageGone {
 /// GitHub, and keeps what it did in `out`: the version, the ID of the task's
 /// run and a copy of `configuration` first, then the run, its stages and
 /// its outcome as it ends, and the cost once it returns, however it does.
-/// A trial of a stage runs that stage and the actions of its outcome, going
-/// on in a copy of the task's session where it holds one; a trial of the
-/// whole pipeline starts where `on` sends the task's event, and ends when
-/// its run ends or comes to a wait. `under` cancels the run, and says what
-/// its sessions do at the usage limit.
+/// A trial of a stage runs that stage and the actions of its outcome; a
+/// trial of the whole pipeline starts where `on` sends the task's event,
+/// and ends when its run ends or comes to a wait. Either goes on, for each
+/// worker the task holds a session of, in a copy of that session, whatever
+/// its age. `under` cancels the run, and says what its sessions do at the
+/// usage limit.
 ///
 /// # Errors
 ///

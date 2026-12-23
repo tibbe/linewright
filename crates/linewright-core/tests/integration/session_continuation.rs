@@ -1,20 +1,27 @@
 //! A worker's session in a run continues the worker's earlier session on
 //! the run's item, even one of a run that failed in its turn, and starts
 //! fresh where the harness cannot continue it; a restarted stage starts its
-//! new session as the interrupted one started.
+//! new session as the interrupted one started. A task of a run keeps the
+//! earlier session that a session of the run continued, and a trial of it
+//! continues that session, whatever its age.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::TimeDelta;
+use linewright_core::benchmarks::Benchmarks;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Number, ReviewState};
-use linewright_core::harness::{SessionError, SessionRef};
-use linewright_core::runs::{Outcome, RunId, Runs};
+use linewright_core::harness::{Purpose, SessionError, SessionRef};
+use linewright_core::name::Name;
+use linewright_core::runs::{Ending, Outcome, RunId, Runs};
 use linewright_core::session::{FreshReason, SessionOrigin};
+use linewright_core::task::{self, BenchmarkChoice, Criteria, Target, Task};
 use linewright_core::testing::*;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::trial::{ran_trial_with, repository_files};
 
 /// A pipeline of one worker, `builder`, whose `implement` stage opens a
 /// pull request for an issue labeled `ready-for-agent`, and answers each
@@ -256,4 +263,174 @@ async fn a_restarted_stage_starts_its_new_session_as_the_interrupted_one_started
     assert_eq!(recorded.outcome(), Outcome::Done);
     assert_eq!(recorded.sessions.len(), 2, "{:?}", recorded.sessions);
     drop(held);
+}
+
+/// What run 1's session of `builder` holds, as a test writes it in place
+/// of the harness's transcript so that a copy of it can be told apart.
+const RUN_1_TRANSCRIPT: &str = "{\"type\":\"run 1\"}\n";
+
+/// A world in which run 1, on an issue, opened a pull request, and run 2,
+/// on bob's review of it, went on in a copy of run 1's session of
+/// `builder`, which holds [`RUN_1_TRANSCRIPT`].
+async fn with_a_review_answered() -> World {
+    let (mut world, pull) = with_a_pull_request_opened().await;
+    std::fs::write(first_record(&world, 1).await, RUN_1_TRANSCRIPT).unwrap();
+    reviewed(&mut world, pull).await;
+    let continued = origin(&world, 2).await;
+    assert!(
+        matches!(continued, Some(SessionOrigin::Continues(_))),
+        "{continued:?}"
+    );
+    world
+}
+
+/// Captures run `n` of `world` as the task `answer` of a new benchmark of
+/// `target`, named for both, and gives the task's directory.
+async fn captured(world: &World, n: u64, target: Target) -> PathBuf {
+    let runs = runs_of(world).await;
+    let benchmarks = Benchmarks::new(runs.database().clone());
+    let name: Name = "answer".parse().unwrap();
+    let of = match &target {
+        Target::Pipeline => "pipeline".to_owned(),
+        Target::Stage(stage) => stage.to_string(),
+    };
+    let choice = BenchmarkChoice::New {
+        name: format!("answers-{n}-{of}").parse().unwrap(),
+        target,
+    };
+    let capturable = task::capturable(&runs, &benchmarks, &run(n), &name, &choice)
+        .await
+        .unwrap_or_else(|e| panic!("capturing run {n}: {e}"));
+    let criteria = Criteria::parse("It answers the review.\n").unwrap();
+    task::capture(&*world.store, capturable, &criteria, &benchmarks)
+        .await
+        .unwrap_or_else(|e| panic!("capturing run {n}: {e}"))
+        .dir
+}
+
+fn implement() -> Target {
+    Target::Stage("implement".parse().unwrap())
+}
+
+/// The workers whose sessions the task in `dir` holds.
+async fn task_sessions(dir: &Path) -> Vec<String> {
+    Task::open(dir)
+        .await
+        .unwrap_or_else(|e| panic!("opening the task: {e}"))
+        .sessions()
+        .iter()
+        .map(|(worker, _)| worker.to_string())
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_task_of_the_whole_pipeline_keeps_the_earlier_session_that_a_session_of_the_run_continued()
+ {
+    let world = with_a_review_answered().await;
+
+    let task = captured(&world, 2, Target::Pipeline).await;
+
+    assert_eq!(
+        std::fs::read_to_string(task.join("sessions/builder/transcript.jsonl")).unwrap(),
+        RUN_1_TRANSCRIPT,
+        "run 1's whole record, not run 2's"
+    );
+    assert_eq!(task_sessions(&task).await, ["builder"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_task_of_a_stage_whose_session_continued_one_of_an_earlier_run_keeps_that_session() {
+    let world = with_a_review_answered().await;
+
+    let task = captured(&world, 2, implement()).await;
+
+    assert_eq!(
+        std::fs::read_to_string(task.join("sessions/builder/transcript.jsonl")).unwrap(),
+        RUN_1_TRANSCRIPT,
+        "the builder had no session in run 2 as it came to implement"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_task_of_a_run_whose_sessions_started_fresh_keeps_no_session() {
+    let (world, _) = with_a_pull_request_opened().await;
+
+    for target in [Target::Pipeline, implement()] {
+        let task = captured(&world, 1, target.clone()).await;
+
+        assert_eq!(
+            task_sessions(&task).await,
+            Vec::<String>::new(),
+            "{target:?}"
+        );
+        assert!(!task.join("sessions/builder").exists(), "{target:?}");
+    }
+}
+
+/// Runs the task in `dir` as a trial on `world`'s pipeline, the harness
+/// answering `implement` with done, and gives the turns it took, the text
+/// of each copy of a session they went on in, and how its run ended.
+async fn tried(world: &World, dir: &Path) -> (Vec<ScriptedTurn>, Vec<String>, Ending) {
+    let pipeline = repository_files(world).await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.on_stage("implement", |_| Ok(json!({ "outcome": "done" }).into()));
+    let under = tempfile::tempdir().unwrap();
+    let ran = ran_trial_with(dir, under.path(), &pipeline, None, harness.clone()).await;
+    let ended = ran
+        .ended
+        .unwrap_or_else(|e| panic!("the trial did not run: {e:?}"));
+    (harness.turns(), harness.copies(), ended)
+}
+
+/// Whether `turn` went on in a copy of a session, outside the task in
+/// `task`.
+fn in_a_copy(task: &Path, turn: &ScriptedTurn) -> bool {
+    matches!(&turn.from, Some(SessionRef::Record(copy)) if !copy.starts_with(task))
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trial_of_the_whole_pipeline_goes_on_in_a_copy_of_the_tasks_session() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, Target::Pipeline).await;
+
+    let (turns, copies, ended) = tried(&world, &task).await;
+
+    assert_eq!(ended, Ending::Done);
+    let [turn] = turns.as_slice() else {
+        panic!("one turn: {turns:?}");
+    };
+    assert_eq!(turn.purpose, Purpose::Stage("implement".into()));
+    assert!(in_a_copy(&task, turn), "{:?}", turn.from);
+    assert_eq!(copies, [RUN_1_TRANSCRIPT]);
+}
+
+/// Rewrites the start in `task.json` of the task in `dir` to `later` after
+/// it.
+fn started_later(dir: &Path, later: TimeDelta) {
+    let path = dir.join("task.json");
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let start: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(file["start"].clone()).unwrap();
+    file["start"] = serde_json::to_value(start + later).unwrap();
+    std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trial_goes_on_in_a_recorded_session_that_last_worked_over_14_days_before() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, implement()).await;
+    started_later(&task, TimeDelta::days(15));
+
+    let (turns, copies, ended) = tried(&world, &task).await;
+
+    assert_eq!(ended, Ending::Done);
+    let [turn] = turns.as_slice() else {
+        panic!("one turn: {turns:?}");
+    };
+    assert!(in_a_copy(&task, turn), "{:?}", turn.from);
+    assert_eq!(
+        copies,
+        [RUN_1_TRANSCRIPT],
+        "run 1's session last worked over 14 days before the trial's run"
+    );
 }

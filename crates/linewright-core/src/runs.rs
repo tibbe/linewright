@@ -1424,6 +1424,40 @@ impl Runs {
         rows::earlier_session(self.db.pool(), self.work_dir(), item, worker, before).await
     }
 
+    /// The files that run `run` started from, if it is kept.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails or the files cannot be read.
+    pub async fn run_files(&self, run: RunId) -> Result<Option<Files>> {
+        rows::run_files(self.db.pool(), run).await
+    }
+
+    /// The workers, by name, of the sessions of run `run` that worked at
+    /// the visits of `stage` or at the visits within them, at any depth.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn workers_within(&self, run: RunId, stage: &StageName) -> Result<Vec<String>> {
+        rows::workers_within(self.db.pool(), run, stage).await
+    }
+
+    /// Each worker, by name, whose latest session in run `run` to work at
+    /// the visit `from` or a later one continued an earlier session, with
+    /// that earlier session, in the order the run started them.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails or a session's row cannot be read.
+    pub async fn continued_sessions(
+        &self,
+        run: RunId,
+        from: Visit,
+    ) -> Result<Vec<(String, Earlier)>> {
+        rows::continued_sessions(self.db.pool(), self.work_dir(), run, from).await
+    }
+
     /// Where the latest session of `worker` in run `run` started from,
     /// whether or not later stages go on in it, if the run has one.
     ///
@@ -2128,7 +2162,9 @@ mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
     use crate::testing::at;
-    use crate::testing::runs::{begun, come_to, come_to_wait, labeled, ran};
+    use crate::testing::runs::{
+        at_top, begun, come_to, come_to_wait, in_groups, labeled, moving, ran,
+    };
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
@@ -2453,6 +2489,133 @@ mod tests {
                 "{worker}"
             );
         }
+    }
+
+    /// Starts the session of `worker` in run `run` at its visit `visit`,
+    /// starting from `origin`, and starts its first turn at `turned`.
+    async fn session_at(
+        runs: &Runs,
+        (run, visit): (RunId, Visit),
+        worker: &str,
+        origin: SessionOrigin,
+        turned: &str,
+    ) {
+        let session = WorkerSession {
+            worker: worker.to_owned(),
+            ran: ran("claude/opus", None, None),
+            origin,
+            ..worker_session(runs.work_dir(), &format!("{worker}-{run}"))
+        };
+        let number = runs
+            .stage_session(run, visit, StageSession::New(&session))
+            .await
+            .unwrap();
+        runs.turn_started(run, number, at(turned)).await.unwrap();
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_continued_the_earlier_session_of_each_worker_whose_latest_session_from_a_visit_did()
+     {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let first = begun(&runs, Some(43), "2026-12-01T09:00:00Z").await;
+        for worker in ["fixer", "announcer", "reviewer"] {
+            let visit = come_to(&runs, first, worker, at("2026-12-01T09:00:00Z"))
+                .await
+                .unwrap();
+            let fresh = SessionOrigin::Fresh(None);
+            session_at(&runs, (first, visit), worker, fresh, "2026-12-01T09:01:00Z").await;
+        }
+        runs.done(first, at("2026-12-01T09:30:00Z")).await.unwrap();
+        let second = begun(&runs, Some(43), "2026-12-02T09:00:00Z").await;
+        let earlier = async |worker| {
+            runs.earlier_session(Number(43), worker, second)
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let (fixed, announced) = (earlier("fixer").await, earlier("announcer").await);
+        let at_visit = async |moved: &engine::Moved, to: &engine::Position, time: &str| {
+            runs.arrive(second, moved, to, at(time))
+                .await
+                .unwrap()
+                .visit
+        };
+        let into_loop = (moving(0, &["loop"]), in_groups("fix", &[("loop", 1)]));
+        let fix = at_visit(&into_loop.0, &into_loop.1, "2026-12-02T09:00:00Z").await;
+        let fixing = SessionOrigin::Continues(fixed.clone());
+        session_at(
+            &runs,
+            (second, fix),
+            "fixer",
+            fixing,
+            "2026-12-02T09:01:00Z",
+        )
+        .await;
+        let announce = at_visit(&moving(1, &[]), &at_top("announce"), "2026-12-02T09:10:00Z").await;
+        let announcing = SessionOrigin::Continues(announced.clone());
+        session_at(
+            &runs,
+            (second, announce),
+            "announcer",
+            announcing,
+            "2026-12-02T09:11:00Z",
+        )
+        .await;
+        let review = come_to(&runs, second, "review", at("2026-12-02T09:20:00Z"))
+            .await
+            .unwrap();
+        let fresh = SessionOrigin::Fresh(None);
+        session_at(
+            &runs,
+            (second, review),
+            "reviewer",
+            fresh,
+            "2026-12-02T09:21:00Z",
+        )
+        .await;
+
+        assert_eq!(
+            runs.continued_sessions(second, fix).await.unwrap(),
+            [
+                ("fixer".to_owned(), fixed.clone()),
+                ("announcer".to_owned(), announced.clone())
+            ],
+            "the reviewer's session started fresh"
+        );
+        assert_eq!(
+            runs.continued_sessions(second, announce).await.unwrap(),
+            [("announcer".to_owned(), announced.clone())],
+            "the fixer's session worked only before"
+        );
+        assert_eq!(
+            runs.workers_within(second, &StageName::new("loop").unwrap())
+                .await
+                .unwrap(),
+            ["fixer"]
+        );
+
+        let again = come_to(&runs, second, "fix", at("2026-12-02T09:30:00Z"))
+            .await
+            .unwrap();
+        let refused = SessionOrigin::Fresh(Some(crate::session::FreshReason::CannotContinue {
+            run: first,
+            error: "No conversation found".to_owned(),
+        }));
+        session_at(
+            &runs,
+            (second, again),
+            "fixer",
+            refused,
+            "2026-12-02T09:31:00Z",
+        )
+        .await;
+
+        assert_eq!(
+            runs.continued_sessions(second, fix).await.unwrap(),
+            [("announcer".to_owned(), announced)],
+            "the fixer's latest session started fresh"
+        );
     }
 
     /// A worker's session, kept in `work_dir`'s record as `worker`'s.

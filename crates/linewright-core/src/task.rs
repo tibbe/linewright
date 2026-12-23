@@ -346,14 +346,75 @@ pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, C
 
 /// What a run gives a task of a target: its item, what it recorded as it
 /// started or as it first came to the stage, the stage at which it entered
-/// a group, and the record of each session of the stage's workers up to
-/// then, by its worker, where it is and how much of it.
+/// a group, and the session of each worker of the target that the task
+/// holds.
 #[derive(Debug)]
 struct CapturedInput {
     item: Option<Number>,
     input: Input,
     entry: Option<StageName>,
-    sessions: Vec<(WorkerName, PathBuf, u64)>,
+    sessions: Vec<HeldSession>,
+}
+
+/// A session that a task holds of a worker: where its record's transcript
+/// is, the run that keeps it, and how much of it the task holds.
+#[derive(Debug)]
+struct HeldSession {
+    worker: WorkerName,
+    transcript: PathBuf,
+    of: RunId,
+    extent: Extent,
+}
+
+/// How much of a session's transcript a task holds.
+#[derive(Clone, Copy, Debug)]
+enum Extent {
+    /// The lines that end within its first bytes.
+    UpTo(u64),
+    /// All of it.
+    Whole,
+}
+
+impl Extent {
+    /// What a task holds of `transcript`.
+    fn of(self, transcript: Vec<u8>) -> Vec<u8> {
+        match self {
+            Extent::UpTo(bytes) => up_to(transcript, bytes),
+            Extent::Whole => transcript,
+        }
+    }
+}
+
+/// The workers of `target` in the pipeline that `run`, of those `runs`
+/// keeps, started from, `None` for the whole pipeline, which every worker
+/// is of. Where that pipeline cannot be read, as a later Linewright may not
+/// read an earlier one's, they are those of the run's sessions that worked
+/// within the target.
+async fn workers_of(
+    runs: &Runs,
+    run: RunId,
+    target: &Target,
+) -> Result<Option<Vec<WorkerName>>, CaptureError> {
+    let Target::Stage(stage) = target else {
+        return Ok(None);
+    };
+    let files = runs.run_files(run).await?;
+    let pipeline = files
+        .as_ref()
+        .and_then(|files| files.get(crate::pipeline::PIPELINE_FILE))
+        .and_then(|text| crate::pipeline::check_pipeline(Some(text)).ok());
+    if let Some(pipeline) = pipeline {
+        return Ok(Some(
+            pipeline.workers_in(stage).into_iter().cloned().collect(),
+        ));
+    }
+    Ok(Some(
+        runs.workers_within(run, stage)
+            .await?
+            .iter()
+            .filter_map(|worker| WorkerName::new(worker))
+            .collect(),
+    ))
 }
 
 /// What `run`, of those `runs` keeps, gives a task of `target`, that
@@ -365,8 +426,8 @@ async fn captured_input(
     benchmark: &Name,
 ) -> Result<CapturedInput, CaptureError> {
     let recorded = runs.get(run).await?.ok_or(CaptureError::NoSuchRun(run))?;
-    let (input, entry) = match target {
-        Target::Pipeline => (runs.read_input(run).await?, None),
+    let (input, entry, from) = match target {
+        Target::Pipeline => (runs.read_input(run).await?, None, Visit::new(1)),
         Target::Stage(stage) => {
             let (visit, entry) = first_visits(&recorded)
                 .into_iter()
@@ -377,7 +438,7 @@ async fn captured_input(
                     stage: stage.clone(),
                     benchmark: benchmark.clone(),
                 })?;
-            (runs.read_stage_input(run, visit).await?, entry)
+            (runs.read_stage_input(run, visit).await?, entry, Some(visit))
         }
     };
     let input = input.ok_or(CaptureError::NoInput(run))?;
@@ -390,7 +451,38 @@ async fn captured_input(
             .rev()
             .find(|session| session.worker == up_to.worker)
             .ok_or(CaptureError::LacksSession(run))?;
-        sessions.push((worker, session.dir.join(TRANSCRIPT), up_to.bytes));
+        sessions.push(HeldSession {
+            worker,
+            transcript: session.dir.join(TRANSCRIPT),
+            of: run,
+            extent: Extent::UpTo(up_to.bytes),
+        });
+    }
+    let workers = workers_of(runs, run, target).await?;
+    let continued = match from {
+        Some(from) => runs.continued_sessions(run, from).await?,
+        None => vec![],
+    };
+    for (worker, earlier) in continued {
+        let had = input.sessions.iter().any(|had| had.worker == worker);
+        let Some(worker) = WorkerName::new(&worker) else {
+            return Err(anyhow::anyhow!(
+                "the run {run} has a session of {worker}, which names no worker"
+            )
+            .into());
+        };
+        if had || workers.as_ref().is_some_and(|of| !of.contains(&worker)) {
+            continue;
+        }
+        let crate::session::EarlierFrom::Run { session, .. } = earlier.from else {
+            continue;
+        };
+        sessions.push(HeldSession {
+            worker,
+            transcript: earlier.record,
+            of: session.run,
+            extent: Extent::Whole,
+        });
     }
     Ok(CapturedInput {
         item: recorded.item_number(),
@@ -547,11 +639,17 @@ pub async fn capture(
     write(EVENT_FILE, &json(&input.event)?)?;
     write(PROPERTIES_FILE, &json(&input.properties)?)?;
     write(CRITERIA_FILE, criteria.as_str().as_bytes())?;
-    for (worker, transcript, bytes) in sessions {
+    for HeldSession {
+        worker,
+        transcript,
+        of,
+        extent,
+    } in sessions
+    {
         let kept = match std::fs::read(&transcript) {
-            Ok(read) => up_to(read, bytes),
+            Ok(read) => extent.of(read),
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(CaptureError::LacksSession(run));
+                return Err(CaptureError::LacksSession(of));
             }
             Err(e) => {
                 return Err(anyhow::Error::from(e)
@@ -707,9 +805,11 @@ impl Task {
         &self.event
     }
 
-    /// The harness's transcript of each session of the stage's workers that
-    /// the run had at the start, up to the start, by its worker, in the
-    /// order of the workers' names.
+    /// The harness's transcript of each session the task holds of a worker
+    /// of its target, by its worker, in the order of the workers' names:
+    /// the run's session at the start, up to the start, or the earlier
+    /// session that the worker's session in the run, started after the
+    /// start, continued.
     pub fn sessions(&self) -> &[(WorkerName, PathBuf)] {
         &self.sessions
     }
