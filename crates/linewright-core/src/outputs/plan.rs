@@ -17,7 +17,7 @@ use super::asked::{
 use super::names::{Needs, OutputName, SettingName};
 use super::settings::{Settings, Target};
 use crate::checks::CommitChecks;
-use crate::domain::{Item, Login, MergeMethod, Mergeability, Number, UpdateMethod};
+use crate::domain::{Item, Login, MergeMethod, Mergeability, Number, Pull, UpdateMethod};
 use crate::store::branch_glob::BranchGlob;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
@@ -304,6 +304,15 @@ pub struct Shown {
 pub struct MergeShown {
     pub head: String,
     pub mergeability: Mergeability,
+}
+
+impl From<Pull> for MergeShown {
+    fn from(pull: Pull) -> MergeShown {
+        MergeShown {
+            head: pull.head_sha,
+            mergeability: pull.mergeability,
+        }
+    }
 }
 
 /// A pull request as the store shows it, as [`plan`] reads it.
