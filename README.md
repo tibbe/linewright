@@ -78,8 +78,8 @@ To run it in a container, see
   it.
 - [How Linewright works](docs/how-it-works.md): what pipelines, runs,
   sessions and benchmarks are, and why.
-- [Pipeline syntax](docs/pipeline-syntax.md): every key, event, output and
-  wait of `.linewright/pipeline.yaml`.
+- [Pipeline syntax](docs/pipeline-syntax.md): every key, event and output of
+  `.linewright/pipeline.yaml`.
 - [Settings](docs/settings.md): every setting, its default and where it is
   set.
 - [`deploy/`](deploy/README.md): how Linewright runs on itself, locked down
