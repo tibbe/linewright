@@ -1,6 +1,6 @@
-# Design principles
+# What belongs in a software factory
 
-These principles describe the target direction for Linewright as models grow
+The principles below describe the target direction for Linewright as models grow
 more capable. They separate permanent factory structure from temporary
 workarounds for today's models. Linewright still uses practical workarounds
 where current models fall short, and these principles clarify which parts of the
