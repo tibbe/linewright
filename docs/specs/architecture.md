@@ -29,6 +29,7 @@ Linewright is a Cargo workspace.
 | `linewright-github` | GitHub implementation of the store interface | `linewright-core` |
 | `linewright-claude` | Claude Code implementation of the harness interface | `linewright-core` |
 | `linewright-antigravity` | Antigravity implementation of the harness interface | `linewright-core` |
+| `linewright-codex` | Codex implementation of the harness interface | `linewright-core` |
 | `linewright` | Entry point joining the workspace crates into `lw`, plus helper programs run by its tests | every other crate |
 
 - **Root manifest.** The root `Cargo.toml` is a virtual manifest.
@@ -170,6 +171,8 @@ during the session, and the earlier session that its session continues
   interface.
 - **Child processes.** Sessions run as processes alongside Linewright
   ([Isolation](sessions.md#isolation)).
+- **Codex sessions.** Linewright runs Codex sessions through `codex app-server`
+  over standard input and output.
 - **Worker session reuse.** When a later stage in a run uses the same worker,
   Linewright resumes that worker's session in the harness. When a session
   continues a session from an earlier run, the harness starts the new session
@@ -177,8 +180,9 @@ during the session, and the earlier session that its session continues
 - **Session copies.** Each harness copies a session with its program's own
   operation for forking a conversation. Claude Code forks a session when it
   resumes one. Antigravity forks through the `session/fork` method of
-  `agy acp`, which also forks at an earlier turn for a record truncated to
-  `start` ([Tasks](benchmarks.md#tasks)).
+  `agy acp`, and Codex forks through the `thread/fork` method of
+  `codex app-server`. Both methods also fork at an earlier turn for a record
+  truncated to `start` ([Tasks](benchmarks.md#tasks)).
 - **Result extraction.** Linewright reads the stage result from the last
   message of the session's turn and validates it against the schema itself
   ([Contract](runs.md#contract)).
