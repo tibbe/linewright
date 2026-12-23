@@ -95,7 +95,7 @@ impl Lw<'_> {
         ends: Ends,
         winding_up: &WindingUp,
     ) -> Result<Factory> {
-        let starting = Starting::new(config, self.programs(), self.commit, session_token).await?;
+        let starting = Starting::new(config, self.programs(), self.commit, session_token)?;
         let container = own_program()?;
         let harnesses = Harnesses::new(|kind| {
             let settings = starting.harness(kind, container.clone(), Arc::new(SystemClock));

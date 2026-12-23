@@ -1291,8 +1291,10 @@ fn the_fake_agy_acp_refuses_as_agy_does(#[case] recording: &str) {
 async fn the_fake_agy_acp_replays_a_conversation_in_turns_as_agy_does() {
     let dir = tempfile::tempdir().unwrap();
     let program = keeping_the_recorded_conversation(dir.path());
-    let mut command =
-        linewright_core::child::contained(Path::new(env!("CARGO_BIN_EXE_lw")), program.as_os_str());
+    let mut command = linewright_core::child::contained(
+        Path::new(env!("CARGO_BIN_EXE_lw")),
+        &linewright_core::child::Located::on_path(program.to_str().unwrap()).unwrap(),
+    );
     command.current_dir(dir.path());
     let mut acp = Acp::open(command, Authentication::GeminiApiKey)
         .await

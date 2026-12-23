@@ -3,7 +3,8 @@
 use std::ffi::OsStr;
 use std::io;
 use std::ops::{Deref, DerefMut};
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -21,19 +22,84 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// The absolute path of a program, as a lookup found it: a regular file,
+/// following symlinks, with an execute bit. Only [`Located::on_path`] and
+/// [`Located::on_search_path`] make one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Located(PathBuf);
+
+/// A program that a lookup did not find.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("`{program}` is not on the path")]
+pub struct NotOnPath {
+    pub program: String,
+}
+
+impl Located {
+    /// `name` as [`Located::on_search_path`] finds it on this process's own
+    /// `PATH`, read anew on every call. An unset `PATH` holds no directory.
+    ///
+    /// # Errors
+    ///
+    /// [`NotOnPath`] when the lookup finds nothing.
+    pub fn on_path(name: &str) -> Result<Located, NotOnPath> {
+        Located::on_search_path(name, &std::env::var_os("PATH").unwrap_or_default())
+    }
+
+    /// `name` looked up on the search path `search_path`. A `name` holding
+    /// `/` is taken as a path, made absolute against this process's current
+    /// directory. Any other `name` is looked for in each absolute directory
+    /// of `search_path` in turn, relative and empty entries skipped. The
+    /// first regular file, following symlinks, with an execute bit is found,
+    /// and kept as the path it was found at, its symlinks unresolved.
+    /// Nothing is cached.
+    ///
+    /// # Errors
+    ///
+    /// [`NotOnPath`] when no such file is found.
+    pub fn on_search_path(name: &str, search_path: &OsStr) -> Result<Located, NotOnPath> {
+        let found = if name.contains('/') {
+            std::path::absolute(name)
+                .ok()
+                .filter(|path| is_executable(path))
+        } else if name.is_empty() {
+            None
+        } else {
+            std::env::split_paths(search_path)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(name))
+                .find(|candidate| is_executable(candidate))
+        };
+        found.map(Located).ok_or_else(|| NotOnPath {
+            program: name.to_string(),
+        })
+    }
+
+    /// The absolute path found.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// A command for `program` run inside a wrapper, `container contain`, that
 /// ends everything `program` starts once `program` ends or is ended (see
-/// [`crate::contain`]). It takes `program`'s arguments, environment, an
-/// `env_clear` included, working directory and standard streams as
-/// `program`'s own command would, and starts with [`ContainedCommand::spawn`].
+/// [`crate::contain`]). The wrapper runs `program`'s absolute path, so the
+/// `PATH` given to the command does not decide which program runs. It takes
+/// `program`'s arguments, environment, an `env_clear` included, working
+/// directory and standard streams as `program`'s own command would, and
+/// starts with [`ContainedCommand::spawn`].
 ///
 /// The wrapper runs in a process group of its own, as [`command`]'s
 /// programs do, but is not killed on drop: [`Contained`] ends it.
-pub fn contained(container: &Path, program: impl AsRef<OsStr>) -> ContainedCommand {
+pub fn contained(container: &Path, program: &Located) -> ContainedCommand {
     let mut command = Command::new(container);
     command
         .args(["contain", "--"])
-        .arg(program)
+        .arg(program.path())
         .process_group(0);
     ContainedCommand(command)
 }

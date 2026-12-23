@@ -112,6 +112,25 @@ fn without_the_program_of_the_operators_harness_on_the_path_startup_is_an_error_
 }
 
 #[test_log::test]
+fn a_program_of_the_operators_harness_on_the_path_that_fails_to_run_passes_the_startup_check() {
+    let bin = tempfile::tempdir().unwrap();
+    link_from_path(bin.path(), "git");
+    link_from_path(bin.path(), "bash");
+    link_from_path(bin.path(), "false");
+    std::fs::rename(bin.path().join("false"), bin.path().join("claude")).unwrap();
+
+    let (succeeded, error) = lw(
+        bin.path(),
+        &["--repo", "owner/name", "serve"],
+        &[("GH_TOKEN", "linewright-token"), GITHUB_UNREACHABLE],
+    );
+
+    assert!(!succeeded, "{error}");
+    assert!(!error.contains("is not on the path"), "{error}");
+    assert!(error.contains("sessions can write to GitHub"), "{error}");
+}
+
+#[test_log::test]
 fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_given() {
     let bin = tempfile::tempdir().unwrap();
     fake_claude(bin.path(), "Done.");
@@ -762,15 +781,9 @@ async fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next
     let bin = tempfile::tempdir().unwrap();
     link_from_path(bin.path(), "git");
     link_from_path(bin.path(), "bash");
-    let marks = Marks::new();
-    let mut started = Bell::new(marks.path("claude.started"));
-    fake_claude_running(
-        bin.path(),
-        &Scenario {
-            version: vec![Step::Ring(started.path().to_path_buf()), Step::Hang],
-            ..Scenario::default()
-        },
-    );
+    fake_claude(bin.path(), "Done.");
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
     let runtime_dir = tempfile::tempdir().unwrap();
     let log = runtime_dir.path().join("serve.log");
     let mut serve = tokio::process::Command::new(env!("CARGO_BIN_EXE_lw"))
@@ -780,6 +793,7 @@ async fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next
         .env("XDG_RUNTIME_DIR", runtime_dir.path())
         .env("LINEWRIGHT_WORK_DIR", runtime_dir.path().join("work"))
         .env("GH_TOKEN", "token")
+        .env("HTTPS_PROXY", &proxy_url)
         .env("LINEWRIGHT_MODEL", MODEL)
         .env_remove("LINEWRIGHT_UI_ADDRESS")
         .env_remove("LINEWRIGHT_PUBLIC_URL")
@@ -795,7 +809,7 @@ async fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    started.rung().await;
+    let (_unanswered, _) = proxy.accept().await.unwrap();
 
     let sent = std::process::Command::new("kill")
         .args(["-TERM", &serve.id().unwrap().to_string()])

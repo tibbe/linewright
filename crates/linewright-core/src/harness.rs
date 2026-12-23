@@ -361,6 +361,14 @@ pub enum SessionError {
     CannotContinue(String),
 }
 
+/// A harness program that a lookup did not find fails the turn on its
+/// infrastructure, saying so.
+impl From<crate::child::NotOnPath> for SessionError {
+    fn from(missing: crate::child::NotOnPath) -> SessionError {
+        SessionError::Infrastructure(missing.to_string())
+    }
+}
+
 impl SessionError {
     #[must_use]
     pub fn redacted(self, redaction: &Redaction) -> SessionError {

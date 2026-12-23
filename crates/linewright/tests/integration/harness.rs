@@ -1188,6 +1188,53 @@ fn recorded_startup_failure() -> Value {
 }
 
 #[test_log::test(tokio::test)]
+async fn a_missing_program_fails_the_turn_on_its_infrastructure_and_once_installed_runs_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let program = bin.path().join("claude");
+    let harness = claude_code(&program);
+    let session = scorer_session(dir.path());
+
+    let missing = harness.start(&session).await.unwrap_err();
+
+    assert_eq!(
+        infrastructure_failure(missing),
+        format!("`{}` is not on the path", program.display())
+    );
+    fake_claude_streaming(bin.path(), &[saying("Done."), done()]);
+    let turn = harness.start(&session).await.unwrap();
+    assert_eq!(turn.message, "Done.");
+}
+
+#[test_log::test(tokio::test)]
+async fn the_wrapper_runs_the_program_found_and_not_one_of_the_name_on_the_given_path() {
+    let (found, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fake_claude(found.path(), "Found.");
+    fake_claude(other.path(), "Other.");
+    let program = linewright_core::child::Located::on_search_path(
+        "claude",
+        &std::env::join_paths([found.path()]).unwrap(),
+    )
+    .unwrap();
+    let mut command =
+        linewright_core::child::contained(Path::new(env!("CARGO_BIN_EXE_lw")), &program);
+    command
+        .args(["-p", "--output-format", "stream-json"])
+        .current_dir(found.path())
+        .env_clear()
+        .env("PATH", other.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+
+    let mut child = command.spawn().await.unwrap();
+    child.wait().await.unwrap();
+
+    assert!(found.path().join("args.log").exists());
+    assert!(!other.path().join("args.log").exists());
+}
+
+#[test_log::test(tokio::test)]
 async fn a_harness_that_fails_to_start_is_an_infrastructure_failure_naming_why() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_running(
@@ -1718,29 +1765,6 @@ async fn what_a_session_started_ends_once_its_turn_is_dropped() {
     let left = left_process(dir.path());
 
     polled_until(|| has_ended(left)).await;
-}
-
-#[test_log::test(tokio::test)]
-async fn a_harness_that_cannot_be_started_is_an_infrastructure_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let program = dir.path().join("missing");
-    let harness = claude_code(&program);
-
-    let error = harness
-        .start(&scorer_session(dir.path()))
-        .await
-        .unwrap_err();
-
-    let SessionError::Infrastructure(reason) = error else {
-        panic!("expected an infrastructure failure, got {error:?}");
-    };
-    assert_eq!(
-        reason,
-        format!(
-            "starting {}: No such file or directory (os error 2)",
-            program.display()
-        )
-    );
 }
 
 /// Claude Code's background commands share its standard output, and a turn
