@@ -29,23 +29,20 @@ use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
     self, After, At, Dispatching, Happened, HeldBack, HeldRead, Hold, LastTimes, Next, Position,
-    Ready, Root, RunState, Start, WaitRead, Waited,
+    Ready, Root, RunState, Start,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
 use crate::harness::Harnesses;
 use crate::holds::{Drain, InForce, Memory};
 use crate::open_heads::OpenHeads;
-use crate::pipeline::{
-    self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor,
-};
+use crate::pipeline::{self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{
     self, Driven, Drove, EarlierSessions, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping,
 };
 use crate::runs::{
-    AfterFailing, AtStart, Begin, Closing, InFlight, Query, RunId, Runs, Standing, StartedBy,
-    StartedItem,
+    AfterFailing, AtStart, Begin, Closing, InFlight, Query, RunId, Runs, StartedBy, StartedItem,
 };
 use crate::secrets::Secrets;
 use crate::session::Sessions;
@@ -61,7 +58,7 @@ use crate::store::filters::EventName;
 use crate::store::json::EventJson;
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
-use crate::store::{RepoSettings, RequestFailed, SESSION_TOKEN_VARIABLE, Store};
+use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitWaits, UsageLimitsHeld};
 use crate::webhook::{Ci, Delivered, Pending};
 use crate::winding_up::WindingUp;
@@ -243,8 +240,6 @@ struct Pipelines {
     /// Each item that a run in flight is on and that the store has shown
     /// Linewright assigned to since the run took it, with the run.
     assigned: BTreeSet<(RunId, Number)>,
-    /// The waiting runs, each with what it goes on from.
-    waits: BTreeMap<RunId, Waiter>,
     /// The failed runs that a person resumed, until they go on.
     resumes: BTreeMap<RunId, Resumed>,
     /// Each schedule's last time, as the record keeps it.
@@ -261,15 +256,6 @@ struct Resumed {
     /// Why the last dispatch held it back, and what it does next by then,
     /// `None` before any dispatch.
     held_back: Option<(HeldBack, Next)>,
-}
-
-/// What a run in flight goes on from, as the record keeps it.
-struct Taken {
-    begun: run::Begun,
-    /// The stage that it was at, as it came to it.
-    visit: Option<crate::runs::Visit>,
-    /// The head of its branch that it last took or pushed.
-    head: Option<crate::git::CommitId>,
 }
 
 /// Why `serve` did not resume or discard a run, each saying so as the
@@ -297,75 +283,6 @@ impl NotDone {
             crate::runs::NotFailed::NoSuchRun => NotDone::NoSuchRun(id),
             crate::runs::NotFailed::NotFailed => NotDone::NotFailed(id),
             crate::runs::NotFailed::Discarded => NotDone::Discarded(id),
-        }
-    }
-}
-
-/// A waiting run: what it goes on from, and how its wait ended, once it
-/// did.
-struct Waiter {
-    parked: run::Parked,
-    ended: Option<WaitEnd>,
-}
-
-/// How a wait ended: with `outcome`, as first seen at `at`.
-#[derive(Clone)]
-struct WaitEnd {
-    outcome: Outcome,
-    at: Timestamp,
-}
-
-/// The waiting runs whose waits a dispatch reads, to end them.
-enum WaitReads {
-    /// Every waiting run's.
-    All,
-    /// Those of the waiting runs that are on one of `pulls`, or whose wait
-    /// is about one of `commits`.
-    Of {
-        pulls: BTreeSet<Number>,
-        commits: BTreeSet<String>,
-    },
-}
-
-impl WaitReads {
-    fn none() -> WaitReads {
-        WaitReads::Of {
-            pulls: BTreeSet::new(),
-            commits: BTreeSet::new(),
-        }
-    }
-
-    /// Those that `deliveries` name: of each item named, and of each
-    /// commit that a CI delivery is about; after a push to
-    /// `default_branch`, which every open pull request is waited on in,
-    /// every one.
-    fn of(deliveries: &[(Delivered, Timestamp)], default_branch: &str) -> WaitReads {
-        let mut pulls = BTreeSet::new();
-        let mut commits = BTreeSet::new();
-        for (delivered, _) in deliveries {
-            match delivered {
-                Delivered::Item(item) => {
-                    pulls.insert(item.number());
-                }
-                Delivered::Ci(ci) => {
-                    commits.insert(ci.commit().to_string());
-                }
-                Delivered::Push(push) if push.id.branch == default_branch => {
-                    return WaitReads::All;
-                }
-                Delivered::Push(_) => {}
-            }
-        }
-        WaitReads::Of { pulls, commits }
-    }
-
-    fn covers(&self, run: &RunState) -> bool {
-        match self {
-            WaitReads::All => true,
-            WaitReads::Of { pulls, commits } => {
-                run.pull.is_some_and(|pull| pulls.contains(&pull))
-                    || matches!(&run.at, At::Waiting { commit, .. } if commits.contains(commit.as_str()))
-            }
         }
     }
 }
@@ -497,7 +414,6 @@ impl Factory {
             stopping: BTreeMap::new(),
             restarts: Vec::new(),
             assigned: BTreeSet::new(),
-            waits: BTreeMap::new(),
             resumes: BTreeMap::new(),
             schedules_kept: schedules,
         };
@@ -568,7 +484,7 @@ impl Factory {
         let clock = clock.as_ref();
         timed(clock, Step::ReadingFiles, self.read_files(now)).await?;
         timed(clock, Step::ReadingChanges, self.read_changes()).await?;
-        timed(clock, Step::Dispatching, self.dispatch(WaitReads::All)).await?;
+        timed(clock, Step::Dispatching, self.dispatch()).await?;
         timed(clock, Step::ReadingBoardItems, self.read_board_items()).await?;
         Ok(())
     }
@@ -1092,13 +1008,11 @@ impl Factory {
     /// Hands the events that are new or wait to the engine, and starts the
     /// runs that it says and goes on with those that it says. While
     /// Linewright never had files that it could use, every event waits.
-    /// The waits of the runs that `reads` covers end where the store shows
-    /// what they wait for, or fail past their deadlines.
-    async fn dispatch(&mut self, reads: WaitReads) -> Result<()> {
+    async fn dispatch(&mut self) -> Result<()> {
         let now = self.clock.now();
         self.daily_cost_until = self.daily_cost_until(now).await?;
         let holds = self.holds();
-        self.pipeline.dispatch(&holds, now, &reads).await
+        self.pipeline.dispatch(&holds, now).await
     }
 
     /// When the daily cost limit ends, where it is in force at `now`.
@@ -1202,10 +1116,8 @@ impl Factory {
 
     /// Takes in what `deliveries`, each with when it arrived, show, and
     /// starts the runs that their events start. Reads Linewright's files
-    /// again only where they gave an event. The waits it reads are those of
-    /// the pull requests and commits that the deliveries name, and after a
-    /// push to the default branch every one. Beside them, it reads only the
-    /// checks on the open pull requests' heads that CI deliveries are for:
+    /// again only where they gave an event. It reads only the checks on the
+    /// open pull requests' heads that CI deliveries are for:
     /// the next poll catches up on the rest. Once a poll has succeeded, and
     /// otherwise polls.
     pub async fn refresh(&mut self, deliveries: Vec<(Delivered, Timestamp)>) -> Result<()> {
@@ -1215,7 +1127,6 @@ impl Factory {
         self.environment.take_ended().await;
         let clock = self.clock.clone();
         let clock = clock.as_ref();
-        let reads = WaitReads::of(&deliveries, &self.settings.default_branch);
         let seen = self.events.len();
         timed(
             clock,
@@ -1226,7 +1137,7 @@ impl Factory {
         if self.events.len() > seen {
             timed(clock, Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
         }
-        timed(clock, Step::Dispatching, self.dispatch(reads)).await?;
+        timed(clock, Step::Dispatching, self.dispatch()).await?;
         Ok(())
     }
 
@@ -1323,7 +1234,7 @@ impl Factory {
                     () = cadence.due() => break,
                     () = at_or_never(clock.as_ref(), daily_cost_ends) => {
                         self.daily_cost_until = None;
-                        if let Err(e) = self.dispatch(WaitReads::none()).await {
+                        if let Err(e) = self.dispatch().await {
                             error!(
                                 error = self.redacted(&e),
                                 "starting the runs that the daily cost limit held failed; the \
@@ -1500,7 +1411,7 @@ impl Factory {
     /// for it to the engine.
     async fn run_ended(&mut self, drove: Result<Drove, tokio::task::JoinError>) {
         self.pipeline.drive_ended(drove, self.clock.now()).await;
-        if let Err(error) = self.dispatch(WaitReads::none()).await {
+        if let Err(error) = self.dispatch().await {
             error!(
                 error = self.redacted(&error),
                 "starting the runs that waited failed; the next poll catches up"
@@ -1523,7 +1434,7 @@ impl Factory {
     /// another run holds its item; or the record fails.
     pub async fn resume(&mut self, id: RunId) -> Result<(), NotDone> {
         self.pipeline.resume(id, self.clock.now()).await?;
-        if let Err(error) = self.dispatch(WaitReads::none()).await {
+        if let Err(error) = self.dispatch().await {
             error!(
                 error = self.redacted(&error),
                 "the resumed run did not go on; the next poll catches up"
@@ -1715,15 +1626,14 @@ impl Pipelines {
         files: &Files,
         operator_env: &OperatorEnv,
         happened: Happened,
-        now: Timestamp,
     ) -> Next {
-        let stage = engine::next_stage(state, files.pipeline(), happened, now);
+        let stage = engine::next_stage(state, files.pipeline(), happened);
         run::next_at(&self.shell, files, operator_env, stage.as_ref())
     }
 
     /// Hands the events that are new or wait to the engine under `holds` at
     /// `now`, and does what it decides.
-    async fn dispatch(&mut self, holds: &[Hold], now: Timestamp, reads: &WaitReads) -> Result<()> {
+    async fn dispatch(&mut self, holds: &[Hold], now: Timestamp) -> Result<()> {
         let (held, go_on): (Vec<run::Begun>, Vec<run::Begun>) = std::mem::take(&mut self.restarts)
             .into_iter()
             .partition(|restart| {
@@ -1732,7 +1642,6 @@ impl Pipelines {
                     &restart.files,
                     &restart.operator_env,
                     Happened::Restarted,
-                    now,
                 );
                 engine::first_hold(holds, next, true).is_some()
             });
@@ -1745,7 +1654,6 @@ impl Pipelines {
                 run.pull = run.pull.or(recorded.pull);
             }
         }
-        self.end_waits(now, reads).await;
         let files = self.files.clone();
         let waiting: Vec<engine::WaitedEvent> = self
             .waiting
@@ -1763,24 +1671,9 @@ impl Pipelines {
         let new = std::mem::take(&mut self.new);
         let runs = self.runs_in_flight();
         let ready: Vec<Ready> = self
-            .waits
+            .resumes
             .iter()
-            .filter_map(|(run, waiter)| {
-                let ended = waiter.ended.as_ref()?;
-                let state = self.in_flight.get(run)?;
-                Some(Ready {
-                    run: *run,
-                    at: ended.at,
-                    next: self.next_of(
-                        state,
-                        &waiter.parked.files,
-                        &waiter.parked.operator_env,
-                        Happened::WaitEnded(ended.outcome.clone()),
-                        now,
-                    ),
-                })
-            })
-            .chain(self.resumes.iter().map(|(run, resumed)| Ready {
+            .map(|(run, resumed)| Ready {
                 run: *run,
                 at: resumed.at,
                 next: self.next_of(
@@ -1788,9 +1681,8 @@ impl Pipelines {
                     &resumed.begun.files,
                     &resumed.begun.operator_env,
                     Happened::Resumed,
-                    now,
                 ),
-            }))
+            })
             .collect();
         let first_steps: BTreeMap<NonZeroU32, Next> =
             files.as_ref().map_or_else(BTreeMap::new, |files| {
@@ -1835,9 +1727,8 @@ impl Pipelines {
             resumed.held_back = held_back.get(id).map(|why| (*why, next));
         }
         for id in dispatched.go_on {
-            match self.resumes.remove(&id) {
-                Some(resumed) => self.resumed_goes_on(resumed, now).await?,
-                None => self.go_on(id),
+            if let Some(resumed) = self.resumes.remove(&id) {
+                self.resumed_goes_on(resumed).await?;
             }
         }
         if let Some(files) = files {
@@ -2018,104 +1909,6 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Ends the wait of each waiting run whose pull request `reads` covers,
-    /// as the store shows it at `now`: with the outcome that it shows, or,
-    /// past the wait's deadline, failing the run. A wait that ended and
-    /// whose run has not gone on yet ends as the store shows it now.
-    async fn end_waits(&mut self, now: Timestamp, reads: &WaitReads) {
-        let waiting: Vec<(RunState, Arc<Files>)> = self
-            .in_flight
-            .values()
-            .filter(|run| run.waiting() && run.pull.is_some() && reads.covers(run))
-            .filter_map(|run| {
-                let waiter = self.waits.get(&run.id)?;
-                Some((run.clone(), Arc::clone(&waiter.parked.files)))
-            })
-            .collect();
-        for (run, files) in waiting {
-            let Some(pull) = run.pull else {
-                continue;
-            };
-            let store = &self.shell.sessions.store;
-            let read = match engine::waits_for(&run, files.pipeline()) {
-                Ok(WaitFor::Checks) => store.head_checks(pull).await.map(WaitRead::Checks),
-                Ok(WaitFor::MergeAllowed) => store.pull(pull).await.map(WaitRead::merge),
-                Err(mismatch) => {
-                    warn!(run = %run.id, error = %mismatch, "reading what a run waits for");
-                    continue;
-                }
-            };
-            let read = match &read {
-                Ok(read) => Ok(read),
-                Err(error) => {
-                    warn!(run = %run.id, pull = %pull, error = format!("{error:#}"), "reading the pull request that a run waits for");
-                    let ended = self
-                        .waits
-                        .get(&run.id)
-                        .is_some_and(|waiter| waiter.ended.is_some());
-                    match RequestFailed::in_chain(error) {
-                        Some(failed) if !ended => Err(failed),
-                        _ => continue,
-                    }
-                }
-            };
-            match engine::waited(&run, files.pipeline(), read, now) {
-                Ok(Waited::Ended(outcome)) => {
-                    if let Some(waiter) = self.waits.get_mut(&run.id) {
-                        let at = waiter.ended.as_ref().map_or(now, |ended| ended.at);
-                        waiter.ended = Some(WaitEnd { outcome, at });
-                    }
-                }
-                Ok(Waited::Waits) => {
-                    if let Some(waiter) = self.waits.get_mut(&run.id) {
-                        waiter.ended = None;
-                    }
-                }
-                Ok(Waited::Failed(reason)) => {
-                    if let Err(error) =
-                        run::fail(&self.shell, run.id, run.item, &reason, None).await
-                    {
-                        warn!(run = %run.id, error = format!("{error:#}"), "failing a run past its wait's deadline");
-                        continue;
-                    }
-                    self.ended(run.id, run.on()).await;
-                }
-                Err(mismatch) => warn!(error = %mismatch, "ending a wait"),
-            }
-        }
-    }
-
-    /// Has the waiting run `id`, whose wait ended, go on from its wait,
-    /// working from then on.
-    fn go_on(&mut self, id: RunId) {
-        let Some(waiter) = self.waits.get_mut(&id) else {
-            return;
-        };
-        let (Some(ended), Some(state)) = (waiter.ended.take(), self.in_flight.get_mut(&id)) else {
-            return;
-        };
-        let waiting = state.clone();
-        if let At::Waiting { position, .. } = &state.at {
-            state.at = At::Acting(After::Outcome {
-                position: position.clone(),
-                outcome: ended.outcome.clone(),
-            });
-        }
-        let parked = waiter.parked.clone();
-        self.spawn(run::Begun {
-            state: waiting,
-            files: parked.files,
-            operator_env: parked.operator_env,
-            event: parked.event,
-            branch: parked.branch,
-            whence: run::Whence::WaitEnded {
-                outcome: ended.outcome,
-                visit: parked.visit,
-                taken: parked.taken,
-            },
-        });
-    }
-
     /// Starts the drive of `begun`, and keeps what stops it.
     fn spawn(&mut self, begun: run::Begun) {
         let (stopping, stops) = Stopping::new();
@@ -2134,8 +1927,8 @@ impl Pipelines {
     }
 
     /// Takes up the runs that the record has in flight, as a start finds
-    /// them: a waiting run waits on, and a working run's drive goes on
-    /// from where it was at the next dispatch. Then each run that a person
+    /// them: each run's drive goes on from where it was at the next
+    /// dispatch. Then each run that a person
     /// resumed is taken up again, to go on once it may.
     async fn restore(&mut self) -> Result<()> {
         for recorded in self.runs.in_flight().await? {
@@ -2155,29 +1948,11 @@ impl Pipelines {
     /// Takes up `recorded` in flight again.
     async fn restore_one(&mut self, recorded: InFlight) -> Result<()> {
         let id = recorded.id;
-        let taken = self.take_up(recorded).await?;
-        let state = taken.begun.state.clone();
+        let begun = self.take_up(recorded).await?;
+        let state = begun.state.clone();
         self.in_flight.insert(id, state.clone());
-        if state.waiting() {
-            let visit = taken.visit.context("a waiting run came to its wait")?;
-            self.waits.insert(
-                id,
-                Waiter {
-                    parked: run::Parked {
-                        files: taken.begun.files,
-                        operator_env: taken.begun.operator_env,
-                        event: taken.begun.event,
-                        branch: taken.begun.branch,
-                        visit,
-                        taken: taken.head,
-                    },
-                    ended: None,
-                },
-            );
-            return Ok(());
-        }
         info!(run = %id, at = ?state.at, "a run that a restart left working goes on");
-        self.restarts.push(taken.begun);
+        self.restarts.push(begun);
         Ok(())
     }
 
@@ -2187,7 +1962,7 @@ impl Pipelines {
     /// against the operator's settings that it keeps, and a problem is an
     /// error, not a failure of the run: the record and the release
     /// disagree.
-    async fn take_up(&self, recorded: InFlight) -> Result<Taken> {
+    async fn take_up(&self, recorded: InFlight) -> Result<run::Begun> {
         let id = recorded.id;
         let started_by = recorded.started_by.clone();
         let kept = self
@@ -2213,7 +1988,7 @@ impl Pipelines {
         let event: EventJson =
             serde_json::from_value(started_by.event).context("reading what started the run")?;
         let stage = match &recorded.at {
-            Some((visit, at, since)) => {
+            Some((visit, at)) => {
                 let outcome = recorded
                     .stage_outcome
                     .as_deref()
@@ -2224,11 +1999,9 @@ impl Pipelines {
                             .and_then(|result| result["outcome"].as_str())
                     })
                     .map(Outcome::new);
-                let stood = match (&at.standing, outcome) {
-                    (Standing::Working, Some(outcome)) => engine::Stood::Accepted(outcome),
-                    (Standing::Waiting(_), Some(outcome)) => engine::Stood::WaitEnded(outcome),
-                    (Standing::Working, None) => engine::Stood::Working,
-                    (Standing::Waiting(commit), None) => engine::Stood::Waiting(commit.clone()),
+                let stood = match outcome {
+                    Some(outcome) => engine::Stood::Accepted(outcome),
+                    None => engine::Stood::Working,
                 };
                 Some((
                     *visit,
@@ -2238,7 +2011,6 @@ impl Pipelines {
                                 .with_context(|| format!("`{}` is not a stage's name", at.stage))?,
                             frames: at.frames.clone(),
                         },
-                        since: *since,
                         stood,
                     },
                 ))
@@ -2246,35 +2018,30 @@ impl Pipelines {
             None => None,
         };
         let at = engine::at_restart(id, stage.as_ref().map(|(_, last)| last), files.pipeline())?;
-        let came_as = stage.as_ref().map(|(visit, _)| *visit);
-        Ok(Taken {
-            begun: run::Begun {
-                state: RunState {
-                    id,
-                    entry: started_by.entry,
-                    item: recorded.item.map(|item| item.number),
-                    pull: recorded.pull,
-                    root: Root::Pipeline,
-                    at,
-                    failed: false,
-                },
-                files,
-                operator_env: Arc::new(recorded.operator_env),
-                event,
-                branch: recorded.branch,
-                whence: run::Whence::Restart(Restored {
-                    stage: stage.map(|(visit, _)| KeptStage {
-                        visit,
-                        result: recorded.result,
-                        ended: recorded.stage_outcome.is_some(),
-                        cost: recorded.stage_cost,
-                    }),
-                    clone: recorded.clone,
-                    taken: recorded.taken.clone(),
-                }),
+        Ok(run::Begun {
+            state: RunState {
+                id,
+                entry: started_by.entry,
+                item: recorded.item.map(|item| item.number),
+                pull: recorded.pull,
+                root: Root::Pipeline,
+                at,
+                failed: false,
             },
-            visit: came_as,
-            head: recorded.taken,
+            files,
+            operator_env: Arc::new(recorded.operator_env),
+            event,
+            branch: recorded.branch,
+            whence: run::Whence::Restart(Restored {
+                stage: stage.map(|(visit, _)| KeptStage {
+                    visit,
+                    result: recorded.result,
+                    ended: recorded.stage_outcome.is_some(),
+                    cost: recorded.stage_cost,
+                }),
+                clone: recorded.clone,
+                taken: recorded.taken,
+            }),
         })
     }
 
@@ -2327,7 +2094,7 @@ impl Pipelines {
             .as_it_goes_on(id)
             .await?
             .with_context(|| format!("the record has no run {id}"))?;
-        let mut begun = self.take_up(kept).await?.begun;
+        let mut begun = self.take_up(kept).await?;
         begun.state.failed = true;
         if let run::Whence::Restart(restored) = begun.whence {
             begun.whence = run::Whence::Resume(restored);
@@ -2359,18 +2126,15 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Has the resumed run `resumed` go on at `now`: the record has it in
+    /// Has the resumed run `resumed` go on: the record has it in
     /// flight again, Linewright takes its item and `ready-for-human` comes
-    /// off it. It holds what it is on until its drive ends, at a wait too.
-    async fn resumed_goes_on(&mut self, resumed: Resumed, now: Timestamp) -> Result<()> {
+    /// off it. It holds what it is on until its drive ends.
+    async fn resumed_goes_on(&mut self, resumed: Resumed) -> Result<()> {
         let id = resumed.state.id;
-        let cancelled = match self.runs.resume(id, now).await? {
-            Ok(cancelled) => cancelled,
-            Err(not) => {
-                warn!(run = %id, reason = %not, "the resumed run does not go on");
-                return Ok(());
-            }
-        };
+        if let Err(not) = self.runs.resume(id).await? {
+            warn!(run = %id, reason = %not, "the resumed run does not go on");
+            return Ok(());
+        }
         let store = &self.shell.sessions.store;
         if let Some(item) = resumed.state.item {
             if let Err(error) = store.assign(item).await {
@@ -2382,12 +2146,7 @@ impl Pipelines {
         }
         let mut state = resumed.state;
         state.failed = false;
-        if let At::Waiting { position, .. } = &state.at {
-            state.at = At::Working(position.clone());
-        }
-        let pull = state.pull;
         self.in_flight.insert(id, state);
-        self.forget_superseded(cancelled, pull).await;
         info!(run = %id, "the resumed run goes on");
         self.spawn(resumed.begun);
         Ok(())
@@ -2435,7 +2194,6 @@ impl Pipelines {
             } => Err(NotDone::Discarded(id)),
             crate::runs::State::Failed { .. } => Ok(recorded),
             crate::runs::State::Working { .. }
-            | crate::runs::State::Waiting
             | crate::runs::State::Done { .. }
             | crate::runs::State::Cancelled { .. } => Err(NotDone::NotFailed(id)),
         }
@@ -2613,7 +2371,6 @@ impl Pipelines {
     /// Forgets the run `id`, which is no longer in flight.
     fn forget(&mut self, id: RunId) {
         self.in_flight.remove(&id);
-        self.waits.remove(&id);
         self.assigned.retain(|(held_by, _)| *held_by != id);
     }
 
@@ -2624,26 +2381,6 @@ impl Pipelines {
         self.forget(id);
         let let_go = engine::let_go(&self.runs_in_flight(), id, on);
         run::let_go(self.shell.sessions.store.as_ref(), id, let_go).await;
-    }
-
-    /// Forgets the runs `cancelled`, which the record has cancelled as a
-    /// later wait on the pull request `pull` came, and unassigns
-    /// Linewright from each item that they were on and no other run in
-    /// flight is on.
-    async fn forget_superseded(&mut self, cancelled: Vec<RunId>, pull: Option<Number>) {
-        for id in cancelled {
-            let on: Vec<Number> = self
-                .in_flight
-                .get(&id)
-                .map(|run| run.on().collect())
-                .unwrap_or_default();
-            self.restarts.retain(|restart| restart.state.id != id);
-            self.ended(id, on).await;
-            match pull {
-                Some(pull) => info!(run = %id, "a later wait on {pull} cancelled the run"),
-                None => info!(run = %id, "a later wait on its pull request cancelled the run"),
-            }
-        }
     }
 
     /// The runs in flight, the queued resumes among them.
@@ -2671,27 +2408,7 @@ impl Pipelines {
             .stopping
             .remove(&id)
             .and_then(|stopping| stopping.stopped());
-        if !drove.state.waiting() {
-            self.waits.remove(&id);
-        }
         match drove.driven {
-            Ok(Driven::Waiting { parked, cancelled }) => {
-                self.waits.insert(
-                    id,
-                    Waiter {
-                        parked: *parked,
-                        ended: None,
-                    },
-                );
-                let pull = drove.state.pull;
-                self.in_flight.insert(id, drove.state);
-                self.forget_superseded(cancelled, pull).await;
-                if stop == Some(Stop::Cancel)
-                    && let Err(error) = self.cancel_undriven(id, now).await
-                {
-                    warn!(run = %id, error = format!("{error:#}"), "cancelling a stopped run");
-                }
-            }
             Ok(Driven::Stopped) | Err(_) => {
                 self.in_flight.insert(id, drove.state);
                 if stop == Some(Stop::Cancel)

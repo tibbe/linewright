@@ -7,7 +7,7 @@ use linewright_core::export;
 use linewright_core::task::Task;
 use linewright_core::testing::exports::*;
 use linewright_core::testing::*;
-use linewright_core::trial::scorer::{self, Scoreable, TrialCopy};
+use linewright_core::trial::scorer::{self, TrialCopy};
 use serde_json::Value;
 
 fn read_json(path: &Path) -> Value {
@@ -48,7 +48,6 @@ async fn an_exported_run_is_read_by_the_scorers_copy_as_a_trials_output() {
     std::fs::write(out.join("task"), format!("{id}\n")).unwrap();
     let task = Task::open(&task_dir).await.unwrap();
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
-    assert_eq!(scoreable.outcome(), Scoreable::Done);
     let into = tempfile::tempdir().unwrap();
     let copy = TrialCopy::make(&scoreable, into.path()).await.unwrap();
     assert_eq!(std::fs::read_to_string(copy.outcome()).unwrap(), "done\n");

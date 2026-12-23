@@ -4,13 +4,11 @@
 //! where it has none.
 
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 use super::names::{END, shape};
 use super::{
     AgentStage, Entry, EntryKey, FilePath, GroupStage, Next, Outcome, Overlap, Pipeline, Schedule,
-    Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings,
-    Workers, routes,
+    Stage, StageName, Stages, Then, Trigger, WorkerName, WorkerSettings, Workers, routes,
 };
 use crate::config;
 use crate::domain::{Login, Number};
@@ -99,11 +97,6 @@ pub(super) enum KindDraft {
         can: Can,
         next: Option<NextDraft>,
     },
-    Wait {
-        wait: Option<WaitFor>,
-        deadline: Option<Duration>,
-        next: Option<NextDraft>,
-    },
     Group {
         /// Its `loop`, which makes it a loop.
         rounds: Option<RoundsDraft>,
@@ -133,9 +126,7 @@ impl KindDraft {
     /// What follows each outcome of the stage.
     pub(super) fn next(&self) -> impl Iterator<Item = (&Outcome, &Then)> {
         let next = match self {
-            KindDraft::Agent { next, .. }
-            | KindDraft::Wait { next, .. }
-            | KindDraft::Group { next, .. } => next.as_ref(),
+            KindDraft::Agent { next, .. } | KindDraft::Group { next, .. } => next.as_ref(),
         };
         next.into_iter().flat_map(NextDraft::iter)
     }
@@ -144,9 +135,7 @@ impl KindDraft {
     /// its `next`, without a problem in it.
     fn known_next(&self) -> Option<&NextDraft> {
         let next = match self {
-            KindDraft::Agent { next, .. }
-            | KindDraft::Wait { next, .. }
-            | KindDraft::Group { next, .. } => next.as_ref(),
+            KindDraft::Agent { next, .. } | KindDraft::Group { next, .. } => next.as_ref(),
         };
         next.filter(|next| next.whole)
     }
@@ -156,12 +145,12 @@ impl KindDraft {
         self.next().map(|(_, then)| then).collect()
     }
 
-    /// A group's own stages; none for an agent stage or a wait, and empty
+    /// A group's own stages; none for an agent stage, and empty
     /// for a group without them.
     pub(super) fn stages(&self) -> Option<&[StageDraft]> {
         match self {
             KindDraft::Group { stages, .. } => Some(stages.as_deref().unwrap_or_default()),
-            KindDraft::Agent { .. } | KindDraft::Wait { .. } => None,
+            KindDraft::Agent { .. } => None,
         }
     }
 
@@ -246,15 +235,6 @@ fn finish_stage(kind: KindDraft) -> Option<Stage> {
             prompt: prompt?,
             result: result?,
             can,
-            next: finish_next(next?),
-        }),
-        KindDraft::Wait {
-            wait,
-            deadline,
-            next,
-        } => Stage::Wait(WaitStage {
-            wait: wait?,
-            deadline: deadline?,
             next: finish_next(next?),
         }),
         KindDraft::Group {
@@ -447,7 +427,6 @@ fn worker_settings(place: &str, given: Mapping, problems: &mut Problems) -> Work
 
 const AGENT_KEYS: [&str; 5] = ["worker", "prompt", "result", "can", "next"];
 const AGENT_REQUIRED_KEYS: [&str; 4] = ["worker", "prompt", "result", "next"];
-const WAIT_KEYS: [&str; 3] = ["wait", "deadline", "next"];
 const GROUP_KEYS: [&str; 4] = ["start", "stages", "loop", "next"];
 const GROUP_REQUIRED_KEYS: [&str; 3] = ["start", "stages", "next"];
 
@@ -475,7 +454,6 @@ fn walk_stages(stages: Mapping, problems: &mut Problems) -> Vec<StageDraft> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Agent,
-    Wait,
     Group,
 }
 
@@ -485,7 +463,6 @@ fn kind_of(keys: &Mapping) -> Kind {
     keys.keys()
         .find_map(|key| match key {
             "worker" | "prompt" | "result" => Some(Kind::Agent),
-            "wait" | "deadline" => Some(Kind::Wait),
             "loop" | "start" | "stages" => Some(Kind::Group),
             _ => None,
         })
@@ -499,10 +476,6 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
             &AGENT_KEYS,
             "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`",
         ),
-        Kind::Wait => (
-            &WAIT_KEYS,
-            "a wait's keys are `wait`, `deadline` and `next`",
-        ),
         Kind::Group => (
             &GROUP_KEYS,
             "a group's keys are `start`, `stages`, `loop` and `next`",
@@ -510,7 +483,6 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
     };
     let required: &[&str] = match kind {
         Kind::Agent => &AGENT_REQUIRED_KEYS,
-        Kind::Wait => &WAIT_KEYS,
         Kind::Group => &GROUP_REQUIRED_KEYS,
     };
     for key in required {
@@ -520,11 +492,6 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
     }
     let mut draft = match kind {
         Kind::Agent => KindDraft::agent(),
-        Kind::Wait => KindDraft::Wait {
-            wait: None,
-            deadline: None,
-            next: None,
-        },
         Kind::Group => KindDraft::Group {
             rounds: None,
             start: None,
@@ -560,28 +527,6 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
             (KindDraft::Agent { next, .. }, "next") => {
                 *next = walk_next(name, value, problems);
             }
-            (KindDraft::Wait { wait, .. }, "wait") => {
-                if let Some(text) = one(value, &of, problems) {
-                    *wait = WaitFor::from_name(&text);
-                    if wait.is_none() {
-                        problems.push(format!(
-                            "{place} waits for `{text}`: a run can wait for `checks` or \
-                             `merge-allowed`"
-                        ));
-                    }
-                }
-            }
-            (KindDraft::Wait { deadline, .. }, "deadline") => {
-                if let Some(text) = one(value, &of, problems) {
-                    *deadline = humantime::parse_duration(&text).ok();
-                    if deadline.is_none() {
-                        problems.push(format!("{of} is `{text}`, not a duration such as `6h`"));
-                    }
-                }
-            }
-            (KindDraft::Wait { next, .. }, "next") => {
-                *next = walk_next(name, value, problems);
-            }
             (KindDraft::Group { rounds, .. }, "loop") => {
                 let text = one(value, &of, problems);
                 let read = text.as_deref().and_then(|text| text.parse().ok());
@@ -604,7 +549,7 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
             (KindDraft::Group { next, .. }, "next") => {
                 *next = walk_next(name, value, problems);
             }
-            (KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Group { .. }, _) => {
+            (KindDraft::Agent { .. } | KindDraft::Group { .. }, _) => {
                 unreachable!("each key that a kind takes is walked")
             }
         }
@@ -643,13 +588,12 @@ fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -
     draft
 }
 
-/// The `next` of a wait or a group, with the outcomes that the stage ends
-/// with, which its `next` has an entry for each of and no other.
+/// The `next` of a group, with the outcomes that the group ends with, which
+/// its `next` has an entry for each of and no other.
 struct Allowed<'a> {
     next: &'a NextDraft,
     outcomes: Vec<&'a str>,
-    /// What gives the outcomes, as a problem says it: "a wait for `checks`
-    /// has" or "ends the group".
+    /// What gives the outcomes, as a problem says it: "ends the group".
     result: String,
 }
 
@@ -660,16 +604,6 @@ impl Allowed<'_> {
     fn of(draft: &KindDraft) -> Option<Allowed<'_>> {
         match draft {
             KindDraft::Agent { .. } => None,
-            KindDraft::Wait {
-                wait: Some(wait),
-                next: Some(next),
-                ..
-            } => Some(Allowed {
-                next,
-                outcomes: wait.outcomes().to_vec(),
-                result: format!("a wait for `{wait}` has"),
-            }),
-            KindDraft::Wait { .. } => None,
             KindDraft::Group {
                 stages: Some(stages),
                 next: Some(next),

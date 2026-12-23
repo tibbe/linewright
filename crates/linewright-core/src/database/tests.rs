@@ -3067,8 +3067,12 @@ async fn a_database_whose_runs_are_whole_opens_with_each_of_them_and_gives_no_ru
     assert_eq!(done.outcome(), crate::runs::Outcome::Done);
     assert_eq!(done.sessions[0].worker, "builder");
     assert_eq!(done.sessions[0].ran.model, "claude/claude-opus-5-5");
-    let waiting = runs.get(RunId::new(5).unwrap()).await.unwrap().unwrap();
-    assert_eq!(waiting.outcome(), crate::runs::Outcome::Waiting);
+    let waited = runs.get(RunId::new(5).unwrap()).await.unwrap().unwrap();
+    assert_eq!(
+        waited.outcome(),
+        crate::runs::Outcome::Cancelled,
+        "a later upgrade cancels a run that waited"
+    );
     let last: i64 = sqlx::query_scalar("SELECT seq FROM sqlite_sequence WHERE name = 'runs'")
         .fetch_one(db.pool())
         .await
@@ -3567,28 +3571,24 @@ async fn a_database_of_0_28_opens_with_each_loop_a_run_went_through_as_a_visit_h
         [
             tree_row(0, "implement", 1, Some("done"), true),
             tree_row(0, "fix-checks", 1, Some("passed"), true),
-            tree_row(1, "checks", 1, Some("failed"), true),
             tree_row(1, "fix-ci", 1, Some("done"), true),
-            tree_row(1, "checks", 2, Some("passed"), true),
             tree_row(0, "ready", 1, Some("done"), true),
         ],
-        "a run done after the loop"
+        "a run done after the loop, the waits in it taken out by a later upgrade"
     );
     assert_eq!(
         tree_rows(&runs, 2).await,
         [
             tree_row(0, "implement", 1, Some("done"), true),
             tree_row(0, "fix-checks", 1, None, false),
-            tree_row(1, "checks", 1, None, false),
         ],
-        "a run waiting in the loop"
+        "a run waiting in the loop, which a later upgrade cancels, leaving the loop open"
     );
     assert_eq!(
         tree_rows(&runs, 3).await,
         [
             tree_row(0, "implement", 1, Some("done"), true),
             tree_row(0, "fix-checks", 1, None, false),
-            tree_row(1, "checks", 1, Some("failed"), true),
             tree_row(1, "fix-ci", 1, None, true),
         ],
         "a run that failed in the loop leaves it open"
@@ -3598,7 +3598,6 @@ async fn a_database_of_0_28_opens_with_each_loop_a_run_went_through_as_a_visit_h
         [
             tree_row(0, "implement", 1, Some("done"), true),
             tree_row(0, "fix-checks", 1, Some("passed"), true),
-            tree_row(1, "checks", 1, Some("passed"), true),
         ],
         "a run done as the loop ended"
     );
@@ -3639,19 +3638,6 @@ async fn a_database_of_0_28_opens_with_each_loop_a_run_went_through_as_a_visit_h
         .unwrap()
         .unwrap();
     assert_eq!(at_start.sessions, []);
-    let waiting = runs
-        .as_it_goes_on(RunId::new(2).unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    let (_, position, _) = waiting.at.unwrap();
-    assert_eq!(
-        position.frames.as_slice(),
-        [crate::engine::Frame::first(
-            &crate::pipeline::StageName::new("fix-checks").unwrap()
-        )],
-        "a run in flight goes on in the loop"
-    );
 }
 
 /// A trial's run of 0.28.0, through the loop of [`LOOPED_0_28`] and done
@@ -3702,25 +3688,18 @@ async fn a_trials_run_of_0_28_reads_with_each_loop_it_went_through_as_a_visit_ho
         .read(RunId::new(1).unwrap())
         .unwrap()
         .unwrap();
-    let rows: Vec<(usize, &str, Option<&str>, bool)> = recorded
+    let rows: Vec<(usize, &str, Option<&str>)> = recorded
         .stages
         .rows()
-        .map(|(depth, visit)| {
-            (
-                depth,
-                visit.stage.as_str(),
-                visit.outcome.as_deref(),
-                visit.is_wait(),
-            )
-        })
+        .map(|(depth, visit)| (depth, visit.stage.as_str(), visit.outcome.as_deref()))
         .collect();
     assert_eq!(
         rows,
         [
-            (0, "implement", Some("done"), false),
-            (0, "fix-checks", Some("passed"), false),
-            (1, "checks", Some("passed"), true),
-        ]
+            (0, "implement", Some("done")),
+            (0, "fix-checks", Some("passed")),
+        ],
+        "a later upgrade takes the wait out of the loop"
     );
     assert_eq!(
         recorded.stages.top()[0].outputs(),
@@ -3792,13 +3771,6 @@ async fn a_database_of_0_28_opens_with_the_pipeline_file_of_each_run_in_the_synt
         "stages: [",
         "a file that does not read"
     );
-    let waiting = runs
-        .as_it_goes_on(RunId::new(2).unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    let (_, position, _) = waiting.at.unwrap();
-    assert_eq!(position.stage.as_str(), "checks");
 }
 
 #[test_log::test(tokio::test)]
@@ -3976,9 +3948,10 @@ async fn a_kept_pipeline_file_that_needs_no_change_or_cannot_be_read_stays_as_it
 
 #[test_log::test(tokio::test)]
 async fn a_loop_in_a_form_that_the_edit_cannot_find_is_written_again_from_what_was_read() {
-    let flow = b"stages: {l: {loop: 2, start: x, stages: {x: {wait: checks, deadline: 1h, \
-                 next: {passed: {}, failed: {then: x}}}}, then: after}, after: {wait: \
-                 checks, deadline: 1h, next: {passed: {}, failed: {}}}}\n";
+    let flow = b"workers: {w: {}}\nstages: {l: {loop: 2, start: x, stages: {x: {worker: w, \
+                 prompt: p.md, result: r.json, next: {passed: {}, failed: {then: x}}}}, then: \
+                 after}, after: {worker: w, prompt: p.md, result: r.json, next: {passed: {}, \
+                 failed: {}}}}\n";
 
     let [rewritten] = &kept_pipelines_after_upgrade(&[flow]).await[..] else {
         panic!("one file");
@@ -4621,5 +4594,333 @@ async fn an_upgrade_from_0_30_keeps_each_session_as_started_fresh_and_worked_as_
             .await
             .unwrap(),
         Some(crate::session::SessionOrigin::Fresh(None))
+    );
+}
+
+/// A pipeline file of 0.30's with a wait inside a group.
+const PIPELINE_WITH_A_WAIT_OF_0_30: &str = "workers:
+  implement: {}
+on: []
+stages:
+  implement:
+    worker: implement
+    prompt: implement.md
+    result: done.schema.json
+    next:
+      done:
+        then: shepherd
+  shepherd:
+    start: checks
+    stages:
+      checks:
+        wait: checks
+        deadline: 6h
+        next:
+          passed: {}
+          failed: {}
+    next:
+      passed: {}
+      failed: {}
+";
+
+/// A pipeline file of 0.30's with no wait.
+const PIPELINE_WITHOUT_A_WAIT_OF_0_30: &str = "workers:
+  implement: {}
+on: []
+stages:
+  implement:
+    worker: implement
+    prompt: implement.md
+    result: done.schema.json
+    next:
+      done: {}
+";
+
+/// Makes, in a database of 0.30's, the visit `visit` of run `run` one to
+/// a wait.
+async fn make_wait_of_0_30(work_dir: &Path, run: i64, visit: i64) {
+    let pool = crate::testing::back_door(work_dir).await;
+    sqlx::query(
+        "UPDATE run_stages SET kind = 'wait', wait_commit = 'abc123', session = NULL
+            WHERE run = ? AND visit = ?",
+    )
+    .bind(run)
+    .bind(visit)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+/// The upgrade from 0.30 cancels each run in flight whose pipeline has a
+/// wait, at a wait or not, and discards each failed one, naming their
+/// items, and takes every wait out of the stages of the runs it keeps,
+/// numbering the visits left again. A run whose pipeline has no wait stays
+/// as it was.
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_30_ends_each_run_of_a_pipeline_with_a_wait_and_lists_no_wait() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let work = work_dir.path();
+    Database::make_of_0_30(work).await;
+    let visit = |name: &str, outcome: Option<&str>, outputs: serde_json::Value| {
+        json!({
+            "stage": name,
+            "started_at": "2026-12-01T09:00:00Z",
+            "ended_at": outcome.map(|_| "2026-12-01T09:20:00Z"),
+            "outcome": outcome,
+            "outputs": outputs,
+        })
+    };
+    let implement_visit = visit("implement", Some("done"), json!([{"pull_request": 20}]));
+    let checking = visit("checks", None, json!([]));
+    let shepherd_visit = json!({
+        "stage": "shepherd",
+        "started_at": "2026-12-01T09:20:00Z",
+        "ended_at": "2026-12-01T09:50:00Z",
+        "outcome": "passed",
+        "stages": [
+            visit("checks", Some("failed"), json!([])),
+            visit("fix", Some("done"), json!([{"issue": 31}])),
+        ],
+    });
+    let merge_visit = visit("merge", Some("done"), json!([{"issue": 30}]));
+    let with_wait = json!({"pipeline.yaml": PIPELINE_WITH_A_WAIT_OF_0_30});
+    let without_wait = json!({"pipeline.yaml": PIPELINE_WITHOUT_A_WAIT_OF_0_30});
+    let ended = Some("2026-12-01T10:00:00Z");
+    let records = [
+        (
+            1,
+            "waiting",
+            None,
+            &with_wait,
+            vec![&implement_visit, &checking],
+        ),
+        (
+            2,
+            "failed",
+            ended,
+            &with_wait,
+            vec![&implement_visit, &checking],
+        ),
+        (
+            3,
+            "done",
+            ended,
+            &with_wait,
+            vec![&implement_visit, &shepherd_visit, &merge_visit],
+        ),
+        (4, "working", None, &without_wait, vec![&implement_visit]),
+        (5, "working", None, &with_wait, vec![&implement_visit]),
+        (6, "failed", ended, &without_wait, vec![&implement_visit]),
+    ];
+    for (id, outcome, ended_at, files, stages) in records {
+        crate::testing::keep_record(
+            work,
+            &json!({
+                "id": id,
+                "item": 5 + 2 * id,
+                "pull": 6 + 2 * id,
+                "started_at": "2026-12-01T09:00:00Z",
+                "ended_at": ended_at,
+                "outcome": outcome,
+                "files": files,
+                "sessions": [],
+                "stages": stages,
+            }),
+        )
+        .await;
+    }
+    for (run, wait) in [(1, 2), (2, 2), (3, 3)] {
+        make_wait_of_0_30(work, run, wait).await;
+    }
+    let pool = crate::testing::back_door(work).await;
+    sqlx::raw_sql(
+        "UPDATE runs SET clone = 'stage-implement-' || id;
+        UPDATE runs SET resuming_since = '2026-12-01T10:30:00Z' WHERE id = 2;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let db = Database::upgrade(work, &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let runs = crate::runs::Runs::new(db);
+    let mut kept = vec![];
+    let mut in_shepherd = vec![];
+    for id in 1..=6 {
+        let run = runs
+            .get(RunId::new(id).unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .listed(crate::testing::at("2026-12-02T00:00:00Z"), false);
+        let listed: Vec<(String, Option<String>, Vec<crate::runs::Output>)> = run
+            .stages
+            .iter()
+            .map(|stage| {
+                (
+                    stage.stage.clone(),
+                    stage.outcome.clone(),
+                    stage.outputs.clone(),
+                )
+            })
+            .collect();
+        for top in &run.stages {
+            if let crate::runs::ListedKind::Group { stages } = &top.kind {
+                in_shepherd.extend(stages.iter().map(|inner| inner.stage.clone()));
+            }
+        }
+        kept.push((run.outcome, run.discarded, listed));
+    }
+    let named = |stage: &str, outcome: &str, outputs: Vec<crate::runs::Output>| {
+        (stage.to_owned(), Some(outcome.to_owned()), outputs)
+    };
+    let implemented = || {
+        named(
+            "implement",
+            "done",
+            vec![crate::runs::Output::PullRequest(20)],
+        )
+    };
+    let shepherded = named("shepherd", "passed", vec![crate::runs::Output::Issue(31)]);
+    let merged = named("merge", "done", vec![crate::runs::Output::Issue(30)]);
+    assert_eq!(
+        kept,
+        [
+            (crate::runs::Outcome::Cancelled, false, vec![implemented()]),
+            (crate::runs::Outcome::Failed, true, vec![implemented()]),
+            (
+                crate::runs::Outcome::Done,
+                false,
+                vec![implemented(), shepherded, merged]
+            ),
+            (crate::runs::Outcome::Working, false, vec![implemented()]),
+            (crate::runs::Outcome::Cancelled, false, vec![implemented()]),
+            (crate::runs::Outcome::Failed, false, vec![implemented()]),
+        ]
+    );
+    assert_eq!(in_shepherd, ["fix"], "the wait leaves the group it was in");
+    assert_eq!(
+        runs.clones().await.unwrap(),
+        ["stage-implement-4", "stage-implement-6"],
+        "the clones of the cancelled and the discarded runs go"
+    );
+    assert_eq!(
+        runs.resuming().await.unwrap(),
+        [],
+        "a discarded run no longer resumes"
+    );
+    let warnings = log.lines("WARN");
+    assert!(
+        just_these(
+            &warnings,
+            &[
+                "the upgrade cancelled run 1 of #7, as its pipeline has a wait",
+                "the upgrade discarded run 2 of #9, as its pipeline has a wait",
+                "the upgrade cancelled run 5 of #15, as its pipeline has a wait",
+            ]
+        ),
+        "{warnings:#?}"
+    );
+}
+
+/// The record of a trial's run of 0.30 that came to the wait `checks`.
+const TRIAL_RUN_AT_A_WAIT_OF_0_30: &str = r#"{
+    "id": 1, "started_at": "2026-12-01T09:00:00Z",
+    "started_by": {"event": {}, "entry": 1}, "item": null, "pull": 10,
+    "outcome": "waiting", "discarded": false, "ended_at": null,
+    "stages": [
+        {"stage": "implement", "round": 1, "kind": "agent", "outcome": "done", "outputs": [],
+            "started_at": "2026-12-01T09:00:00Z", "ended_at": "2026-12-01T09:20:00Z",
+            "cost": null},
+        {"stage": "shepherd", "round": 1, "kind": "group", "outcome": null,
+            "started_at": "2026-12-01T09:20:00Z", "ended_at": null,
+            "stages": [
+                {"stage": "checks", "round": 1, "kind": "wait", "outcome": null,
+                    "started_at": "2026-12-01T09:20:00Z", "ended_at": null}
+            ]}
+    ],
+    "sessions": []
+}"#;
+
+/// The upgrade from 0.30 keeps a trial whose run came to a wait as one
+/// whose run ended done, to be scored, and its output says so.
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_30_keeps_a_trial_whose_run_came_to_a_wait_as_done() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let work = work_dir.path();
+    Database::make_of_0_30(work).await;
+    let pool = crate::testing::back_door(work).await;
+    sqlx::raw_sql(
+        "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'flows', NULL);
+        INSERT INTO tasks (id, benchmark, name, run, seq) VALUES (1, 1, 'red', 4, 1);
+        INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state)
+            VALUES (1, 1, '2026-12-01T08:00:00Z', 1, 'open');
+        INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1);
+        INSERT INTO benchmark_run_configurations (benchmark_run, seq, name)
+            VALUES (1, 0, 'as-is');
+        INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state,
+                outcome, money, seconds, stages)
+            VALUES (1, 1, 0, 0, 'ran', 'waiting', NULL, 1200.0, '[]');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    let output = work.join("benchmark-runs/1/1/1/1");
+    write_file(&output.join("outcome"), "waiting\n");
+    write_file(&output.join("runs/1.json"), TRIAL_RUN_AT_A_WAIT_OF_0_30);
+    write_file(
+        &output.join("stages.json"),
+        &json!([
+            {"stage": "implement", "round": 1, "outcome": "done"},
+            {"stage": "checks", "round": 1, "outcome": null},
+        ])
+        .to_string(),
+    );
+
+    let db = Database::upgrade(work, &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let record = crate::benchmarks::BenchmarkRuns::new(db)
+        .show("1".parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let outcomes: Vec<Option<OutcomeName>> = record
+        .trials
+        .values()
+        .map(|state| state.run().map(|run| run.outcome))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [Some(OutcomeName::Ended(crate::runs::Ending::Done))]
+    );
+    let state = record.trials.values().next();
+    assert!(
+        matches!(state, Some(TrialState::Ran { .. })),
+        "the trial waits for its scorer: {state:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(output.join("outcome")).unwrap(),
+        "done\n"
+    );
+    let run = read_json(&output.join("runs/1.json"));
+    assert_eq!(run["outcome"], "done");
+    assert_eq!(
+        run["ended_at"], "2026-12-01T09:20:00Z",
+        "the run ended as it came to the wait"
+    );
+    assert_eq!(run["stages"][1]["stages"], json!([]));
+    assert_eq!(run["stages"][1]["ended_at"], "2026-12-01T09:20:00Z");
+    assert_eq!(
+        read_json(&output.join("stages.json")),
+        json!([{"stage": "implement", "round": 1, "outcome": "done"}]),
+        "the stages the output lists leave the wait out"
     );
 }

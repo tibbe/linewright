@@ -1,15 +1,9 @@
 //! A run's next step, from what happened to it.
 
-use crate::domain::Timestamp;
-use crate::git::CommitId;
-use crate::pipeline::{
-    Arrival, Entry, Outcome, Pipeline, Stage, StageName, Transition, WaitFor, WaitStage,
-};
+use crate::pipeline::{Arrival, Entry, Outcome, Pipeline, Stage, StageName, Transition};
 use crate::runs::RunId;
-use crate::store::RequestFailed;
 
 use super::reason::FailReason;
-use super::wait::{Lack, WaitRead, stands};
 use super::{After, At, Frame, Frames, Position, Root, RunState};
 
 /// What happened to a run.
@@ -21,12 +15,6 @@ pub enum Happened {
     StageEnded(Outcome),
     /// The outputs that it was making are made.
     OutputsMade,
-    /// What its wait waited for happened, with this outcome.
-    WaitEnded(Outcome),
-    /// Its wait's deadline passed, with what the store shows of its pull
-    /// request. A wait whose store shows what it waited for ends as it
-    /// would have.
-    DeadlinePassed(WaitRead),
     /// It could not go on.
     Failed(FailReason),
     /// A person stopped it.
@@ -54,12 +42,6 @@ pub enum Advance {
         position: Position,
         moved: Moved,
     },
-    /// Wait at the wait, come to by `moved`, which fails at `deadline`.
-    Wait {
-        position: Position,
-        deadline: Timestamp,
-        moved: Moved,
-    },
     /// The run is done, its last groups ended by `moved`.
     Done {
         moved: Moved,
@@ -81,7 +63,8 @@ pub struct Moved {
 }
 
 /// What happened does not fit where the run is in `pipeline`, such as a
-/// wait's outcome for a run that works, or a stage that the pipeline lacks.
+/// stage's outcome for a run that makes outputs, or a stage that the
+/// pipeline lacks.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("run {run}: {what}")]
 pub struct Mismatch {
@@ -90,17 +73,12 @@ pub struct Mismatch {
 }
 
 /// The agent stage of `pipeline` where `run` next has a session after
-/// `happened` at `now`: `None` where its next step starts no session, being a
-/// wait, its end or the outputs of an agent stage's result to make, or where
-/// `happened` does not fit where it is.
-pub fn next_stage(
-    run: &RunState,
-    pipeline: &Pipeline,
-    happened: Happened,
-    now: Timestamp,
-) -> Option<StageName> {
+/// `happened`: `None` where its next step starts no session, being its end
+/// or the outputs of an agent stage's result to make, or where `happened`
+/// does not fit where it is.
+pub fn next_stage(run: &RunState, pipeline: &Pipeline, happened: Happened) -> Option<StageName> {
     let mut run = run.clone();
-    let mut step = advance(&run, pipeline, happened, now).ok()?;
+    let mut step = advance(&run, pipeline, happened).ok()?;
     loop {
         match step {
             Advance::Work { position, .. } => return Some(position.stage),
@@ -112,20 +90,17 @@ pub fn next_stage(
                 }
                 run.at = At::Acting(after);
                 run.failed = false;
-                step = advance(&run, pipeline, Happened::OutputsMade, now).ok()?;
+                step = advance(&run, pipeline, Happened::OutputsMade).ok()?;
             }
-            Advance::Wait { .. }
-            | Advance::Done { .. }
-            | Advance::Fail(_)
-            | Advance::Cancelled
-            | Advance::Discard => return None,
+            Advance::Done { .. } | Advance::Fail(_) | Advance::Cancelled | Advance::Discard => {
+                return None;
+            }
         }
     }
 }
 
 /// The agent stage of `pipeline` where a run of its entry `entry` of `on`,
-/// from 1, first has a session: `None` where it first comes to a wait, or
-/// `pipeline` has no such entry.
+/// from 1, first has a session: `None` where `pipeline` has no such entry.
 pub fn entry_stage(pipeline: &Pipeline, entry: std::num::NonZeroU32) -> Option<StageName> {
     let then = pipeline
         .on()
@@ -135,7 +110,7 @@ pub fn entry_stage(pipeline: &Pipeline, entry: std::num::NonZeroU32) -> Option<S
     matches!(pipeline.stage(stage), Some(Stage::Agent(_))).then(|| stage.clone())
 }
 
-/// The next step of `run`, by its pipeline, after `happened` at `now`.
+/// The next step of `run`, by its pipeline, after `happened`.
 ///
 /// # Errors
 ///
@@ -144,9 +119,8 @@ pub fn advance(
     run: &RunState,
     pipeline: &Pipeline,
     happened: Happened,
-    now: Timestamp,
 ) -> Result<Advance, Mismatch> {
-    let walk = Walk { run, pipeline, now };
+    let walk = Walk { run, pipeline };
     if run.failed {
         return match happened {
             Happened::Discarded => Ok(Advance::Discard),
@@ -155,8 +129,6 @@ pub fn advance(
             | Happened::Stopped
             | Happened::StageEnded(_)
             | Happened::OutputsMade
-            | Happened::WaitEnded(_)
-            | Happened::DeadlinePassed(_)
             | Happened::Failed(_)
             | Happened::Restarted) => Err(walk.mismatch(format!("{other:?} to a failed run"))),
         };
@@ -169,23 +141,7 @@ pub fn advance(
             };
             walk.act_on(position.clone(), outcome)
         }
-        (Happened::WaitEnded(outcome), At::Waiting { position, .. }) => {
-            walk.wait(position)?;
-            walk.act_on(position.clone(), outcome)
-        }
         (Happened::OutputsMade, At::Acting(after)) => walk.after_outputs(after),
-        (
-            Happened::DeadlinePassed(read),
-            At::Waiting {
-                position, commit, ..
-            },
-        ) => {
-            let wait = walk.wait(position)?;
-            match walk.stands_by(wait, commit, &read)? {
-                Ok(outcome) => walk.act_on(position.clone(), outcome),
-                Err(lack) => Ok(Advance::Fail(past_deadline(wait, lack))),
-            }
-        }
         (Happened::Restarted, _) => walk.restart(),
         (Happened::Failed(reason), _) => Ok(Advance::Fail(reason)),
         (Happened::Stopped, _) => Ok(Advance::Cancelled),
@@ -195,19 +151,18 @@ pub fn advance(
 
 /// Where `run` comes to at `position` from outside every group, entering
 /// each group around its stage in the round that `position` gives: work at
-/// an agent stage, or a wait, at `now`.
+/// an agent stage.
 ///
 /// # Errors
 ///
-/// A [`Mismatch`] where `position` names no agent stage or wait of
-/// `pipeline`, or groups other than those around its stage.
+/// A [`Mismatch`] where `position` names no agent stage of `pipeline`, or
+/// groups other than those around its stage.
 pub fn come_to(
     run: &RunState,
     pipeline: &Pipeline,
     position: Position,
-    now: Timestamp,
 ) -> Result<Advance, Mismatch> {
-    let walk = Walk { run, pipeline, now };
+    let walk = Walk { run, pipeline };
     in_its_groups(pipeline, &position).map_err(|what| walk.mismatch(what))?;
     let moved = Moved {
         ends: 0,
@@ -215,86 +170,7 @@ pub fn come_to(
     };
     match walk.stage(&position.stage)? {
         Stage::Agent(_) => Ok(Advance::Work { position, moved }),
-        Stage::Wait(wait) => Ok(walk.wait_at(position, moved, wait)),
         Stage::Group(_) => Err(walk.mismatch(format!("`{}` is a group", position.stage))),
-    }
-}
-
-/// Where a waiting run's wait stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Waited {
-    /// It ended with this outcome.
-    Ended(Outcome),
-    /// It goes on.
-    Waits,
-    /// It passed its deadline, which fails the run.
-    Failed(FailReason),
-}
-
-/// Where the wait of `run`, a run at a wait of `pipeline`, stands at `now`,
-/// by what the store shows of its pull request, `read`: ended once the
-/// store shows what it waits for at its commit, else failed once its
-/// deadline has passed. A read that failed is as a failed poll before the
-/// deadline, and fails the run past it.
-///
-/// # Errors
-///
-/// A [`Mismatch`] where `run` is not at a wait of `pipeline`, or `read` is
-/// not of its wait's kind.
-pub fn waited(
-    run: &RunState,
-    pipeline: &Pipeline,
-    read: Result<&WaitRead, &RequestFailed>,
-    now: Timestamp,
-) -> Result<Waited, Mismatch> {
-    let walk = Walk { run, pipeline, now };
-    let At::Waiting {
-        position,
-        deadline,
-        commit,
-    } = &run.at
-    else {
-        return Err(walk.mismatch(format!("a wait's end to a run at {:?}", run.at)));
-    };
-    let wait = walk.wait(position)?;
-    let read = match read {
-        Ok(read) => read,
-        Err(_) if now < *deadline => return Ok(Waited::Waits),
-        Err(failed) => return Ok(Waited::Failed(failed.into())),
-    };
-    match walk.stands_by(wait, commit, read)? {
-        Ok(outcome) => Ok(Waited::Ended(outcome)),
-        Err(_) if now < *deadline => Ok(Waited::Waits),
-        Err(lack) => Ok(Waited::Failed(past_deadline(wait, lack))),
-    }
-}
-
-/// What the wait of `run`, a run at a wait of `pipeline`, waits for, which
-/// says what of its pull request to read for [`waited`].
-///
-/// # Errors
-///
-/// A [`Mismatch`] where `run` is not at a wait of `pipeline`.
-pub fn waits_for(run: &RunState, pipeline: &Pipeline) -> Result<WaitFor, Mismatch> {
-    let mismatch = |what: String| Mismatch { run: run.id, what };
-    let At::Waiting { position, .. } = &run.at else {
-        return Err(mismatch(format!("a wait's read to a run at {:?}", run.at)));
-    };
-    match pipeline.stage(&position.stage) {
-        Some(Stage::Wait(wait)) => Ok(wait.wait()),
-        Some(Stage::Agent(_) | Stage::Group(_)) | None => Err(mismatch(format!(
-            "`{}` is no wait of the pipeline",
-            position.stage
-        ))),
-    }
-}
-
-/// Why a run fails whose wait `wait` passed its deadline lacking `lack`.
-fn past_deadline(wait: &WaitStage, lack: Lack) -> FailReason {
-    let deadline = wait.deadline();
-    match lack {
-        Lack::Checks(lack) => FailReason::ChecksDeadline { deadline, lack },
-        Lack::Merge(lack) => FailReason::MergeDeadline { deadline, lack },
     }
 }
 
@@ -302,8 +178,6 @@ fn past_deadline(wait: &WaitStage, lack: Lack) -> FailReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
     pub position: Position,
-    /// When the run came to it.
-    pub since: Timestamp,
     pub stood: Stood,
 }
 
@@ -312,27 +186,20 @@ pub struct Kept {
 pub enum Stood {
     /// Working at an agent stage, its result not yet accepted.
     Working,
-    /// Waiting at a wait about this commit, which has not ended.
-    Waiting(CommitId),
     /// At an agent stage whose result was accepted with this outcome, whose
     /// outputs follow it.
     Accepted(Outcome),
-    /// At a wait that ended with this outcome, whose outputs follow it.
-    WaitEnded(Outcome),
 }
 
 /// Where the run `run` was when Linewright stopped, by `pipeline`, from
 /// `kept`, the last stage that it came to, `None` before its first: at its
 /// entry's outputs before its first stage, at a stage's outcome's outputs
-/// once the stage's result was accepted or its wait ended, at a wait about
-/// the kept commit until its deadline, counted from when the run came to
-/// it, and else working at its stage.
+/// once the stage's result was accepted, and else working at its stage.
 ///
 /// # Errors
 ///
-/// A [`Mismatch`] where `kept` names no stage of `pipeline`, or a wait as an
-/// agent stage, or an agent stage as a wait, or groups other than those
-/// around its stage.
+/// A [`Mismatch`] where `kept` names no agent stage of `pipeline`, or
+/// groups other than those around its stage.
 pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Result<At, Mismatch> {
     let Some(kept) = kept else {
         return Ok(At::Acting(After::Entry));
@@ -344,16 +211,10 @@ pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Resul
         in_its_groups(pipeline, &position).map_err(mismatch)?;
     }
     match (stage, &kept.stood) {
-        (Some(Stage::Wait(_)), Stood::WaitEnded(outcome))
-        | (Some(Stage::Agent(_)), Stood::Accepted(outcome)) => Ok(At::Acting(After::Outcome {
+        (Some(Stage::Agent(_)), Stood::Accepted(outcome)) => Ok(At::Acting(After::Outcome {
             position,
             outcome: outcome.clone(),
         })),
-        (Some(Stage::Wait(wait)), Stood::Waiting(commit)) => Ok(At::Waiting {
-            deadline: deadline_after(kept.since, wait),
-            position,
-            commit: commit.clone(),
-        }),
         (Some(Stage::Agent(_)), Stood::Working) => Ok(At::Working(position)),
         (None, ..) => Err(mismatch(format!(
             "the pipeline has no stage `{}`",
@@ -382,18 +243,9 @@ fn in_its_groups(pipeline: &Pipeline, position: &Position) -> Result<(), String>
     }
 }
 
-/// When the wait `wait` that a run came to at `since` passes its deadline.
-fn deadline_after(since: Timestamp, wait: &WaitStage) -> Timestamp {
-    chrono::TimeDelta::from_std(wait.deadline())
-        .ok()
-        .and_then(|deadline| since.checked_add_signed(deadline))
-        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
-}
-
 struct Walk<'a> {
     run: &'a RunState,
     pipeline: &'a Pipeline,
-    now: Timestamp,
 }
 
 impl<'a> Walk<'a> {
@@ -412,13 +264,13 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// Where `outcome` of the agent stage or the wait at `position` leads.
+    /// Where `outcome` of the agent stage at `position` leads.
     fn follow(&self, position: &Position, outcome: &Outcome) -> Result<&'a Transition, Mismatch> {
         self.pipeline
             .follow(&position.stage, outcome)
             .ok_or_else(|| {
                 self.mismatch(format!(
-                    "`{}` is no agent stage or wait with the outcome `{outcome}`",
+                    "`{}` is no agent stage with the outcome `{outcome}`",
                     position.stage
                 ))
             })
@@ -442,32 +294,6 @@ impl<'a> Walk<'a> {
         self.pipeline
             .stage(name)
             .ok_or_else(|| self.mismatch(format!("the pipeline has no stage `{name}`")))
-    }
-
-    /// Where `wait`, about `commit`, stands by `read`: a mismatch where
-    /// `read` is of another kind of wait.
-    fn stands_by(
-        &self,
-        wait: &WaitStage,
-        commit: &CommitId,
-        read: &WaitRead,
-    ) -> Result<Result<Outcome, Lack>, Mismatch> {
-        stands(wait.wait(), commit, read).ok_or_else(|| {
-            self.mismatch(format!(
-                "a read for `{}` to a wait for `{}`",
-                read.wait(),
-                wait.wait()
-            ))
-        })
-    }
-
-    fn wait(&self, position: &Position) -> Result<&'a WaitStage, Mismatch> {
-        match self.stage(&position.stage)? {
-            Stage::Wait(wait) => Ok(wait),
-            Stage::Agent(_) | Stage::Group(_) => {
-                Err(self.mismatch(format!("`{}` is no wait", position.stage)))
-            }
-        }
     }
 
     /// The frames of the run at `position`: those of the groups around its
@@ -533,7 +359,7 @@ impl<'a> Walk<'a> {
         if let Some(group) = arrival.new_round_of() {
             let rounds = match self.stage(group)? {
                 Stage::Group(found) => found.rounds(),
-                Stage::Agent(_) | Stage::Wait(_) => None,
+                Stage::Agent(_) => None,
             }
             .ok_or_else(|| self.mismatch(format!("`{group}` is no loop")))?;
             let frame = frames
@@ -558,27 +384,13 @@ impl<'a> Walk<'a> {
         };
         match self.stage(&position.stage)? {
             Stage::Agent(_) => Ok(Advance::Work { position, moved }),
-            Stage::Wait(wait) => Ok(self.wait_at(position, moved, wait)),
             Stage::Group(_) => Err(self.mismatch(format!("`{}` is a group", position.stage))),
         }
     }
 
-    fn wait_at(&self, position: Position, moved: Moved, wait: &WaitStage) -> Advance {
-        if self.run.pull.is_none() {
-            return Advance::Fail(FailReason::NoPull {
-                name: position.stage.to_string(),
-            });
-        }
-        Advance::Wait {
-            position,
-            deadline: deadline_after(self.now, wait),
-            moved,
-        }
-    }
-
     /// A run in flight, gone on with after a restart where it was: its
-    /// outputs made again, which makes those not made, its agent stage
-    /// worked again, and its wait waited out to the same deadline.
+    /// outputs made again, which makes those not made, and its agent stage
+    /// worked again.
     fn restart(&self) -> Result<Advance, Mismatch> {
         match &self.run.at {
             At::Acting(After::Entry) => self.entry_outputs(),
@@ -589,16 +401,6 @@ impl<'a> Walk<'a> {
                 position: position.clone(),
                 moved: Moved::default(),
             }),
-            At::Waiting {
-                position, deadline, ..
-            } => {
-                self.wait(position)?;
-                Ok(Advance::Wait {
-                    position: position.clone(),
-                    deadline: *deadline,
-                    moved: Moved::default(),
-                })
-            }
         }
     }
 
@@ -618,10 +420,6 @@ impl<'a> Walk<'a> {
                 position: again(position),
                 moved: Moved::default(),
             }),
-            At::Waiting { position, .. } => {
-                let wait = self.wait(position)?;
-                Ok(self.wait_at(again(position), Moved::default(), wait))
-            }
         }
     }
 }

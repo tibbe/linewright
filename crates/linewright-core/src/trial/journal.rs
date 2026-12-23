@@ -282,10 +282,6 @@ impl Store for Journal {
         self.inner.pull(number).await
     }
 
-    async fn pull_head(&self, number: Number) -> Result<CommitId> {
-        self.inner.pull_head(number).await
-    }
-
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
         self.inner.head_checks(number).await
     }

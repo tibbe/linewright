@@ -278,9 +278,6 @@ pub fn stages_gone_through(run: &Recorded) -> Vec<StageName> {
 fn first_visits(run: &Recorded) -> Vec<(StageName, Visit, &StageVisit)> {
     let mut stages: Vec<(StageName, Visit, &StageVisit)> = vec![];
     for (at, visit) in run.stages.numbered() {
-        if visit.is_wait() {
-            continue;
-        }
         let Some(stage) = StageName::new(&visit.stage) else {
             continue;
         };
@@ -293,7 +290,7 @@ fn first_visits(run: &Recorded) -> Vec<(StageName, Visit, &StageVisit)> {
 }
 
 /// The stage at which a run entered the group whose visit is `group`: that
-/// of the first visit to an agent stage or a wait inside it, at any depth.
+/// of the first visit to an agent stage inside it, at any depth.
 fn entry_of(group: &StageVisit) -> Option<StageName> {
     let VisitKind::Group { stages } = &group.kind else {
         return None;

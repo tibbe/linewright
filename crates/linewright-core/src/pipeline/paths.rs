@@ -1,8 +1,8 @@
 //! The problems of a pipeline that no one place shows: names that more than
 //! one stage has, workers and the stages that name them, where each `then`
 //! leads, paths back to a stage in a list of stages other than a loop's,
-//! and the outputs and waits that the event of an entry of `on` rules out
-//! where its paths lead.
+//! and the outputs that the event of an entry of `on` rules out where its
+//! paths lead.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -332,17 +332,6 @@ fn starts(entry: &EntryDraft, routes: &Routes<'_>, problems: &mut Vec<String>) {
     let reached = reach(routes, then.as_str());
     let number = entry.number;
     for stage in &reached {
-        if let KindDraft::Wait {
-            wait: Some(wait), ..
-        } = &stage.kind
-            && let Some(lack) = lack(event, Needs::Pull)
-        {
-            problems.push(format!(
-                "the stage `{}` waits for `{wait}`, and entry {number} of `on` leads there: \
-                 {lack}",
-                stage.text
-            ));
-        }
         if let KindDraft::Agent { can, .. } = &stage.kind {
             for settings in can.iter() {
                 let output = settings.output();
@@ -358,7 +347,7 @@ fn starts(entry: &EntryDraft, routes: &Routes<'_>, problems: &mut Vec<String>) {
     }
 }
 
-/// Each agent stage and wait that a run reaches from the stage `from`, at
+/// Each agent stage that a run reaches from the stage `from`, at
 /// any depth, by the routes of a run, in the order reached. A
 /// group that it comes to leads on to each stage that follows the group,
 /// as does a group that it cannot enter for want of a `start` among its

@@ -228,7 +228,7 @@ async fn a_kept_scores_figures_give_the_scorers_session_from_its_records_start_a
 #[test_log::test(tokio::test)]
 async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "waiting").await;
+    let (task, out) = triage_output(under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
 
     harness
@@ -674,7 +674,7 @@ async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
     assert!(refusals[2].contains("no `task` part"), "{}", refusals[2]);
     assert!(refusals[3].contains("the run 99,"), "{}", refusals[3]);
     assert!(refusals[3].contains(&run), "{}", refusals[3]);
-    assert_eq!(refusals[4], "");
+    assert!(refusals[4].contains("`waiting`"), "{}", refusals[4]);
     assert_eq!(refusals[5], "");
     for refusal in &refusals[6..] {
         assert_eq!(refusal, "the output already holds a score, `score.json`");

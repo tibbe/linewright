@@ -938,9 +938,7 @@ fn standing(
     }
     let failed = last.and_then(|run| match run.state {
         State::Failed { at, .. } => Some(at),
-        State::Working { .. } | State::Waiting | State::Done { .. } | State::Cancelled { .. } => {
-            None
-        }
+        State::Working { .. } | State::Done { .. } | State::Cancelled { .. } => None,
     });
     let held_back = runs.iter().find_map(|run| {
         known
@@ -978,14 +976,9 @@ fn standing(
             .unwrap_or_else(|| item.created_at());
         return Some((Column::NeedsAPerson, Some(detail), Some(entered)));
     }
-    let waiting_run = runs.iter().find(|run| run.state == State::Waiting);
     let open_closing = item.issue().and_then(IssueSeen::open_closing);
-    if item.is_pull() || open_closing.is_some() || waiting_run.is_some() {
-        return Some((
-            Column::InReview,
-            review_detail(known, item, on, waiting_run.copied()),
-            None,
-        ));
+    if item.is_pull() || open_closing.is_some() {
+        return Some((Column::InReview, review_detail(known, item, on), None));
     }
     let waits: Vec<&Waiting> = known.waits_on(on).collect();
     let first = waits.iter().map(|waiting| waiting.at).min()?;
@@ -1060,25 +1053,14 @@ fn held(waits: &[&Waiting]) -> Option<Held> {
 
 /// The status detail in In review: of a pull request, what stops it
 /// merging; of an issue, its pull request, then what stops that merging.
-fn review_detail(
-    known: &Known,
-    item: &ItemSeen,
-    on: &[Number],
-    waiting_run: Option<&Recorded>,
-) -> Option<StatusDetail> {
+fn review_detail(known: &Known, item: &ItemSeen, on: &[Number]) -> Option<StatusDetail> {
     let waits: Vec<&Waiting> = known.waits_on(on).collect();
     if let Some(pull) = item.pull() {
         return merge_stop(known, pull.number, &waits).map(StatusDetail::MergeStop);
     }
-    let issue = item.issue()?;
-    let open = issue.open_closing();
-    let pull_request = open
-        .map(|pull| pull.number)
-        .or(waiting_run.and_then(|run| run.pull))?;
-    let author = open
-        .map(|pull| pull.author.clone())
-        .or_else(|| known.item(pull_request).map(|pull| pull.author().clone()))
-        .filter(|author| *author != known.work.linewright);
+    let open = item.issue()?.open_closing()?;
+    let pull_request = open.number;
+    let author = Some(open.author.clone()).filter(|author| *author != known.work.linewright);
     Some(StatusDetail::Review {
         pull_request,
         author,

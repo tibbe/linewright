@@ -16,11 +16,10 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AfterFailing, Arrived, AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight,
-    Journalled, Next, NotFailed, NotResuming, NumberedSession, Outcome, Output, OutputKey, Query,
-    Ran, Recorded, RunId, SessionEntry, SessionNumber, StageSession, StageVisit, StageVisits,
-    Standing, StartedBy, StartedItem, State, Visit, VisitKind, WaitingEvent, WaitingEventId,
-    WorkerSession, WriteKey,
+    AfterFailing, Arrived, AtStart, Begin, Beside, End, Files, FilesId, InFlight, Journalled, Next,
+    NotFailed, NotResuming, NumberedSession, Outcome, Output, OutputKey, Query, Ran, Recorded,
+    RunId, SessionEntry, SessionNumber, StageSession, StageVisit, StageVisits, StartedBy,
+    StartedItem, State, Visit, VisitKind, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, Money, SessionCost};
 use crate::database::{parse_time, time_text};
@@ -178,45 +177,17 @@ pub(super) async fn arrive(
 ) -> Result<Arrived> {
     let recording = || format!("recording the stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
-    let arrived = come_to(&mut tx, run, moved, to, &Standing::Working, at)
+    let arrived = come_to(&mut tx, run, moved, to, at)
         .await
         .with_context(recording)?;
     tx.commit().await.with_context(recording)?;
     Ok(arrived)
 }
 
-pub(super) async fn come_to_wait(
-    pool: &SqlitePool,
-    run: RunId,
-    moved: &Moved,
-    to: &engine::Position,
-    commit: &CommitId,
-    at: Timestamp,
-) -> Result<CameToWait> {
-    let recording = || format!("recording that the run {run} comes to a wait");
-    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
-    let cancelled = cancel_waiting_beside(&mut tx, run, at)
-        .await
-        .with_context(recording)?;
-    let arrived = come_to(
-        &mut tx,
-        run,
-        moved,
-        to,
-        &Standing::Waiting(commit.clone()),
-        at,
-    )
-    .await
-    .with_context(recording)?;
-    tx.commit().await.with_context(recording)?;
-    Ok(CameToWait { arrived, cancelled })
-}
-
 /// The kind of a visit, as the column `kind` of `run_stages` keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Agent,
-    Wait,
     Group,
 }
 
@@ -224,28 +195,26 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Kind::Agent => "agent",
-            Kind::Wait => "wait",
             Kind::Group => "group",
         }
     }
 
     fn parse(name: &str) -> Result<Kind> {
-        [Kind::Agent, Kind::Wait, Kind::Group]
+        [Kind::Agent, Kind::Group]
             .into_iter()
             .find(|kind| kind.name() == name)
             .with_context(|| format!("{name:?} is no kind of stage"))
     }
 }
 
-/// Records, in `tx`, that run `run`, in flight, came by `moved` to `to` at
-/// `at`, standing there as `standing`. It gives the visits of the stage and
-/// of the groups it entered.
+/// Records, in `tx`, that run `run`, in flight, came by `moved` to the
+/// agent stage `to` at `at`. It gives the visits of the stage and of the
+/// groups it entered.
 async fn come_to(
     tx: &mut sqlx::SqliteConnection,
     run: RunId,
     moved: &Moved,
     to: &engine::Position,
-    standing: &Standing,
     at: Timestamp,
 ) -> Result<Arrived> {
     in_flight_or_fail(&mut *tx, run).await?;
@@ -295,29 +264,18 @@ async fn come_to(
             stage: frame.group.as_str(),
             round: round_at(open.len()),
             kind: Kind::Group,
-            wait_commit: None,
         };
         let visit = insert_visit(&mut *tx, run, &row, at).await?;
         open.push((visit, frame.group.to_string()));
         entered.push(visit_of(visit)?);
     }
-    let (outcome, kind, wait_commit) = match standing {
-        Standing::Working => (Outcome::Working, Kind::Agent, None),
-        Standing::Waiting(commit) => (Outcome::Waiting, Kind::Wait, Some(commit.as_str())),
-    };
     let row = VisitRow {
         parent: open.last().map(|(visit, _)| *visit),
         stage: to.stage.as_str(),
         round: round_at(open.len()),
-        kind,
-        wait_commit,
+        kind: Kind::Agent,
     };
     let visit = insert_visit(&mut *tx, run, &row, at).await?;
-    sqlx::query("UPDATE runs SET outcome = ? WHERE id = ?")
-        .bind(outcome.name())
-        .bind(run.row()?)
-        .execute(&mut *tx)
-        .await?;
     Ok(Arrived {
         visit: visit_of(visit)?,
         entered,
@@ -331,7 +289,6 @@ struct VisitRow<'a> {
     stage: &'a str,
     round: NonZeroU32,
     kind: Kind,
-    wait_commit: Option<&'a str>,
 }
 
 /// Inserts, through `conn`, `row` as run `run`'s next visit, begun at `at`,
@@ -343,8 +300,8 @@ async fn insert_visit(
     at: Timestamp,
 ) -> Result<i64> {
     Ok(sqlx::query_scalar(
-        "INSERT INTO run_stages (run, visit, parent, stage, round, kind, wait_commit, started_at)
-            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7
+        "INSERT INTO run_stages (run, visit, parent, stage, round, kind, started_at)
+            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5, ?6
             FROM run_stages WHERE run = ?1
             RETURNING visit",
     )
@@ -353,7 +310,6 @@ async fn insert_visit(
     .bind(row.stage)
     .bind(i64::from(row.round.get()))
     .bind(row.kind.name())
-    .bind(row.wait_commit)
     .bind(time_text(at))
     .fetch_one(conn)
     .await?)
@@ -367,8 +323,7 @@ fn visit_of(visit: i64) -> Result<Visit> {
 }
 
 /// Ends, through `conn`, the visits `groups` of run `run` at `at`, with the
-/// outcome of its last visit to an agent stage or a wait, the stage that
-/// ended them.
+/// outcome of its last visit to an agent stage, the stage that ended them.
 async fn end_groups(
     conn: &mut sqlx::SqliteConnection,
     run: RunId,
@@ -393,38 +348,6 @@ async fn end_groups(
             .await?;
     }
     Ok(())
-}
-
-/// Records, in `tx`, each run other than `run` that waits on `run`'s pull
-/// request as cancelled at `at`, and gives them.
-async fn cancel_waiting_beside(
-    tx: &mut sqlx::SqliteConnection,
-    run: RunId,
-    at: Timestamp,
-) -> Result<Vec<RunId>> {
-    let cancelled: Vec<i64> = sqlx::query_scalar(
-        "UPDATE runs SET outcome = ?1, ended_at = ?2
-            WHERE outcome = ?3 AND id != ?4
-                AND pull = (SELECT pull FROM runs WHERE id = ?4)
-            RETURNING id",
-    )
-    .bind(Outcome::Cancelled.name())
-    .bind(time_text(at))
-    .bind(Outcome::Waiting.name())
-    .bind(run.row()?)
-    .fetch_all(&mut *tx)
-    .await?;
-    for id in &cancelled {
-        sqlx::query(
-            "UPDATE run_stages SET ended_at = ?
-                WHERE run = ? AND ended_at IS NULL AND kind <> 'group'",
-        )
-        .bind(time_text(at))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    }
-    cancelled.into_iter().map(RunId::of_row).collect()
 }
 
 pub(super) async fn stage_ended(
@@ -634,7 +557,7 @@ pub(super) async fn took(pool: &SqlitePool, run: RunId, head: &CommitId) -> Resu
 pub(super) async fn clones(pool: &SqlitePool) -> Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT clone FROM runs WHERE clone IS NOT NULL
-            AND (outcome IN ('working', 'waiting') OR (outcome = 'failed' AND discarded = 0))
+            AND (outcome = 'working' OR (outcome = 'failed' AND discarded = 0))
             ORDER BY id",
     )
     .fetch_all(pool)
@@ -1351,45 +1274,23 @@ pub(super) async fn resuming(pool: &SqlitePool) -> Result<Vec<(RunId, Timestamp)
         .collect()
 }
 
-pub(super) async fn resume(
-    pool: &SqlitePool,
-    run: RunId,
-    at: Timestamp,
-) -> Result<Result<Vec<RunId>, NotResuming>> {
+pub(super) async fn resume(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotResuming>> {
     let resuming = || format!("resuming the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(resuming)?;
     let Ok(Some(_)) = failed(&mut *tx, run).await.with_context(resuming)? else {
         return Ok(Err(NotResuming));
     };
-    let at_a_wait: bool = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT kind = 'wait' FROM run_stages
-            WHERE run = ? AND kind <> 'group' ORDER BY visit DESC LIMIT 1), 0)",
-    )
-    .bind(run.row()?)
-    .fetch_one(&mut *tx)
-    .await
-    .with_context(resuming)?;
-    let (outcome, cancelled) = if at_a_wait {
-        (
-            Outcome::Waiting,
-            cancel_waiting_beside(&mut tx, run, at)
-                .await
-                .with_context(resuming)?,
-        )
-    } else {
-        (Outcome::Working, Vec::new())
-    };
     sqlx::query(
         "UPDATE runs SET reason = NULL, ended_at = NULL, resuming_since = NULL, outcome = ?
             WHERE id = ?",
     )
-    .bind(outcome.name())
+    .bind(Outcome::Working.name())
     .bind(run.row()?)
     .execute(&mut *tx)
     .await
     .with_context(resuming)?;
     tx.commit().await.with_context(resuming)?;
-    Ok(Ok(cancelled))
+    Ok(Ok(()))
 }
 
 pub(super) async fn discard(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotFailed>> {
@@ -1419,7 +1320,7 @@ pub(super) async fn in_flight(pool: &SqlitePool, work_dir: &Path) -> Result<Vec<
     let reading = || "reading the runs in flight".to_owned();
     let mut tx = pool.begin().await.with_context(reading)?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{SELECT_RUNS} WHERE outcome IN ('working', 'waiting') ORDER BY id"
+        "{SELECT_RUNS} WHERE outcome = 'working' ORDER BY id"
     )))
     .fetch_all(&mut *tx)
     .await
@@ -1463,15 +1364,15 @@ async fn going_on(
             .fetch_one(&mut **tx)
             .await
             .with_context(reading)?;
-    let (result, wait_commit): (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT result, wait_commit FROM run_stages WHERE run = ? AND kind <> 'group'
+    let result: Option<String> = sqlx::query_scalar(
+        "SELECT result FROM run_stages WHERE run = ? AND kind <> 'group'
             ORDER BY visit DESC LIMIT 1",
     )
     .bind(run.id.row()?)
     .fetch_optional(&mut **tx)
     .await
     .with_context(reading)?
-    .unwrap_or_default();
+    .flatten();
     let result = result
         .map(|text| serde_json::from_str(&text))
         .transpose()
@@ -1492,7 +1393,6 @@ async fn going_on(
         Beside {
             files: FilesId(files),
             result,
-            wait_commit: wait_commit.as_deref().map(CommitId::from),
             clone,
             taken: taken.as_deref().map(CommitId::from),
             operator_env,
@@ -1859,7 +1759,6 @@ async fn recorded(
                     .map(serde_json::from_str)
                     .transpose()?,
             },
-            Kind::Wait => VisitKind::Wait,
             Kind::Group => VisitKind::Group {
                 stages: StageVisits::default(),
             },

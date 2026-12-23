@@ -56,7 +56,7 @@ fn ended_words(ended: Ended) -> Phrase {
 /// A thing an item waits for, as a line of Waiting for.
 pub fn waiting_for_line(wait: &WaitFor) -> Phrase {
     match wait {
-        WaitFor::Run(id) => Phrase::from(format!("run {id}, until it ends or comes to a wait")),
+        WaitFor::Run(id) => Phrase::from(format!("run {id}, until it ends")),
         WaitFor::Blocked(blockers) => {
             let until = if blockers.len() == 1 {
                 ", until it is closed"

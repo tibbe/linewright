@@ -310,7 +310,8 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
         .open_issue("maintainer", "Do the thing", "Please.", &[]);
     let pull = world.persons_pull_closing(issue).await;
     let store: &dyn Store = &*world.store;
-    let head = store.pull_head(pull).await.unwrap();
+    let head =
+        linewright_core::git::CommitId::from(store.pull(pull).await.unwrap().head_sha.as_str());
     world
         .store
         .set_checks(

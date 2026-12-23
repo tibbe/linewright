@@ -1,5 +1,5 @@
 //! The run shell: does for one run what the engine decides, from its start
-//! until it ends or comes to a wait. Each step is the engine's: the shell
+//! until it ends. Each step is the engine's: the shell
 //! does it, reports what happened, and does the next.
 
 use std::collections::BTreeMap;
@@ -149,53 +149,22 @@ pub(crate) struct Begun {
 pub(crate) enum Whence {
     /// At its start.
     Start,
-    /// At the agent stage or the wait at this position, which it comes to
+    /// At the agent stage at this position, which it comes to
     /// from outside every group, its entry left out.
     AtStage(Position),
     /// Where a restart left it in flight, as the record kept it.
     Restart(Restored),
     /// Where it failed, as the record kept it, a person having resumed it.
     Resume(Restored),
-    /// At the end of its wait, with `outcome`: the wait came as `visit`,
-    /// and `taken` is the head of its branch that it last took or pushed.
-    WaitEnded {
-        outcome: Outcome,
-        visit: Visit,
-        taken: Option<CommitId>,
-    },
 }
 
-/// What a drive takes a run up from: its start, a restart, or the end of
-/// its wait with an outcome.
+/// What a drive takes a run up from: its start, a stage, a restart or a
+/// resume.
 enum First {
     Started,
     AtStage(Position),
     Restarted,
     Resumed,
-    /// The wait that came as `visit` ended.
-    WaitEnded {
-        outcome: Outcome,
-        visit: Visit,
-    },
-}
-
-/// What a run that came to a wait goes on from once the wait ends: what
-/// it started from, and where it was.
-#[derive(Clone, Debug)]
-pub(crate) struct Parked {
-    /// The files that the run started from.
-    pub files: Arc<Files>,
-    /// The operator's `session-env` and `session-pass-env` as the run
-    /// started.
-    pub operator_env: Arc<OperatorEnv>,
-    /// What started the run.
-    pub event: EventJson,
-    /// The run's branch, `None` for the default branch.
-    pub branch: Option<String>,
-    /// The wait, as the run came to it.
-    pub visit: Visit,
-    /// The head of its branch that it last took or pushed.
-    pub taken: Option<CommitId>,
 }
 
 /// What the record kept of a run that a restart left in flight, beside
@@ -299,13 +268,6 @@ pub(crate) enum Driven {
     Done,
     Failed,
     Cancelled,
-    /// At a wait, which a later step ends, to go on from `parked`. Coming
-    /// to it cancelled the runs `cancelled`, which waited on its pull
-    /// request.
-    Waiting {
-        parked: Box<Parked>,
-        cancelled: Vec<RunId>,
-    },
     /// Stopped by [`Stop::Exit`], in flight, its clone kept.
     Stopped,
 }
@@ -317,8 +279,7 @@ pub(crate) struct Drove {
 }
 
 /// Drives the run `begun`, which `shell` recorded, from its start, or from
-/// where a restart left it, until it ends, comes to a wait or `stops` stops
-/// it.
+/// where a restart left it, until it ends or `stops` stops it.
 pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drove {
     let Begun {
         state,
@@ -341,21 +302,6 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
             clone,
             taken,
         }) => (stage, clone, taken, First::Resumed),
-        Whence::WaitEnded {
-            outcome,
-            visit,
-            taken,
-        } => (
-            Some(KeptStage {
-                visit,
-                result: Some(wait_result(&outcome)),
-                ended: false,
-                cost: None,
-            }),
-            None,
-            taken,
-            First::WaitEnded { outcome, visit },
-        ),
     };
     let mut run = Run {
         shell: &shell,
@@ -367,7 +313,6 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         clone: None,
         clone_kept,
         taken,
-        moved_to: None,
         filed: Vec::new(),
         stops,
         journal: std::collections::BTreeMap::new(),
@@ -398,12 +343,6 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
     }
 }
 
-/// What the record keeps as the result of a wait that ended with
-/// `outcome`: its outcome alone.
-fn wait_result(outcome: &Outcome) -> Value {
-    serde_json::json!({ "outcome": outcome.as_str() })
-}
-
 /// A run as its drive has it.
 struct Run<'a> {
     shell: &'a Shell,
@@ -420,9 +359,6 @@ struct Run<'a> {
     /// The head of the run's branch in the store when the run last pushed it
     /// or took it.
     taken: Option<CommitId>,
-    /// The head that the run's own writes last moved its branch to since
-    /// its current agent stage began, which its next wait tracks.
-    moved_to: Option<CommitId>,
     /// The issues filed by the outputs of the result being made.
     filed: Vec<Number>,
     stops: Stops,
@@ -520,17 +456,16 @@ impl Run<'_> {
 
     /// The next step after `happened`, by the engine.
     fn next(&self, happened: Happened) -> Result<Advance> {
-        advance(&self.state, self.files.pipeline(), happened, self.now())
-            .map_err(|mismatch| anyhow!(mismatch))
+        advance(&self.state, self.files.pipeline(), happened).map_err(|mismatch| anyhow!(mismatch))
     }
 
-    /// Drives the run on from `first`: its start, a restart that left it
-    /// in flight, or the end of its wait.
+    /// Drives the run on from `first`: its start, a stage, a restart that
+    /// left it in flight, or a resume.
     async fn go(&mut self, first: First) -> Result<Driven> {
         let mut step = match first {
             First::Started => self.next(Happened::Started)?,
             First::AtStage(position) => {
-                engine::come_to(&self.state, self.files.pipeline(), position, self.now())
+                engine::come_to(&self.state, self.files.pipeline(), position)
                     .map_err(|mismatch| anyhow!(mismatch))?
             }
             First::Restarted => {
@@ -550,14 +485,10 @@ impl Run<'_> {
                 self.full_timeout = matches!(step, Advance::Work { .. });
                 step
             }
-            First::WaitEnded { outcome, visit } => {
-                self.wait_ended(&outcome, visit).await?;
-                self.next(Happened::WaitEnded(outcome))?
-            }
         };
         loop {
             let stop = match (&step, self.stops.now()) {
-                (Advance::Make { .. } | Advance::Work { .. } | Advance::Wait { .. }, stop)
+                (Advance::Make { .. } | Advance::Work { .. }, stop)
                 | (Advance::Done { .. }, stop @ Some(Stop::Cancel)) => stop,
                 (
                     Advance::Done { .. } | Advance::Fail(_) | Advance::Cancelled | Advance::Discard,
@@ -647,7 +578,6 @@ impl Run<'_> {
                 }
                 Advance::Work { position, moved } => {
                     self.state.at = At::Working(position.clone());
-                    self.moved_to = None;
                     match Box::pin(self.agent_stage(&position, &moved)).await? {
                         StageWent::Done if self.only_at(&position.stage) => Advance::Done {
                             moved: Moved::default(),
@@ -658,55 +588,6 @@ impl Run<'_> {
                         }
                         StageWent::Stopped => return self.stopped_now().await,
                     }
-                }
-                Advance::Wait {
-                    position,
-                    deadline,
-                    moved,
-                } => {
-                    let pull = self
-                        .state
-                        .pull
-                        .context("a run comes to a wait only with a pull request")?;
-                    let commit = match self.moved_to.take() {
-                        Some(head) => head,
-                        None => self
-                            .shell
-                            .sessions
-                            .store
-                            .pull_head(pull)
-                            .await
-                            .with_context(|| format!("reading the head of {pull} to wait on"))?,
-                    };
-                    let came = Box::pin(self.shell.runs.come_to_wait(
-                        self.id(),
-                        &moved,
-                        &position,
-                        &commit,
-                        self.now(),
-                    ))
-                    .await?;
-                    Box::pin(self.record_groups_input(&moved, &came.arrived)).await?;
-                    self.state.at = At::Waiting {
-                        position,
-                        deadline,
-                        commit,
-                    };
-                    if let Err(error) = self.let_clone_go().await {
-                        warn!(run = %self.id(), error = format!("{error:#}"), "letting go of the clone of a waiting run");
-                    }
-                    info!(run = %self.id(), at = ?self.state.at, "the run waits");
-                    return Ok(Driven::Waiting {
-                        parked: Box::new(Parked {
-                            files: Arc::clone(&self.files),
-                            operator_env: Arc::clone(&self.operator_env),
-                            event: self.event.clone(),
-                            branch: self.branch.clone(),
-                            visit: came.arrived.visit,
-                            taken: self.taken.clone(),
-                        }),
-                        cancelled: came.cancelled,
-                    });
                 }
                 Advance::Done { .. } => {
                     self.shell.runs.done(self.id(), self.now()).await?;
@@ -737,7 +618,6 @@ impl Run<'_> {
                 Advance::Cancelled => self.cancelled().await,
                 other @ (Advance::Make { .. }
                 | Advance::Work { .. }
-                | Advance::Wait { .. }
                 | Advance::Done { .. }
                 | Advance::Fail(_)
                 | Advance::Discard) => Err(anyhow!("a stopped run is cancelled, not {other:?}")),
@@ -798,18 +678,6 @@ impl Run<'_> {
                 self.let_clone_go().await?;
             }
         }
-        self.read_journal().await
-    }
-
-    /// Records that the run's wait, which came as `visit`, ended with
-    /// `outcome`, before any output of the result, so that a restart makes
-    /// those left, and takes up the journal of its writes.
-    async fn wait_ended(&mut self, outcome: &Outcome, visit: Visit) -> Result<()> {
-        info!(run = %self.id(), outcome = %outcome, "the run's wait ends");
-        self.shell
-            .runs
-            .accepted(self.id(), visit, &wait_result(outcome), None)
-            .await?;
         self.read_journal().await
     }
 
@@ -2032,11 +1900,10 @@ impl Run<'_> {
     }
 
     /// Takes in what a write made: the run's pull request, which it then
-    /// holds, the head it moved the run's branch to, or the head the run
-    /// goes on from.
+    /// holds, or the head the run goes on from.
     async fn wrote(&mut self, written: &Written) -> Result<Option<Output>> {
         Ok(match written {
-            Written::Done => None,
+            Written::Done | Written::Moved { .. } => None,
             Written::Filed { number, .. } => Some(Output::Issue(number.0)),
             Written::Opened { pull } => {
                 self.state.pull = Some(*pull);
@@ -2046,16 +1913,7 @@ impl Run<'_> {
                 }
                 Some(Output::PullRequest(pull.0))
             }
-            Written::Pushed { head } => {
-                self.moved_to = Some(head.clone());
-                self.took(head.clone()).await?;
-                None
-            }
-            Written::Moved { head } => {
-                self.moved_to = Some(head.clone());
-                None
-            }
-            Written::Took { head } | Written::Unchanged { head } => {
+            Written::Pushed { head } | Written::Took { head } | Written::Unchanged { head } => {
                 self.took(head.clone()).await?;
                 None
             }
@@ -2272,7 +2130,7 @@ pub(crate) fn next_session_at(
 fn agent<'a>(files: &'a Files, name: &StageName) -> Option<&'a AgentStage> {
     match files.pipeline().stage(name) {
         Some(Stage::Agent(agent)) => Some(agent),
-        Some(Stage::Wait(_) | Stage::Group(_)) | None => None,
+        Some(Stage::Group(_)) | None => None,
     }
 }
 

@@ -51,6 +51,7 @@ workers:
     effort: high
   implement: {}
   fix-ci: {}
+  check: {}
   scout: {}
 on:
   - event: issue_labeled
@@ -92,8 +93,9 @@ stages:
       done:
         then: checks
   checks:
-    wait: checks
-    deadline: 6h
+    worker: check
+    prompt: prompts/checks.md
+    result: results/checks.schema.json
     next:
       passed: {}
       failed:
@@ -112,8 +114,9 @@ stages:
           done:
             then: checks-again
       checks-again:
-        wait: checks
-        deadline: 6h
+        worker: check
+        prompt: prompts/checks.md
+        result: results/checks.schema.json
         next:
           passed:
             then: end
@@ -208,12 +211,10 @@ fn the_specs_examples_check_with_no_problem() {
         &Then::Stage(StageName::new("checks").unwrap())
     );
 
-    let Some(Stage::Wait(checks)) = pipeline.stages().get(&StageName::new("checks").unwrap())
+    let Some(Stage::Agent(checks)) = pipeline.stages().get(&StageName::new("checks").unwrap())
     else {
-        panic!("checks is a wait");
+        panic!("checks is an agent stage");
     };
-    assert_eq!(checks.wait(), WaitFor::Checks);
-    assert_eq!(checks.deadline(), Duration::from_hours(6));
     assert_eq!(checks.next().get("passed").unwrap(), &Then::End);
 
     let Some(Stage::Group(fix)) = pipeline
@@ -236,7 +237,7 @@ fn the_specs_examples_check_with_no_problem() {
     );
     assert!(matches!(
         fix.stages().get(&StageName::new("checks-again").unwrap()),
-        Some(Stage::Wait(_))
+        Some(Stage::Agent(_))
     ));
 }
 
@@ -356,7 +357,14 @@ fn the_stages_of_a_pipeline_are_found_at_any_depth_with_the_groups_around_them()
         .collect();
     assert_eq!(
         agents,
-        ["design", "implement", "fix-ci", "missing-regression-tests"]
+        [
+            "design",
+            "implement",
+            "checks",
+            "fix-ci",
+            "checks-again",
+            "missing-regression-tests"
+        ]
     );
     let targets: Vec<(&str, TargetKind)> = pipeline
         .targets()
@@ -368,8 +376,10 @@ fn the_stages_of_a_pipeline_are_found_at_any_depth_with_the_groups_around_them()
         [
             ("design", TargetKind::Agent),
             ("implement", TargetKind::Agent),
+            ("checks", TargetKind::Agent),
             ("fix-checks", TargetKind::Group),
             ("fix-ci", TargetKind::Agent),
+            ("checks-again", TargetKind::Agent),
             ("missing-regression-tests", TargetKind::Agent),
         ]
     );
@@ -409,12 +419,6 @@ stages:
           done: {}
     next:
       done: {}
-  d:
-    wait: checks
-    deadline: 1h
-    next:
-      passed: {}
-      failed: {}
 ",
     )
     .unwrap();
@@ -428,7 +432,6 @@ stages:
 
     assert_eq!(workers("l"), ["w", "v"]);
     assert_eq!(workers("b"), ["v"]);
-    assert!(workers("d").is_empty(), "a wait has no worker");
     assert_eq!(workers("nowhere"), Vec::<String>::new());
 }
 
@@ -596,8 +599,9 @@ stages:
       done:
         then: checks
   checks:
-    wait: checks
-    deadline: 6h
+    worker: build
+    prompt: prompts/checks.md
+    result: results/checks.schema.json
     next:
       passed:
         then: merge
@@ -618,8 +622,9 @@ stages:
             then: checks-again
           gave-up: {}
       checks-again:
-        wait: checks
-        deadline: 2h
+        worker: build
+        prompt: prompts/checks.md
+        result: results/checks.schema.json
         next:
           passed:
             then: end
@@ -630,8 +635,9 @@ stages:
         then: merge
       gave-up: {}
   merge:
-    wait: merge-allowed
-    deadline: 7d
+    worker: build
+    prompt: prompts/merge.md
+    result: results/merge.schema.json
     next:
       allowed: {}
       behind: {}
@@ -734,7 +740,7 @@ fn a_name_that_is_not_lowercase_letters_and_digits_in_groups_is_a_problem() {
     for name in ["Fix-ci", "fix_ci", "fix--ci", "-fix", "fix-", "fix ci"] {
         assert_problems(
             &with_stages(&format!(
-                "  {name:?}:\n    wait: checks\n    deadline: 6h\n    next:\n      \
+                "  {name:?}:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      \
                  passed: {{}}\n      failed: {{}}\n"
             )),
             &[&format!("the stage's name `{name}` {groups}")],
@@ -757,8 +763,8 @@ fn a_name_that_is_not_lowercase_letters_and_digits_in_groups_is_a_problem() {
     );
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 2\n    start: Fix\n    stages:\n      fix:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+            "  l:\n    loop: 2\n    start: Fix\n    stages:\n      fix:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
              passed: {}\n      failed: {}\n",
         ),
         &[&format!("the group `l`'s `start` `Fix` {groups}")],
@@ -779,7 +785,7 @@ fn a_name_longer_than_32_characters_is_a_problem() {
     assert_eq!(name.len(), 33);
     assert_problems(
         &with_stages(&format!(
-            "  {name}:\n    wait: checks\n    deadline: 6h\n    next:\n      passed: {{}}\n      failed: {{}}\n"
+            "  {name}:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      passed: {{}}\n      failed: {{}}\n"
         )),
         &[&format!(
             "the stage's name `{name}` is longer than 32 characters"
@@ -787,7 +793,7 @@ fn a_name_longer_than_32_characters_is_a_problem() {
     );
     let fits = &name[..32];
     assert!(check(&with_stages(&format!(
-        "  {fits}:\n    wait: checks\n    deadline: 6h\n    next:\n      passed: {{}}\n      failed: {{}}\n"
+        "  {fits}:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      passed: {{}}\n      failed: {{}}\n"
     )))
     .is_ok());
 }
@@ -796,7 +802,7 @@ fn a_name_longer_than_32_characters_is_a_problem() {
 fn end_names_no_stage_and_no_worker() {
     assert_problems(
         &with_stages(
-            "  end:\n    wait: checks\n    deadline: 6h\n    next:\n      passed: {}\n      failed: {}\n",
+            "  end:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      passed: {}\n      failed: {}\n",
         ),
         &["`end` is not a stage's name"],
     );
@@ -872,10 +878,6 @@ fn a_place_without_a_key_that_it_needs_is_a_problem() {
         ],
     );
     assert_problems(
-        &with_stages("  c:\n    wait: checks\n    next:\n      passed: {}\n      failed: {}\n"),
-        &["the stage `c` has no `deadline`"],
-    );
-    assert_problems(
         &with_stages("  l:\n    loop: 2\n    stages: {}\n"),
         &[
             "the stage `l` has no `start`",
@@ -905,14 +907,8 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
     );
     assert_problems(
         &with_stages(
-            "  c:\n    wait: checks\n    deadline: 6h\n    then: a\n    next:\n      passed: {}\n      failed: {}\n",
-        ),
-        &["the stage `c` has the key `then`: a wait's keys are `wait`, `deadline` and `next`"],
-    );
-    assert_problems(
-        &with_stages(
-            "  l:\n    loop: 1\n    start: x\n    then: a\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+            "  l:\n    loop: 1\n    start: x\n    then: a\n    stages:\n      x:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
              passed: {}\n      failed: {}\n",
         ),
         &[
@@ -944,8 +940,8 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
 fn two_stages_of_one_name_are_a_problem() {
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 1\n    start: a\n    stages:\n      a:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+            "  l:\n    loop: 1\n    start: a\n    stages:\n      a:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
              passed: {}\n      failed: {}\n",
         ),
         &["two stages are named `a`"],
@@ -1239,46 +1235,28 @@ fn the_settings_of_can_are_read_with_each_left_out_at_its_default() {
     assert_eq!(a.can().get(OutputName::CreateIssue), None);
 }
 
-/// The stage `c`, a wait for `wait` with `next`.
-fn wait_stage(wait: &str, next: &str) -> String {
-    with_stages(&format!(
-        "  c:\n    wait: {wait}\n    deadline: 6h\n    next:\n{next}"
-    ))
-}
-
 #[test_log::test]
-fn a_wait_for_what_a_run_cannot_wait_for_is_a_problem() {
+fn a_stage_of_a_wait_is_no_kind_of_stage_and_has_the_keys_of_none() {
+    let agent_keys = "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`";
     assert_problems(
-        &wait_stage("review", "      passed: {}\n"),
-        &["the stage `c` waits for `review`: a run can wait for `checks` or `merge-allowed`"],
-    );
-}
-
-#[test_log::test]
-fn a_waits_next_has_an_entry_for_each_of_its_outcomes_and_no_other() {
-    assert_problems(
-        &wait_stage("checks", "      passed: {}\n      flaky: {}\n"),
+        &with_stages(
+            "  c:\n    wait: checks\n    deadline: 6h\n    next:\n      passed: {}\n      failed: {}\n",
+        ),
         &[
-            "the stage `c`'s `next` has no entry for the outcome `failed`, which a wait for \
-             `checks` has",
-            "the stage `c`'s `next` has an entry for `flaky`, which is not an outcome that a \
-             wait for `checks` has",
+            "the stage `c` has no `worker`",
+            "the stage `c` has no `prompt`",
+            "the stage `c` has no `result`",
+            &format!("the stage `c` has the key `wait`: {agent_keys}"),
+            &format!("the stage `c` has the key `deadline`: {agent_keys}"),
         ],
     );
-    assert!(
-        check(&wait_stage(
-            "merge-allowed",
-            "      allowed: {}\n      behind: {}\n"
-        ))
-        .is_ok()
-    );
 }
 
-/// The loop `l`, of `rounds` rounds, its own stage `x` a wait.
+/// The loop `l`, of `rounds` rounds, its own stage `x` an agent stage.
 fn a_loop(rounds: &str) -> String {
     with_stages(&format!(
-        "  l:\n    loop: {rounds}\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-         deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+        "  l:\n    loop: {rounds}\n    start: x\n    stages:\n      x:\n        worker: w\n        \
+         prompt: p.md\n        result: r.json\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
          passed: {{}}\n      failed: {{}}\n"
     ))
 }
@@ -1299,7 +1277,7 @@ fn a_loop_that_is_no_whole_number_of_rounds_is_a_problem() {
 
 /// A group in a group in a loop. Each round of `outer` builds, then
 /// verifies: a review that approves ends `verify` and `outer`, and one
-/// that asks for changes has `fix-up` fix them and wait for the checks.
+/// that asks for changes has `fix-up` fix them and check them.
 /// Checks that pass end `fix-up` and `verify` with `passed`, which starts
 /// the next round of `outer`; checks that fail end all three groups and
 /// the run.
@@ -1345,8 +1323,9 @@ stages:
                   done:
                     then: ci
               ci:
-                wait: checks
-                deadline: 6h
+                worker: w
+                prompt: p.md
+                result: r.json
                 next:
                   passed: {}
                   failed: {}
@@ -1431,8 +1410,8 @@ fn a_group_in_a_group_in_a_loop_ends_each_group_with_the_outcome_that_its_next_m
 fn a_start_that_is_no_stage_of_the_group_is_a_problem() {
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 2\n    start: a\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+            "  l:\n    loop: 2\n    start: a\n    stages:\n      x:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
              passed: {}\n      failed: {}\n",
         ),
         &["the group `l` starts with `a`, which is not a stage of the group"],
@@ -1460,8 +1439,8 @@ fn a_group_that_no_outcome_ends_is_a_problem() {
 fn a_groups_next_has_an_entry_for_each_outcome_that_ends_it_and_no_other() {
     assert_problems(
         &with_stages(
-            "  g:\n    start: x\n    stages:\n      x:\n        wait: checks\n        deadline: 1h\n        \
-             next:\n          passed: {}\n          failed:\n            then: y\n      y:\n        \
+            "  g:\n    start: x\n    stages:\n      x:\n        worker: w\n        prompt: p.md\n        \
+             result: r.json\n        next:\n          passed: {}\n          failed:\n            then: y\n      y:\n        \
              worker: w\n        prompt: p.md\n        result: r.json\n        next:\n          \
              gave-up: {}\n    next:\n      passed: {}\n      failed: {}\n",
         ),
@@ -1491,8 +1470,8 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
     );
     let in_loop = |then: &str| {
         with_stages(&format!(
-            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed:\n            then: {then}\n          \
+            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed:\n            then: {then}\n          \
              failed: {{}}\n    next:\n      failed:\n        then: a\n"
         ))
     };
@@ -1509,8 +1488,8 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
     );
     let in_group = |then: &str| {
         with_stages(&format!(
-            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
              passed: {{}}\n      failed: {{}}\n  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
              next:\n      done:\n        then: {then}\n"
         ))
@@ -1577,8 +1556,8 @@ fn a_path_back_to_a_stage_outside_a_loop_is_a_problem() {
     );
     assert_problems(
         &with_stages(&format!(
-            "{}  l:\n    loop: 1\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+            "{}  l:\n    loop: 1\n    start: x\n    stages:\n      x:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
              passed:\n        then: b\n      failed: {{}}\n",
             stage("b", "l")
         )),
@@ -2113,20 +2092,6 @@ fn an_output_on_an_issue_where_the_item_is_a_pull_request_is_a_problem() {
 }
 
 #[test_log::test]
-fn a_wait_for_a_pull_request_that_the_event_rules_out_is_a_problem() {
-    assert_problems(
-        &format!(
-            "{}  c:\n    wait: merge-allowed\n    deadline: 1d\n    next:\n      allowed: {{}}\n      behind: {{}}\non:\n  - event: cron_fired\n    schedule:\n      cron: \"0 * * * *\"\n    then: c\n",
-            with_stages("")
-        ),
-        &[
-            "the stage `c` waits for `merge-allowed`, and entry 1 of `on` leads there: a run that \
-           `cron_fired` starts has no pull request",
-        ],
-    );
-}
-
-#[test_log::test]
 fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
     let text = "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        \
          worker: w\n        prompt: p.md\n        result: r.json\n        can:\n          \
@@ -2173,17 +2138,21 @@ stages:
       done:
         then: after
   after:
-    wait: checks
-    deadline: 1h
+    worker: w
+    prompt: p.md
+    result: r.json
+    can:
+      mark_pull_request_as_ready_for_review: {}
     next:
-      passed: {}
-      failed: {}
+      done: {}
   elsewhere:
-    wait: merge-allowed
-    deadline: 1h
+    worker: w
+    prompt: p.md
+    result: r.json
+    can:
+      close_pull_request: {}
     next:
-      allowed: {}
-      behind: {}
+      done: {}
 on:
   - event: workflow_run_completed
     then: x
@@ -2191,8 +2160,8 @@ on:
     assert_problems(
         text,
         &[
-            "the stage `after` waits for `checks`, and entry 1 of `on` leads there: a run that \
-           `workflow_run_completed` starts has no pull request",
+            "the stage `after` can ask for `mark_pull_request_as_ready_for_review`, and entry 1 of \
+             `on` leads there: a run that `workflow_run_completed` starts has no pull request",
         ],
     );
 }
@@ -2222,8 +2191,11 @@ stages:
       done:
         then: b
   b:
-    wait: checks
-    deadline: soon
+    worker: w
+    prompt: p.md
+    result: r.json
+    can:
+      mark_pull_request_as_ready_for_review: {}
     next:
       passed:
         then: a
@@ -2237,12 +2209,11 @@ stages:
             "entry 1 of `on` specifies the event `issue_labled`, which is not an event",
             "the stage `a` has the key `colour`: an agent stage's keys are `worker`, `prompt`, \
              `result`, `can` and `next`",
-            "the stage `b`'s `deadline` is `soon`, not a duration such as `6h`",
             "a path leads from the stage `a` back to it, by `b` and `a`: only a loop repeats stages",
             "the stage `a` can ask for `add_comment`, and entry 2 of `on` leads there: a run \
              that `cron_fired` starts has no item",
-            "the stage `b` waits for `checks`, and entry 2 of `on` leads there: a run that \
-             `cron_fired` starts has no pull request",
+            "the stage `b` can ask for `mark_pull_request_as_ready_for_review`, and entry 2 of `on` \
+             leads there: a run that `cron_fired` starts has no pull request",
         ],
     );
 }
@@ -2335,8 +2306,8 @@ fn each_path_back_through_other_stages_is_a_problem_of_its_own() {
 fn a_stage_of_a_loop_that_shares_its_name_with_one_outside_leads_to_the_one_of_its_loop() {
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 2\n    start: a\n    stages:\n      a:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed:\n            then: a\n          failed: {}\n    \
+            "  l:\n    loop: 2\n    start: a\n    stages:\n      a:\n        worker: w\n        \
+             prompt: p.md\n        result: r.json\n        next:\n          passed:\n            then: a\n          failed: {}\n    \
              next:\n      failed: {}\n",
         ),
         &["two stages are named `a`"],
@@ -2347,8 +2318,8 @@ fn a_stage_of_a_loop_that_shares_its_name_with_one_outside_leads_to_the_one_of_i
 fn a_group_whose_outcomes_its_stages_problems_hide_has_no_problem_of_its_outcomes() {
     assert_problems(
         &with_stages(
-            "  g:\n    start: x\n    stages:\n      x:\n        wait: checks\n        deadline: 1h\n        \
-             next:\n          passed:\n            then: Bad\n          failed: {}\n    next:\n      \
+            "  g:\n    start: x\n    stages:\n      x:\n        worker: w\n        prompt: p.md\n        \
+             result: r.json\n        next:\n          passed:\n            then: Bad\n          failed: {}\n    next:\n      \
              failed: {}\n",
         ),
         &[

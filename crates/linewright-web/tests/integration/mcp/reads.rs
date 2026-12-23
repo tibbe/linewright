@@ -196,7 +196,7 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
     assert_eq!(
         waiting["waiting_for"],
         json!([
-            { "thing": { "kind": "run", "run_id": 7 }, "until": "the run ends or comes to a wait" },
+            { "thing": { "kind": "run", "run_id": 7 }, "until": "the run ends" },
             {
                 "thing": { "kind": "issue", "number": 2, "title": "Fix the build" },
                 "until": "the issue is closed"

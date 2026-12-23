@@ -335,7 +335,7 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
 }
 
 /// [`PIPELINE_FILES`] with `implement` in the group `build`, whose inner
-/// group `polish` holds `review` and the wait `checks`.
+/// group `polish` holds `review`.
 const GROUPED_PIPELINE: &str = "workers:
   agent: {}
 on:
@@ -369,20 +369,11 @@ stages:
             prompt: prompts/implement.md
             result: results/implement.schema.json
             next:
-              done:
-                then: checks
-          checks:
-            wait: checks
-            deadline: 1h
-            next:
-              passed: {}
-              failed: {}
+              done: {}
         next:
-          passed: {}
-          failed: {}
+          done: {}
     next:
-      passed: {}
-      failed: {}
+      done: {}
 ";
 
 #[test_log::test(tokio::test)]
@@ -441,7 +432,7 @@ async fn new_benchmark_offers_the_agent_stages_and_groups_in_the_order_of_the_pi
         refused
             .html()
             .contains("The pipeline has no agent stage or group named checks."),
-        "a wait is no target: {}",
+        "a name of no stage is no target: {}",
         refused.html()
     );
 }

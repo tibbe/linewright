@@ -55,7 +55,7 @@ pub struct RunHeading {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     pub started_at: Timestamp,
-    /// From its start to its end, waits included, or so far.
+    /// From its start to its end, or so far.
     pub duration_seconds: i64,
     pub outcome: Outcome,
     /// Whether the failed run was discarded.
@@ -69,8 +69,8 @@ pub struct RunHeading {
     pub started_no_session: bool,
 }
 
-/// A run's heading, with each time that it came to an agent stage or a
-/// wait, in order: what Run shows above its transcripts.
+/// A run's heading, with each time that it came to an agent stage, in
+/// order: what Run shows above its transcripts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunOutline {
     pub heading: RunHeading,
@@ -93,7 +93,7 @@ impl RunOutline {
     }
 }
 
-/// A time that a run came to an agent stage or a wait, or entered a group,
+/// A time that a run came to an agent stage, or entered a group,
 /// as Run's Stages show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageScreen {
@@ -113,7 +113,7 @@ pub struct StageScreen {
     /// How long the run was at it, or has been so far.
     pub duration_seconds: i64,
     /// For a group, the times the run came to its own stages, in order;
-    /// `None` for an agent stage or a wait.
+    /// `None` for an agent stage.
     pub stages: Option<Vec<StageScreen>>,
 }
 
@@ -124,8 +124,7 @@ pub enum StageOutcome {
     /// By its name in the pipeline; `None` for a stage that the run's end
     /// ended, failed or cancelled, before the run went on from it.
     Named(Option<String>),
-    /// The run's: working at an agent stage, waiting at a wait, failed or
-    /// cancelled.
+    /// The run's: working at an agent stage, failed or cancelled.
     Run(Outcome),
 }
 
@@ -171,7 +170,7 @@ impl StageScreen {
                         now,
                     )),
                 ),
-                VisitKind::Agent { .. } | VisitKind::Wait => {
+                VisitKind::Agent { .. } => {
                     (StageScreen::outcome_of(recorded, visit, run_here), None)
                 }
             };
@@ -198,17 +197,14 @@ impl StageScreen {
         screens
     }
 
-    /// The outcome Stages shows for `visit` of an agent stage or a wait of
-    /// `recorded`, the last that the run came to where `last`.
+    /// The outcome Stages shows for `visit` of an agent stage of `recorded`,
+    /// the last that the run came to where `last`.
     fn outcome_of(recorded: &Recorded, visit: &StageVisit, last: bool) -> StageOutcome {
         let run = recorded.outcome();
         let named = || StageOutcome::Named(visit.outcome.clone());
         match run {
             _ if !last || visit.outcome.is_some() => named(),
-            Outcome::Working | Outcome::Waiting if visit.is_wait() => {
-                StageOutcome::Run(Outcome::Waiting)
-            }
-            Outcome::Working | Outcome::Waiting => StageOutcome::Run(Outcome::Working),
+            Outcome::Working => StageOutcome::Run(Outcome::Working),
             Outcome::Failed | Outcome::Cancelled => StageOutcome::Run(run),
             Outcome::Done => named(),
         }
@@ -445,24 +441,15 @@ mod tests {
         time.parse().unwrap()
     }
 
-    /// A visit of `stage`, a wait where `wait`, from `start` to `end` where
-    /// it ended, with the outcome `outcome`.
-    fn visit(
-        stage: &str,
-        wait: bool,
-        (start, end): (&str, Option<&str>),
-        outcome: Option<&str>,
-    ) -> StageVisit {
+    /// A visit of the agent stage `stage`, from `start` to `end` where it
+    /// ended, with the outcome `outcome`.
+    fn visit(stage: &str, (start, end): (&str, Option<&str>), outcome: Option<&str>) -> StageVisit {
         StageVisit {
             stage: stage.into(),
             round: NonZeroU32::MIN,
-            kind: if wait {
-                VisitKind::Wait
-            } else {
-                VisitKind::Agent {
-                    outputs: vec![],
-                    cost: None,
-                }
+            kind: VisitKind::Agent {
+                outputs: vec![],
+                cost: None,
             },
             outcome: outcome.map(str::to_owned),
             started_at: at(start),
@@ -482,7 +469,6 @@ mod tests {
         run.stages = StageVisits::new(vec![
             visit(
                 "design",
-                false,
                 ("2026-10-14T12:00:00Z", Some("2026-10-14T12:05:00Z")),
                 Some("designed"),
             ),
@@ -510,17 +496,12 @@ mod tests {
     }
 
     #[test_log::test]
-    fn the_stage_a_run_is_at_is_working_or_waiting_by_its_kind_and_lasts_until_now() {
-        let at_implement = visit("implement", false, ("2026-10-14T12:05:00Z", None), None);
-        let at_checks = visit("checks", true, ("2026-10-14T12:05:00Z", None), None);
+    fn the_stage_a_run_is_at_is_working_and_lasts_until_now() {
+        let at_implement = visit("implement", ("2026-10-14T12:05:00Z", None), None);
 
         assert_eq!(
             shown(&run(State::Working { session: None }, at_implement)),
             [designed(), (StageOutcome::Run(Outcome::Working), 600, true)]
-        );
-        assert_eq!(
-            shown(&run(State::Waiting, at_checks)),
-            [designed(), (StageOutcome::Run(Outcome::Waiting), 600, true)]
         );
     }
 
@@ -532,7 +513,7 @@ mod tests {
             reason: "it failed".into(),
             then: AfterFailing::Kept,
         };
-        let at_implement = || visit("implement", false, ("2026-10-14T12:05:00Z", None), None);
+        let at_implement = || visit("implement", ("2026-10-14T12:05:00Z", None), None);
 
         assert_eq!(
             shown(&run(failed, at_implement())),
@@ -551,7 +532,6 @@ mod tests {
     fn a_wait_that_ended_shows_its_outcome_while_the_run_acts_on_it() {
         let passed = visit(
             "checks",
-            true,
             ("2026-10-14T12:05:00Z", Some("2026-10-14T12:12:00Z")),
             Some("passed"),
         );
@@ -569,7 +549,6 @@ mod tests {
     fn a_done_runs_stages_show_their_outcomes() {
         let done = visit(
             "implement",
-            false,
             ("2026-10-14T12:05:00Z", Some("2026-10-14T12:08:00Z")),
             Some("done"),
         );
@@ -595,7 +574,7 @@ mod tests {
             kind: VisitKind::Group {
                 stages: StageVisits::new(stages),
             },
-            ..visit("fix-checks", false, ("2026-10-14T12:05:00Z", end), outcome)
+            ..visit("fix-checks", ("2026-10-14T12:05:00Z", end), outcome)
         }
     }
 
@@ -603,7 +582,6 @@ mod tests {
     fn checks_failed() -> StageVisit {
         visit(
             "checks",
-            true,
             ("2026-10-14T12:05:00Z", Some("2026-10-14T12:07:00Z")),
             Some("failed"),
         )
@@ -646,7 +624,7 @@ mod tests {
 
     #[test_log::test]
     fn a_group_the_run_is_in_shows_its_stage_working_and_starts_open() {
-        let at_fix_ci = visit("fix-ci", false, ("2026-10-14T12:07:00Z", None), None);
+        let at_fix_ci = visit("fix-ci", ("2026-10-14T12:07:00Z", None), None);
         let in_loop = fix_checks(None, None, vec![checks_failed(), at_fix_ci]);
         let recorded = run(State::Working { session: None }, in_loop);
 
@@ -667,7 +645,6 @@ mod tests {
     fn a_group_shows_the_runs_status_and_starts_open_while_the_run_acts_on_its_last_stage() {
         let fixed = visit(
             "fix-ci",
-            false,
             ("2026-10-14T12:07:00Z", Some("2026-10-14T12:10:00Z")),
             Some("fixed"),
         );
@@ -693,7 +670,7 @@ mod tests {
                 None,
                 vec![
                     checks_failed(),
-                    visit("fix-ci", false, ("2026-10-14T12:07:00Z", None), None),
+                    visit("fix-ci", ("2026-10-14T12:07:00Z", None), None),
                 ],
             )
         };
@@ -717,7 +694,6 @@ mod tests {
     fn a_group_the_run_left_shows_its_outcome_and_starts_closed() {
         let passed = visit(
             "checks",
-            true,
             ("2026-10-14T12:07:00Z", Some("2026-10-14T12:09:00Z")),
             Some("passed"),
         );
@@ -728,7 +704,7 @@ mod tests {
         );
         let mut recorded = run(State::Working { session: None }, left);
         let mut top = recorded.stages.top().to_vec();
-        top.push(visit("review", false, ("2026-10-14T12:09:00Z", None), None));
+        top.push(visit("review", ("2026-10-14T12:09:00Z", None), None));
         recorded.stages = StageVisits::new(top);
 
         let shown = rows(&recorded);

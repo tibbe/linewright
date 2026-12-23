@@ -5,7 +5,6 @@ use std::time::Duration;
 use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
 use linewright_core::engine::{Moved, Position};
-use linewright_core::git::CommitId;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
     self, ListError, Listing, Next, NumberedSession, Output, Query, RunId, Runs, StageSession,
@@ -41,7 +40,7 @@ async fn through(runs: &Runs, run: RunId, stages: &[&str], start: &str) {
 ///
 /// 1. on #12, through design and implement, done at 08:42;
 /// 2. with no item, done at 09:05;
-/// 3. on #13, at the wait `checks` since 10:01;
+/// 3. on #13, working at `checks` since 10:01;
 /// 4. on #12, failed at `rework` at 11:30;
 /// 5. on #14, working at `design` since 12:00.
 async fn morning(runs: &Runs) {
@@ -58,17 +57,14 @@ async fn morning(runs: &Runs) {
     runs.done(scheduled, at("2026-10-14T09:05:00Z"))
         .await
         .unwrap();
-    let waiting = begun(runs, Some(13), "2026-10-14T10:00:00Z").await;
-    through(runs, waiting, &["implement"], "2026-10-14T10:00:00Z").await;
-    linewright_core::testing::runs::come_to_wait(
+    let checking = begun(runs, Some(13), "2026-10-14T10:00:00Z").await;
+    through(
         runs,
-        waiting,
-        "checks",
-        &CommitId::from("31859654f564891332c6299a483b8e11c0be1484"),
-        at("2026-10-14T10:01:00Z"),
+        checking,
+        &["implement", "checks"],
+        "2026-10-14T10:00:00Z",
     )
-    .await
-    .unwrap();
+    .await;
     let failed = begun(runs, Some(12), "2026-10-14T11:00:00Z").await;
     through(runs, failed, &["rework"], "2026-10-14T11:00:00Z").await;
     runs.fail(
@@ -108,7 +104,7 @@ async fn each_run_is_a_line_newest_first_with_its_outcome_where_it_is_and_how_lo
         lines(&runs, &Query::default()).await,
         "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
          4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n\
-         3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
+         3: working — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
          2: done — no item, started 2026-10-14 09:00:00 UTC, ran 5m\n\
          1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
     );
@@ -132,7 +128,7 @@ async fn on_a_terminal_a_failed_runs_outcome_is_red_and_a_working_runs_bold() {
         [
             "\x1b[1mworking\x1b[0m",
             "\x1b[31mfailed\x1b[0m",
-            "waiting",
+            "\x1b[1mworking\x1b[0m",
             "done",
             "done"
         ]
@@ -151,7 +147,7 @@ async fn a_list_cut_to_its_limit_ends_saying_how_many_it_left_out_and_how_to_sho
         lines(&runs, &limited(3)).await,
         "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
          4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n\
-         3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
+         3: working — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
          left out: 2 earlier runs; show them with --limit 5\n"
     );
     assert!(
@@ -245,7 +241,7 @@ async fn an_items_runs_are_those_that_held_it_as_their_pull_request_too() {
 
     assert_eq!(
         lines(&runs, &of_item(50)).await,
-        "3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n"
+        "3: working — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n"
     );
 }
 
@@ -373,15 +369,14 @@ async fn runs_whose_records_cannot_be_read_are_none_to_an_answer_that_does_witho
     assert_eq!(runs.read_or_none().await, []);
 }
 
-/// Runs through the loop `fix-checks`, around the wait `checks` and the
-/// agent stage `fix-ci`, written into the record through its interface:
+/// Runs through the loop `fix-checks`, around the agent stages `checks` and
+/// `fix-ci`, written into the record through its interface:
 ///
 /// 1. on #20, through `implement`, the loop's two rounds and `review`,
 ///    done at 09:05;
 /// 2. on #21, through `implement`, then failed at `fix-ci` in the loop's
 ///    first round at 11:30.
 async fn loops(runs: &Runs) {
-    let commit = CommitId::from("31859654f564891332c6299a483b8e11c0be1484");
     let passed = begun(runs, Some(20), "2026-10-14T09:00:00Z").await;
     through(runs, passed, &["implement"], "2026-10-14T09:00:00Z").await;
     let implement = Visit::new(1).unwrap();
@@ -418,15 +413,7 @@ async fn loops(runs: &Runs) {
     ];
     for (moved, to, start, outcome) in steps {
         let start = at(&format!("2026-10-14T{start}:00Z"));
-        let visit = if to.stage.as_str() == "checks" {
-            runs.come_to_wait(passed, &moved, &to, &commit, start)
-                .await
-                .unwrap()
-                .arrived
-                .visit
-        } else {
-            runs.arrive(passed, &moved, &to, start).await.unwrap().visit
-        };
+        let visit = runs.arrive(passed, &moved, &to, start).await.unwrap().visit;
         runs.stage_ended(
             passed,
             visit,
@@ -559,9 +546,9 @@ async fn as_json_the_stages_of_a_group_are_under_it() {
     assert_eq!(
         shape(&passed["stages"][1]["stages"]),
         [
-            json!(["checks", 1, "wait", "failed", null]),
+            json!(["checks", 1, "agent", "failed", null]),
             json!(["fix-ci", 1, "agent", "fixed", null]),
-            json!(["checks", 2, "wait", "passed", null]),
+            json!(["checks", 2, "agent", "passed", null]),
         ]
     );
     assert_eq!(

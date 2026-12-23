@@ -796,10 +796,6 @@ pub trait Store: Send + Sync {
     /// holds ([`Snapshot::keeps_closed`](crate::domain::Snapshot::keeps_closed)).
     async fn issue(&self, number: Number) -> Result<IssueRead>;
     async fn pull(&self, number: Number) -> Result<Pull>;
-    /// The head of the pull request #`number` as the store shows it now,
-    /// which can lag a push to its branch that has returned, as can the
-    /// [`Pull::head_sha`] that [`Store::pull`] gives.
-    async fn pull_head(&self, number: Number) -> Result<CommitId>;
     /// What the store shows of the checks on the head of the pull request
     /// #`number` now: the checks, those that its base branch requires and
     /// the runs of its CI that have not finished.

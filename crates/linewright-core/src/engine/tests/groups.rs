@@ -28,8 +28,9 @@ stages:
         start: ci
         stages:
           ci:
-            wait: checks
-            deadline: 6h
+            worker: w
+            prompt: p.md
+            result: r.json
             next:
               passed:
                 then: end
@@ -100,13 +101,7 @@ fn after_in(position: Position, outcome_name: &str, root: Root) -> Advance {
         position,
         outcome: outcome(outcome_name),
     });
-    advance(
-        &run(acting, root),
-        &nested(),
-        Happened::OutputsMade,
-        at(12, 0),
-    )
-    .unwrap()
+    advance(&run(acting, root), &nested(), Happened::OutputsMade).unwrap()
 }
 
 #[test_log::test]
@@ -131,9 +126,8 @@ fn a_loops_rounds_start_again_from_the_first_when_the_run_enters_it_again() {
     );
     assert_eq!(
         after(at_stage("build", &[("outer", 2)]), "done"),
-        Advance::Wait {
+        Advance::Work {
             position: at_stage("ci", &[("outer", 2), ("checks", 1)]),
-            deadline: at(18, 0),
             moved: Moved {
                 ends: 0,
                 enters: vec![frame("checks", 1)],
@@ -147,9 +141,8 @@ fn a_loops_rounds_start_again_from_the_first_when_the_run_enters_it_again() {
 fn an_inner_loops_return_to_its_start_is_a_round_of_it_alone() {
     assert_eq!(
         after(at_stage("fix", &[("outer", 2), ("checks", 1)]), "done"),
-        Advance::Wait {
+        Advance::Work {
             position: at_stage("ci", &[("outer", 2), ("checks", 2)]),
-            deadline: at(18, 0),
             moved: Moved::default(),
         }
     );
@@ -198,7 +191,7 @@ fn a_resumed_run_counts_the_rounds_of_each_loop_that_it_is_in_from_the_first() {
     };
 
     assert_eq!(
-        advance(&failed, &nested(), Happened::Resumed, at(12, 0)),
+        advance(&failed, &nested(), Happened::Resumed),
         Ok(Advance::Work {
             position: at_stage("fix", &[("outer", 1), ("checks", 1)]),
             moved: Moved::default(),
@@ -227,9 +220,8 @@ fn a_run_of_a_group_is_done_once_the_group_ends() {
             "done",
             Root::Group(stage("checks"))
         ),
-        Advance::Wait {
+        Advance::Work {
             position: at_stage("ci", &[("outer", 1), ("checks", 2)]),
-            deadline: at(18, 0),
             moved: Moved::default(),
         },
         "within the group, it goes on as a run of the pipeline would"
@@ -255,7 +247,6 @@ fn a_position_in_groups_other_than_those_around_its_stage_is_a_mismatch() {
             &run(elsewhere, Root::Pipeline),
             &nested(),
             Happened::OutputsMade,
-            at(12, 0),
         )
         .unwrap_err(),
     );
@@ -264,7 +255,6 @@ fn a_position_in_groups_other_than_those_around_its_stage_is_a_mismatch() {
             id(1),
             Some(&Kept {
                 position: at_stage("fix", &[("checks", 1)]),
-                since: at(12, 0),
                 stood: Stood::Working,
             }),
             &nested(),
@@ -275,8 +265,8 @@ fn a_position_in_groups_other_than_those_around_its_stage_is_a_mismatch() {
 
 /// A group in a group in a loop: each round of `outer` builds, then
 /// verifies. A review that approves ends `verify` and `outer` and goes on
-/// to `after`; one that asks for changes has `fix-up` fix them and wait for
-/// the checks. Checks that pass end `fix-up` and `verify` with `passed`,
+/// to `after`; one that asks for changes has `fix-up` fix them and check
+/// them. Checks that pass end `fix-up` and `verify` with `passed`,
 /// which starts the next round of `outer`; checks that fail end all three
 /// and the run. The second entry starts its runs at `fix`.
 const DEEP: &str = r"
@@ -321,8 +311,9 @@ stages:
                   done:
                     then: ci
               ci:
-                wait: checks
-                deadline: 6h
+                worker: w
+                prompt: p.md
+                result: r.json
                 next:
                   passed: {}
                   failed: {}
@@ -357,7 +348,7 @@ fn deep_after(entry_number: u32, acting: After) -> Advance {
         entry: entry(entry_number),
         ..run(At::Acting(acting), Root::Pipeline)
     };
-    advance(&state, &deep(), Happened::OutputsMade, at(12, 0)).unwrap()
+    advance(&state, &deep(), Happened::OutputsMade).unwrap()
 }
 
 fn ended(position: Position, outcome_name: &str) -> After {

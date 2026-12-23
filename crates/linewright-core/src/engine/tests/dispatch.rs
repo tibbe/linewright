@@ -105,26 +105,25 @@ fn workflow_failed(attempt: u32, when: Timestamp) -> Event {
     }
 }
 
-/// A run on `item` of the entry `on`, working at `implement`, or waiting
-/// at `ci` where `waiting`.
-fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>, waiting: bool) -> RunState {
-    let at = if waiting {
-        At::Waiting {
-            position: position("ci", 1),
-            deadline: super::at(18, 0),
-            commit: commit(),
-        }
-    } else {
-        At::Working(position("implement", 1))
-    };
+/// A run on `item` of the entry `on`, working at `implement`.
+fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>) -> RunState {
     RunState {
         id: id(n),
         entry: entry(on),
         item: item.map(Number),
         pull: pull.map(Number),
         root: Root::Pipeline,
-        at,
+        at: At::Working(position("implement", 1)),
         failed: false,
+    }
+}
+
+/// A failed run on `item` of the entry `on`, which a person resumed at
+/// `implement`.
+fn resumed(n: u64, on: u32, item: Option<u64>, pull: Option<u64>) -> RunState {
+    RunState {
+        failed: true,
+        ..in_flight(n, on, item, pull)
     }
 }
 
@@ -317,36 +316,6 @@ fn an_event_on_a_blocked_issue_waits_and_starts_once_its_last_blocker_closes() {
 }
 
 #[test_log::test]
-fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_waiting_run_alone() {
-    for overlap in ["queue", "skip"] {
-        let mut given = Given::new();
-        given.pipeline = check_pipeline(Some(&PIPELINE.replace(
-            "    overlap: queue\n    then: rework",
-            &format!("    overlap: {overlap}\n    then: rework"),
-        )))
-        .unwrap();
-        given.new = vec![reviewed(8, at(10, 0)), reviewed(8, at(10, 5))];
-        given.observed = observed(&[(8, pull_request())]);
-        given.runs = vec![in_flight(1, 2, Some(7), Some(8), true)];
-
-        let dispatched = given.dispatch();
-
-        assert_eq!(started(&dispatched), [(Some(8), 3)], "{overlap}");
-        assert_eq!(dispatched.start[0].event.at, at(10, 0), "{overlap}");
-        assert_eq!(dispatched.start[0].pull, Some(Number(8)), "{overlap}");
-        let next = match overlap {
-            "skip" => vec![],
-            _ => vec![(at(10, 5), Why::Held(Holder::Started(0)))],
-        };
-        assert_eq!(
-            whys(&dispatched),
-            next,
-            "{overlap}: the next follows the overlap with the run just started"
-        );
-    }
-}
-
-#[test_log::test]
 fn events_of_two_entries_on_an_item_that_a_working_run_holds_both_wait_and_start_in_order_once_it_ends()
  {
     let mut given = Given::new();
@@ -355,7 +324,7 @@ fn events_of_two_entries_on_an_item_that_a_working_run_holds_both_wait_and_start
         reviewed(8, at(10, 0)),
     ];
     given.observed = observed(&[(8, pull_request())]);
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8))];
 
     let working = given.dispatch();
 
@@ -389,7 +358,7 @@ fn skip_drops_an_event_on_an_item_that_a_working_run_holds() {
     .unwrap();
     given.new = vec![reviewed(8, at(10, 0))];
     given.observed = observed(&[(8, pull_request())]);
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8))];
 
     assert_eq!(given.dispatch(), Dispatched::default());
 }
@@ -406,11 +375,11 @@ fn an_entrys_runs_without_an_item_follow_its_overlap() {
     assert_eq!(skipped.wait, [], "skip drops the second");
 
     given.new = vec![workflow_failed(2, at(10, 5))];
-    given.runs = vec![in_flight(1, 5, None, None, false)];
+    given.runs = vec![in_flight(1, 5, None, None)];
 
     assert_eq!(given.dispatch(), Dispatched::default());
 
-    given.runs = vec![in_flight(1, 6, None, None, false)];
+    given.runs = vec![in_flight(1, 6, None, None)];
 
     assert_eq!(
         started(&given.dispatch()),
@@ -422,29 +391,12 @@ fn an_entrys_runs_without_an_item_follow_its_overlap() {
         &PIPELINE.replace("    overlap: skip\n", "    overlap: queue\n"),
     ))
     .unwrap();
-    given.runs = vec![in_flight(1, 5, None, None, false)];
+    given.runs = vec![in_flight(1, 5, None, None)];
 
     assert_eq!(
         whys(&given.dispatch()),
         [(at(10, 5), Why::Turn(Holder::Run(id(1))))]
     );
-}
-
-#[test_log::test]
-fn a_waiting_run_without_an_item_holds_nothing_of_its_entry() {
-    for overlap in ["queue", "skip"] {
-        let mut given = Given::new();
-        given.pipeline = check_pipeline(Some(
-            &PIPELINE.replace("    overlap: skip\n", &format!("    overlap: {overlap}\n")),
-        ))
-        .unwrap();
-        given.new = vec![workflow_failed(2, at(10, 5))];
-        given.runs = vec![in_flight(1, 5, None, None, true)];
-
-        let dispatched = given.dispatch();
-
-        assert_eq!(started(&dispatched), [(None, 5)], "{overlap}");
-    }
 }
 
 #[test_log::test]
@@ -555,11 +507,12 @@ fn the_daily_cost_limit_ranks_after_the_usage_limits_and_before_the_environment(
 }
 
 #[test_log::test]
-fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files_and_the_daily_cost() {
+fn a_hold_keeps_resumed_runs_from_going_on_but_for_the_files_and_the_daily_cost() {
     let mut given = Given::new();
-    let mut resumed = in_flight(2, 2, Some(9), None, false);
-    resumed.failed = true;
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), true), resumed];
+    given.runs = vec![
+        resumed(1, 2, Some(7), Some(8)),
+        resumed(2, 2, Some(9), None),
+    ];
     given.ready = vec![
         Ready {
             run: id(1),
@@ -591,13 +544,13 @@ fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files_an
     }
 }
 
-/// Two runs at waits that ended, the first on 7 and the second on 9, ready
-/// to go on to `first` and `second`.
+/// Two resumed runs, the first on 7 and the second on 9, ready to go on to
+/// `first` and `second`.
 fn ready_to(first: Next, second: Next) -> Given {
     let mut given = Given::new();
     given.runs = vec![
-        in_flight(1, 2, Some(7), Some(8), true),
-        in_flight(2, 2, Some(9), Some(10), true),
+        resumed(1, 2, Some(7), Some(8)),
+        resumed(2, 2, Some(9), Some(10)),
     ];
     given.ready = vec![
         Ready {
@@ -692,7 +645,7 @@ fn of_two_holds_a_run_is_kept_back_by_the_first_by_rank_that_holds_it() {
 }
 
 #[test_log::test]
-fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
+fn without_files_every_event_waits_for_them_and_resumed_runs_go_on() {
     let mut given = Given::new();
     given.no_files = true;
     given.holds = vec![Hold::Files];
@@ -702,7 +655,7 @@ fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
         (1, issue(&["ready-for-agent"])),
         (2, issue(&["ready-for-agent"])),
     ]);
-    given.runs = vec![in_flight(3, 2, Some(7), Some(8), true)];
+    given.runs = vec![resumed(3, 2, Some(7), Some(8))];
     given.ready = vec![Ready {
         run: id(3),
         at: at(11, 0),
@@ -728,7 +681,7 @@ fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
 fn at_most_max_runs_work_and_the_others_are_queued() {
     let mut given = Given::new();
     given.max_runs = 2;
-    given.runs = vec![in_flight(1, 2, Some(7), None, false)];
+    given.runs = vec![in_flight(1, 2, Some(7), None)];
     given.new = vec![
         labeled(1, "ready-for-agent", at(10, 0)),
         labeled(2, "ready-for-agent", at(10, 1)),
@@ -745,27 +698,13 @@ fn at_most_max_runs_work_and_the_others_are_queued() {
 }
 
 #[test_log::test]
-fn waiting_runs_do_not_count_toward_max_runs() {
-    let mut given = Given::new();
-    given.max_runs = 1;
-    given.runs = vec![
-        in_flight(1, 2, Some(7), Some(8), true),
-        in_flight(2, 2, Some(9), Some(10), true),
-    ];
-    given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
-    given.observed = observed(&[(1, issue(&["ready-for-agent"]))]);
-
-    assert_eq!(started(&given.dispatch()), [(Some(1), 1)]);
-}
-
-#[test_log::test]
-fn runs_that_go_on_after_a_wait_take_their_places_first_in_the_order_they_became_ready() {
+fn resumed_runs_take_their_places_first_in_the_order_they_were_resumed() {
     let mut given = Given::new();
     given.max_runs = 2;
     given.runs = vec![
-        in_flight(1, 2, Some(7), None, false),
-        in_flight(2, 2, Some(9), Some(10), true),
-        in_flight(3, 2, Some(11), Some(12), true),
+        in_flight(1, 2, Some(7), None),
+        resumed(2, 2, Some(9), Some(10)),
+        resumed(3, 2, Some(11), Some(12)),
     ];
     given.ready = vec![
         Ready {
@@ -814,7 +753,7 @@ fn a_schedule_starts_a_run_of_its_own_entry_where_another_has_the_same_expressio
 #[test_log::test]
 fn a_schedule_whose_event_waits_has_it_replaced_by_its_newest_time_once_others_pass() {
     let mut given = Given::new();
-    given.runs = vec![in_flight(1, 6, None, None, false)];
+    given.runs = vec![in_flight(1, 6, None, None)];
     let monday = at(6, 0) - chrono::TimeDelta::days(1);
     given.schedules = BTreeMap::from([(weekly(), monday - chrono::TimeDelta::days(7))]);
 
@@ -852,73 +791,33 @@ fn a_schedule_whose_event_waits_has_it_replaced_by_its_newest_time_once_others_p
 }
 
 #[test_log::test]
-fn a_failed_run_does_not_go_on_while_another_run_works_on_its_item_but_does_beside_a_wait() {
+fn a_failed_run_does_not_go_on_while_another_run_works_on_its_item() {
     let mut given = Given::new();
-    let mut resumed = in_flight(1, 2, Some(7), Some(8), false);
-    resumed.failed = true;
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
         next: on_claude(),
     }];
-    given.runs = vec![resumed.clone(), in_flight(2, 3, Some(8), Some(8), false)];
+    given.runs = vec![
+        resumed(1, 2, Some(7), Some(8)),
+        in_flight(2, 3, Some(8), Some(8)),
+    ];
 
     assert_eq!(given.dispatch().go_on, []);
 
-    given.runs = vec![resumed, in_flight(2, 3, Some(8), Some(8), true)];
+    given.runs = vec![resumed(1, 2, Some(7), Some(8))];
 
     assert_eq!(given.dispatch().go_on, [id(1)]);
-}
-
-#[test_log::test]
-fn a_wait_that_ended_beside_a_working_run_goes_on_once_that_run_ends_before_the_events_behind_it() {
-    let waiter = in_flight(1, 2, Some(7), Some(8), true);
-    let working = in_flight(2, 1, Some(7), Some(9), false);
-    let mut given = Given::new();
-    given.runs = vec![waiter.clone(), working];
-    given.ready = vec![Ready {
-        run: id(1),
-        at: at(11, 0),
-        next: on_claude(),
-    }];
-    given.new = vec![labeled(7, "ready-for-agent", at(10, 30))];
-    given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
-
-    let held = given.dispatch();
-
-    assert_eq!(held.go_on, [], "the working run holds the issue");
-    assert_eq!(whys(&held), [(at(10, 30), Why::Held(Holder::Run(id(2))))]);
-
-    given.new = vec![];
-    given.waiting = held.wait.into_iter().map(WaitedEvent::from).collect();
-    for (holder, ending) in [
-        (None, "ends"),
-        (
-            Some(in_flight(2, 1, Some(7), Some(9), true)),
-            "comes to a wait",
-        ),
-    ] {
-        given.runs = [waiter.clone()].into_iter().chain(holder).collect();
-
-        let freed = given.dispatch();
-
-        assert_eq!(freed.go_on, [id(1)], "the holder {ending}");
-        assert_eq!(freed.start, [], "the holder {ending}");
-        assert_eq!(
-            whys(&freed),
-            [(at(10, 30), Why::Held(Holder::Run(id(1))))],
-            "the holder {ending}: the event waits for the run that went on"
-        );
-    }
 }
 
 #[test_log::test]
 fn a_resumed_run_queued_under_max_runs_holds_its_item() {
     let mut given = Given::new();
     given.max_runs = 1;
-    let mut resumed = in_flight(1, 2, Some(8), Some(8), false);
-    resumed.failed = true;
-    given.runs = vec![resumed, in_flight(2, 2, Some(9), None, false)];
+    given.runs = vec![
+        resumed(1, 2, Some(8), Some(8)),
+        in_flight(2, 2, Some(9), None),
+    ];
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
@@ -939,23 +838,16 @@ fn a_resumed_run_queued_under_max_runs_holds_its_item() {
 
 #[test_log::test]
 fn a_failed_run_is_held_by_another_run_that_holds_its_item_or_its_pull_request_not_by_itself() {
-    let mut failed = in_flight(1, 2, Some(7), Some(8), false);
-    failed.failed = true;
+    let failed = resumed(1, 2, Some(7), Some(8));
     let held = [Number(7), Number(8)];
-    let on_the_pull = in_flight(2, 3, Some(8), Some(8), false);
-    let waiting_on_the_pull = in_flight(4, 3, Some(8), Some(8), true);
-    let elsewhere = in_flight(3, 2, Some(9), None, false);
-    let mut queued_at_a_wait = in_flight(5, 3, Some(8), Some(8), true);
-    queued_at_a_wait.failed = true;
+    let on_the_pull = in_flight(2, 3, Some(8), Some(8));
+    let elsewhere = in_flight(3, 2, Some(9), None);
+    let queued = resumed(5, 3, Some(8), Some(8));
 
     assert_eq!(
-        holder(
-            &[failed.clone(), elsewhere.clone(), waiting_on_the_pull],
-            id(1),
-            &held
-        ),
+        holder(&[failed.clone(), elsewhere.clone()], id(1), &held),
         None,
-        "a waiting run holds nothing"
+        "it holds nothing that it holds itself"
     );
     assert_eq!(
         holder(
@@ -966,25 +858,19 @@ fn a_failed_run_is_held_by_another_run_that_holds_its_item_or_its_pull_request_n
         Some((id(2), Number(8)))
     );
     assert_eq!(
-        holder(&[failed, elsewhere, queued_at_a_wait], id(1), &held),
+        holder(&[failed, elsewhere, queued], id(1), &held),
         Some((id(5), Number(8))),
-        "a failed run about to be resumed at a wait holds what it is on"
+        "a failed run about to be resumed holds what it is on"
     );
 }
 
 #[test_log::test]
 fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
     let mut given = Given::new();
-    let resumed = |n, item| {
-        let mut run = in_flight(n, 2, Some(item), None, false);
-        run.failed = true;
-        run
-    };
     given.runs = vec![
-        resumed(1, 7),
-        resumed(2, 9),
-        in_flight(3, 2, Some(11), Some(12), true),
-        in_flight(4, 2, Some(13), None, false),
+        resumed(1, 2, Some(7), None),
+        resumed(2, 2, Some(9), None),
+        in_flight(4, 2, Some(13), None),
     ];
     given.ready = vec![
         Ready {
@@ -995,11 +881,6 @@ fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
         Ready {
             run: id(2),
             at: at(11, 5),
-            next: on_claude(),
-        },
-        Ready {
-            run: id(3),
-            at: at(11, 10),
             next: on_claude(),
         },
     ];
@@ -1013,8 +894,7 @@ fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
         [
             (id(1), HeldBack::Hold(Hold::Drain)),
             (id(2), HeldBack::Hold(Hold::Drain))
-        ],
-        "run 3 goes on after a wait, and no person resumed it"
+        ]
     );
 
     given.holds = vec![];
@@ -1056,7 +936,7 @@ impl WaitingFor {
         given.observed = observed(&[(8, issue(&["ready-for-agent"]))]);
         let (why, entry, event): (_, _, fn(u64, Timestamp) -> Event) = match self {
             WaitingFor::HoldingRun => {
-                given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+                given.runs = vec![in_flight(1, 2, Some(7), Some(8))];
                 given.observed = observed(&[(8, pull_request())]);
                 (Why::Held(Holder::Run(id(1))), 3, reviewed)
             }
@@ -1076,7 +956,7 @@ impl WaitingFor {
             }
             WaitingFor::PlaceUnderMaxRuns => {
                 given.max_runs = 1;
-                given.runs = vec![in_flight(1, 2, Some(7), None, false)];
+                given.runs = vec![in_flight(1, 2, Some(7), None)];
                 (Why::Queued, 1, ready_for_agent)
             }
         };
@@ -1153,7 +1033,7 @@ fn two_events_without_an_item_for_one_entry_wait_as_one_the_newer() {
         &PIPELINE.replace("    overlap: skip\n", "    overlap: queue\n"),
     ))
     .unwrap();
-    given.runs = vec![in_flight(1, 5, None, None, false)];
+    given.runs = vec![in_flight(1, 5, None, None)];
     given.new = vec![workflow_failed(2, at(10, 5)), workflow_failed(1, at(10, 0))];
 
     let dispatched = given.dispatch();
@@ -1191,7 +1071,7 @@ fn conflicted(head: CommitId, when: Timestamp) -> Event {
 fn a_waiting_conflict_starts_its_run_once_its_item_is_free_unless_its_head_was_replaced() {
     let mut given = Given::new();
     given.pipeline = on_conflicts();
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8))];
     given.observed = observed(&[(8, pull_request())]);
     given.new = vec![conflicted(commit(), at(10, 0))];
 
@@ -1217,7 +1097,7 @@ fn a_waiting_conflict_starts_its_run_once_its_item_is_free_unless_its_head_was_r
 
     assert_eq!(given.dispatch(), Dispatched::default(), "head replaced");
 
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8))];
 
     assert_eq!(
         given.dispatch(),
@@ -1418,7 +1298,7 @@ fn a_waiting_event_is_checked_against_the_limit_when_its_wait_ends() {
     let (mut given, key) = given_a_limit(1);
     given.new = vec![reviewed(8, at(11, 0))];
     given.observed = observed(&[(8, pull_request())]);
-    given.runs = vec![in_flight(1, 3, Some(8), Some(8), false)];
+    given.runs = vec![in_flight(1, 3, Some(8), Some(8))];
     given.limits = BTreeMap::from([(Number(8), limited(None, &key, &[at(10, 0)], None))]);
 
     let held = given.dispatch();

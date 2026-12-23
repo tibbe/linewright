@@ -1699,18 +1699,14 @@ async fn a_followed_calls_time_holds_still_while_its_session_waits_and_moves_on_
     );
 }
 
-/// Run 1 on #1, `Ship gh`: designed, with #5 and #6 filed, then through a
-/// passed wait for checks, then at `implement` in its second round with
+/// Run 1 on #1, `Ship gh`: designed, with #5 and #6 filed, then through
+/// passed checks, then at `implement` in its second round with
 /// the outcome `outcome`, ended at 12:30 where it ended, failed for
 /// "the harness stopped without a result" where it failed.
 async fn through_the_pipeline(outcome: &str) -> Pages {
     let pages = Pages::of(view()).await.holding("Ship gh");
-    let ended = !matches!(outcome, "working" | "waiting");
+    let ended = outcome != "working";
     let last = match outcome {
-        "waiting" => json!({
-            "stage": "checks-again", "wait": true,
-            "started_at": "2026-10-14T12:20:00Z",
-        }),
         "done" => json!({
             "stage": "implement", "round": 2, "outcome": "done",
             "started_at": "2026-10-14T12:20:00Z", "ended_at": "2026-10-14T12:30:00Z",
@@ -1741,7 +1737,7 @@ async fn through_the_pipeline(outcome: &str) -> Pages {
                     "outputs": [{"issue": 5}, {"issue": 6}],
                 },
                 {
-                    "stage": "checks", "wait": true, "outcome": "passed",
+                    "stage": "checks", "outcome": "passed",
                     "started_at": "2026-10-14T12:05:00Z", "ended_at": "2026-10-14T12:20:00Z",
                 },
                 last,
@@ -1887,17 +1883,10 @@ async fn a_cancelled_runs_page_shows_its_last_stage_cancelled() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_runs_page_shows_the_stage_it_is_at_working_or_waiting_for_as_long_as_so_far() {
-    for (outcome, stage, word, tone, reads_as) in [
-        ("working", "implement", "working", "info", "in flight"),
-        (
-            "waiting",
-            "checks-again",
-            "waiting",
-            "base-content/60",
-            "paused",
-        ),
-    ] {
+async fn a_runs_page_shows_the_stage_it_works_at_for_as_long_as_so_far() {
+    for (outcome, stage, word, tone, reads_as) in
+        [("working", "implement", "working", "info", "in flight")]
+    {
         let pages = through_the_pipeline(outcome).await;
 
         let html = pages.page("/runs/1").await;
@@ -1950,9 +1939,9 @@ async fn the_run_pages_stream_sends_its_stages_and_why_it_failed() {
 /// 12:30 where it ended.
 async fn through_a_loop(outcome: &str) -> Pages {
     let pages = Pages::of(view()).await.holding("Ship gh");
-    let ended = !matches!(outcome, "working" | "waiting");
+    let ended = outcome != "working";
     let checks_failed = json!({
-        "stage": "checks", "wait": true, "outcome": "failed",
+        "stage": "checks", "outcome": "failed",
         "started_at": "2026-10-14T12:05:00Z", "ended_at": "2026-10-14T12:10:00Z",
     });
     let (fix_checks, then) = if outcome == "done" {
@@ -1968,7 +1957,7 @@ async fn through_a_loop(outcome: &str) -> Pages {
                         "outputs": [{"pull_request": 7}],
                     },
                     {
-                        "stage": "checks", "wait": true, "round": 2, "outcome": "passed",
+                        "stage": "checks", "round": 2, "outcome": "passed",
                         "started_at": "2026-10-14T12:15:00Z", "ended_at": "2026-10-14T12:20:00Z",
                     },
                 ],
@@ -2198,7 +2187,7 @@ async fn a_failed_runs_page_offers_resume_first_then_discard_which_asks_first() 
 
 #[test_log::test(tokio::test)]
 async fn a_run_that_did_not_fail_or_was_discarded_offers_neither_resume_nor_discard() {
-    for outcome in ["done", "working", "waiting", "cancelled"] {
+    for outcome in ["done", "working", "cancelled"] {
         let pages = through_the_pipeline(outcome).await;
 
         let html = pages.page("/runs/1").await;

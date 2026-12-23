@@ -85,8 +85,8 @@ impl RanTrial {
 }
 
 /// A pipeline of one worker, `builder`, whose `design` stage comments and
-/// leads to `implement`, which pushes, opens a pull request and leads to a
-/// wait for its checks. An issue labeled `ready-for-agent` starts it.
+/// leads to `implement`, which pushes, opens a pull request and ends the
+/// run. An issue labeled `ready-for-agent` starts it.
 const PIPELINE: &str = "\
 workers:
   builder: {}
@@ -112,16 +112,7 @@ stages:
     can:
       create_pull_request: { draft: true }
     next:
-      done:
-        then: checks
-  checks:
-    wait: checks
-    deadline: 6h
-    next:
-      passed:
-        then: end
-      failed:
-        then: end
+      done: {}
 ";
 
 const DESIGN_SCHEMA: &str = r#"{
@@ -202,7 +193,7 @@ pub(crate) fn scripted_to_build(harness: &ScriptedHarness) {
 
 /// A world in which an issue labeled `ready-for-agent` was worked by run 1
 /// through `design` and `implement`, in one session of `builder`, to its
-/// wait for the checks.
+/// end.
 pub(crate) async fn worked() -> World {
     let mut world = with_the_pipeline().await;
     scripted_to_build(&world.harness);
@@ -350,7 +341,7 @@ async fn a_trial_of_the_second_stage_goes_on_in_a_copy_of_the_session_under_the_
 }
 
 #[test_log::test(tokio::test)]
-async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_scored() {
+async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_its_end_and_is_scored() {
     let world = worked().await;
     let task = captured(&world, "exports", Target::Pipeline).await;
     let pipeline = repository_files(&world).await;
@@ -370,7 +361,7 @@ async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_
 
     assert_eq!(
         ran.ended.as_ref().ok(),
-        Some(&Ending::Waiting),
+        Some(&Ending::Done),
         "{:?}",
         ran.ended
     );
@@ -388,13 +379,12 @@ async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_
         "{:?}",
         turns[1].from
     );
-    assert_eq!(ran.read("outcome"), "waiting\n");
+    assert_eq!(ran.read("outcome"), "done\n");
     assert_eq!(
         stages_gone(&ran.out),
         [
             ("design".to_owned(), Some("designed".to_owned())),
             ("implement".to_owned(), Some("done".to_owned())),
-            ("checks".to_owned(), None),
         ]
     );
     let cost: Value = serde_json::from_str(&ran.read("cost.json")).unwrap();

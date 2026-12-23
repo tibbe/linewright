@@ -213,7 +213,7 @@ fn stage_costs(visits: &StageVisits, stages: &[StageName]) -> Vec<KeptStageCost>
             let mut visits = visits
                 .rows()
                 .map(|(_, visit)| visit)
-                .filter(|visit| !visit.is_wait() && visit.stage == name.as_str())
+                .filter(|visit| visit.stage == name.as_str())
                 .peekable();
             visits.peek()?;
             let all = visits.fold(Spend::ZERO, |all, visit| {
@@ -235,14 +235,10 @@ fn target_stages(pipeline: &Pipeline, target: &Target) -> Vec<StageName> {
         Target::Pipeline => pipeline.stages(),
         Target::Stage(name) => match pipeline.stage(name) {
             Some(Stage::Group(group)) => group.stages(),
-            Some(Stage::Agent(_) | Stage::Wait(_)) | None => return vec![],
+            Some(Stage::Agent(_)) | None => return vec![],
         },
     };
-    stages
-        .iter()
-        .filter(|(_, stage)| !matches!(stage, Stage::Wait(_)))
-        .map(|(name, _)| name.clone())
-        .collect()
+    stages.iter().map(|(name, _)| name.clone()).collect()
 }
 
 /// What a trial spent, as its output in `dir` kept it once the trial ended;
@@ -648,7 +644,7 @@ struct StageGone {
 /// its outcome as it ends, and the cost once it returns, however it does.
 /// A trial of a stage runs that stage and the actions of its outcome; a
 /// trial of the whole pipeline starts where `on` sends the task's event,
-/// and ends when its run ends or comes to a wait. Either goes on, for each
+/// and ends when its run ends. Either goes on, for each
 /// worker the task holds a session of, in a copy of that session, whatever
 /// its age. `under` cancels the run, and says what its sessions do at the
 /// usage limit.
@@ -719,7 +715,7 @@ async fn run_unfinished(
 /// What a trial of `task` on `pipeline`, under `configuration` where one is
 /// given and with `config`, does first: a session on the harness of the
 /// model that the worker of the agent stage it first comes to resolves to,
-/// or none where it first comes to a wait or its run would be refused.
+/// or none where its run would be refused.
 pub fn first_session(
     task: &Task,
     config: &FactoryConfig,
@@ -750,7 +746,6 @@ pub fn first_session(
 fn outcome_of(ending: Ending) -> Outcome {
     match ending {
         Ending::Done => Outcome::Done,
-        Ending::Waiting => Outcome::Waiting,
         Ending::Failed => Outcome::Failed,
         Ending::Cancelled => Outcome::Cancelled,
     }
@@ -770,7 +765,7 @@ enum Start {
     Pipeline,
     /// The one agent stage at this position.
     Agent(Position),
-    /// The group `root`, from the agent stage or wait at `at` inside it.
+    /// The group `root`, from the agent stage at `at` inside it.
     Group { root: StageName, at: Position },
 }
 
@@ -783,8 +778,7 @@ impl Start {
         }
     }
 
-    /// The agent stage or wait that the run comes to first, for a trial of
-    /// a stage.
+    /// The agent stage that the run comes to first, for a trial of a stage.
     fn position(&self) -> Option<&Position> {
         match self {
             Start::Pipeline => None,
@@ -848,7 +842,7 @@ fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
                         at: arriving(at)?,
                     }
                 }
-                Some(Stage::Wait(_)) | None => return Err(Refused::NoStage(stage.clone())),
+                None => return Err(Refused::NoStage(stage.clone())),
             };
             Ok(Starting {
                 entry: entry.unwrap_or(NonZeroU32::MIN),
@@ -1113,7 +1107,6 @@ async fn run_in(
     drop(setting);
     let ending = match drove.driven {
         Ok(Driven::Done) => Ending::Done,
-        Ok(Driven::Waiting { .. }) => Ending::Waiting,
         Ok(Driven::Failed) => Ending::Failed,
         Ok(Driven::Cancelled | Driven::Stopped) => Ending::Cancelled,
         Err(error) => {
@@ -1360,7 +1353,7 @@ mod tests {
     use crate::runs::{StageVisit, VisitKind};
 
     /// A pipeline whose group `build` holds `write` and the inner group
-    /// `polish`, of `tidy` and the wait `checks`.
+    /// `polish`, of `tidy` and `checks`.
     const NESTED: &str = "\
 workers:
   builder: {}
@@ -1396,8 +1389,9 @@ stages:
               done:
                 then: checks
           checks:
-            wait: checks
-            deadline: 1h
+            worker: builder
+            prompt: prompts/checks.md
+            result: results/done.schema.json
             next:
               passed: {}
               failed: {}
@@ -1457,7 +1451,7 @@ stages:
                         "polish",
                         group(vec![
                             visit("tidy", costing(0.25)),
-                            visit("checks", VisitKind::Wait),
+                            visit("checks", costing(0.0)),
                         ]),
                     ),
                     visit("polish", group(vec![visit("tidy", costing(0.125))])),
@@ -1481,8 +1475,7 @@ stages:
 
         assert_eq!(
             costs(&spent),
-            [("write", Usd::new(0.5)), ("polish", Usd::new(0.375))],
-            "a wait is no stage of the target"
+            [("write", Usd::new(0.5)), ("polish", Usd::new(0.375))]
         );
     }
 

@@ -77,8 +77,8 @@ pub enum Hold {
 }
 
 impl Hold {
-    /// Whether it keeps a run from going on after a wait or a resume, and
-    /// not only from starting.
+    /// Whether it keeps a run from going on after a resume, and not only
+    /// from starting.
     pub fn holds_going_on(self) -> bool {
         !matches!(self, Hold::DailyCost { .. } | Hold::Files)
     }
@@ -94,7 +94,7 @@ impl Hold {
 
 /// What a run's next step is, as far as the holds go: a session, which
 /// starts or goes on, on a harness, or a step that starts no session, such
-/// as a wait, the run's end or outputs to make.
+/// as the run's end or outputs to make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     Session(HarnessKind),
@@ -157,8 +157,8 @@ impl LimitCounts {
     }
 }
 
-/// A run that is about to go on: at a wait that ended, or failed and asked
-/// to resume, since `at`, to `next`.
+/// A failed run that is about to go on, asked to resume since `at`, to
+/// `next`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ready {
     pub run: RunId,
@@ -322,7 +322,7 @@ struct Counted {
     id: Holder,
     entry: NonZeroU32,
     item: Option<Number>,
-    /// What it is on, which it holds unless it waits.
+    /// What it is on, which it holds.
     on: Vec<Number>,
     standing: Standing,
 }
@@ -332,8 +332,6 @@ struct Counted {
 enum Standing {
     /// It works, and counts toward `max-runs`.
     Working,
-    /// It waits at a wait, and holds nothing.
-    Waiting,
     /// A resumed run that waits for its place: it holds what it is on, and
     /// counts toward no `max-runs`.
     Queued,
@@ -350,12 +348,8 @@ impl Counted {
         }
     }
 
-    fn holding(&self) -> bool {
-        self.standing != Standing::Waiting
-    }
-
     fn holds(&self, item: Number) -> bool {
-        self.holding() && self.on.contains(&item)
+        self.on.contains(&item)
     }
 
     fn working(&self) -> bool {
@@ -365,11 +359,11 @@ impl Counted {
 
 /// The run of `runs`, other than `run`, that holds one of `held`, with the
 /// item of `held` that it holds: the run that keeps a failed run that was
-/// on `held` from being resumed. A waiting run holds nothing.
+/// on `held` from being resumed.
 pub fn holder(runs: &[RunState], run: RunId, held: &[Number]) -> Option<(RunId, Number)> {
     runs.iter()
         .filter(|other| other.id != run)
-        .find_map(|other| Some((other.id, other.holds().find(|n| held.contains(n))?)))
+        .find_map(|other| Some((other.id, other.on().find(|n| held.contains(n))?)))
 }
 
 /// What happens to the runs and events of `input`.
@@ -382,14 +376,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         .runs
         .iter()
         .filter(|run| !run.failed)
-        .map(|run| {
-            let standing = if run.waiting() {
-                Standing::Waiting
-            } else {
-                Standing::Working
-            };
-            Counted::of(run, standing)
-        })
+        .map(|run| Counted::of(run, Standing::Working))
         .collect();
 
     let mut readied = input.ready.to_vec();
@@ -414,10 +401,8 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             continue;
         }
         if let Some(why) = held_back {
-            if run.failed {
-                counted.push(Counted::of(run, Standing::Queued));
-                out.held_back.push((run.id, why));
-            }
+            counted.push(Counted::of(run, Standing::Queued));
+            out.held_back.push((run.id, why));
             continue;
         }
         out.go_on.push(run.id);
@@ -487,7 +472,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             Some((n, _)) => counted.iter().find(|c| c.holds(n)),
             None => counted
                 .iter()
-                .find(|c| c.holding() && c.item.is_none() && c.entry == entry),
+                .find(|c| c.item.is_none() && c.entry == entry),
         };
         let next = input
             .first_steps
@@ -602,7 +587,7 @@ fn on_its_head(observed: &Observed, event: &Event) -> bool {
 }
 
 /// The first by rank of `holds` that holds a run whose next step is `next`:
-/// from going on after a wait, a resume or a restart where `going_on`, and
+/// from going on after a resume or a restart where `going_on`, and
 /// from starting otherwise.
 pub fn first_hold(holds: &[Hold], next: Next, going_on: bool) -> Option<Hold> {
     holds
