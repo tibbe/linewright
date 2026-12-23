@@ -6,18 +6,19 @@ use std::time::Duration;
 use linewright_claude::ClaudeCode;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
-use linewright_core::fake_claude::scenario;
 use linewright_core::harness::{
     GhReach, Harness, HarnessKind, HarnessSettings, Purpose, Reported, Reporter, SessionError,
     SessionRef, SessionSpec, Turn,
 };
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
+use linewright_core::testing::scenario;
 use linewright_core::testing::*;
 use linewright_core::transcript::{self, Course, End, EntryAt, Prompt, Wait, WaitPlace, What};
-use linewright_core::trial::{Gate, Upstream};
 use linewright_core::usage_limit::{UsageLimitHeld, UsageLimitWaits, UsageLimitsHeld};
 use linewright_core::work_settings::Effort;
+use linewright_shell::testing::{Marks, SECRET};
+use linewright_shell::trial::{Gate, Upstream};
 use rstest::rstest;
 use serde_json::{Value, json};
 

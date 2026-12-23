@@ -1,5 +1,7 @@
 use linewright_core::testing::*;
 use linewright_core::transcript::{clone_ended, clone_started, session_ended};
+use linewright_db::testing::*;
+use linewright_shell::testing::*;
 use serde_json::json;
 
 use crate::programs::*;

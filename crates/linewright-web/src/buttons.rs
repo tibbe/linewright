@@ -1,7 +1,7 @@
 //! What a button is, and the buttons a screen gives for itself, which the shell
 //! draws.
 
-use linewright_core::actions::Action;
+use linewright_shell::actions::Action;
 
 use super::html::{self, Html};
 use super::icons::{Icon, IconSize};

@@ -50,18 +50,18 @@ use anyhow::{Context, Result};
 use linewright::COMMIT;
 use linewright_antigravity::Antigravity;
 use linewright_claude::{ClaudeCode, PROGRAM};
-use linewright_core::access::providers::fake::{FakeGitHub, FakeGoogle};
-use linewright_core::access::providers::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
 use linewright_core::clock::{Clock, RunningFrom, SystemClock};
-use linewright_core::config::{Config, Settings};
-use linewright_core::database::UpgradeSettings;
-use linewright_core::factory::{Factory, SessionToken};
 use linewright_core::harness::{Harness, HarnessKind, Harnesses, Program, Programs};
-use linewright_core::serving::{self, Starting};
-use linewright_core::store::local::LocalStore;
+use linewright_core::variable_names::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
 use linewright_core::winding_up::WindingUp;
+use linewright_db::database::UpgradeSettings;
+use linewright_shell::access::providers::fake::{FakeGitHub, FakeGoogle};
+use linewright_shell::config::{Config, Settings};
+use linewright_shell::factory::{Factory, SessionToken};
+use linewright_shell::serving::{self, Starting};
+use linewright_shell::store::local::LocalStore;
 
-use linewright_core::fake_claude::scenario::Scenario;
+use linewright_core::testing::scenario::Scenario;
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -152,13 +152,14 @@ async fn serve() -> Result<()> {
     }
     let config = &config;
     let winding_up = &WindingUp::new(clock.clone());
-    let upgrade = &UpgradeSettings::of(config, PROGRAM.translator);
+    let upgrade = &UpgradeSettings::new(config.operator_env.clone(), PROGRAM.translator);
     serving::serve(
         config,
         upgrade,
         clock.clone(),
         &dir.join("run"),
         winding_up,
+        Arc::new(linewright_github::webhook::GitHubWebhooks),
         linewright_web::router,
         |ends, database, ui_address| async move {
             let ui_address = ui_address.context("serve-fake serves the web UI")?;

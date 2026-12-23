@@ -7,14 +7,14 @@ use askama_web::WebTemplate;
 use axum::response::{IntoResponse, Response};
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions;
-use linewright_core::api::Sources;
-use linewright_core::environment::shown::{
-    self, Account, BuildShown, EnvironmentShown, EnvironmentState,
-};
 use linewright_core::phrase::{Phrase, Status};
 use linewright_core::status::{
     self, FailedPolls, Linewright, LinewrightFact, PollsShown, TrialsInFlight,
+};
+use linewright_shell::actions;
+use linewright_shell::api::Sources;
+use linewright_shell::environment::shown::{
+    self, Account, BuildShown, EnvironmentShown, EnvironmentState,
 };
 
 use super::caller::Reader;
@@ -309,7 +309,7 @@ mod tests {
     use linewright_core::repo_files::FileError;
     use linewright_core::status::{DayCostShown, DrainShown, UsageLimitShown};
     use linewright_core::testing::{daily_limit, dollars};
-    use linewright_core::webhook::Received;
+    use linewright_shell::webhook::Received;
 
     fn at(time: &str) -> linewright_core::domain::Timestamp {
         time.parse().unwrap()

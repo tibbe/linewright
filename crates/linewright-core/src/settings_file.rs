@@ -58,14 +58,14 @@ impl Mapping {
     }
 
     /// The value of `key`, to change, `None` when it is not there.
-    pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
         self.0
             .iter_mut()
             .find_map(|(given, value)| (given == key).then_some(value))
     }
 
     /// Its values, in order, to change.
-    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
         self.0.iter_mut().map(|(_, value)| value)
     }
 }

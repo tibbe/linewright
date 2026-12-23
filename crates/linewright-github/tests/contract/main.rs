@@ -1,66 +1,137 @@
-//! The store's contracts: each promise of the `Store` trait, checked against
-//! a fresh local store and, when `LINEWRIGHT_CONTRACT_REPO` names a sandbox
-//! repository, against the GitHub store on it, so that the local store stays
-//! faithful to GitHub (`CODING_STANDARDS.md`, "A fake, against its adapter").
-//!
-//! A contract goes through the trait, and sets up what the trait can't
-//! through its sandbox, which knows which store it runs against.
-//!
-//! Each contract is a trial per store, `local::<area>::<contract>` and
-//! `github::<area>::<contract>`. Without a sandbox the GitHub trials are
-//! ignored. With one the store cannot reach, the run says so and runs none.
+//! Runs the shared `Store` contract suite against `GitHub` when
+//! `LINEWRIGHT_CONTRACT_REPO` names a sandbox repository.
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use libtest_mimic::{Arguments, Trial};
-use linewright_core::domain::Repo;
-use linewright_core::store::Store;
-use linewright_core::store::TOKEN_VARIABLES;
+use linewright_core::domain::{CheckState, CloseAs, Login, Number, Repo, Timestamp};
+use linewright_core::store::contract::{self, Backend, Contract, Sandbox, sandbox};
+use linewright_core::store::{Store, TOKEN_VARIABLES};
 use linewright_github::GitHub;
+use reqwest::Method;
+use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-mod attachments;
-mod branches;
-mod changes;
-mod check;
-mod files;
-mod issues;
-mod labels;
-mod lookups;
-mod merges;
-mod pulls;
-mod recording;
-mod repository;
-mod sandbox;
-
-use sandbox::{Contract, Sandbox};
-
-/// Names the sandbox repository, such as `tibbe/linewright-contract`.
 const REPO_VARIABLE: &str = "LINEWRIGHT_CONTRACT_REPO";
+const GITHUB_LAG: Duration = Duration::from_secs(20);
+const GITHUB_RESOLUTION: Duration = Duration::from_secs(1);
+const GITHUB_SKEW: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
+const CHECK_RUN_WAIT: Duration = Duration::from_mins(3);
+const CHECK_RUN_POLL: Duration = Duration::from_secs(5);
+const LONGEST_CONTRACT: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+const THREAD_REVIEW: &str = "Started by a contract.";
 
-/// Each area of the trait, with its contracts.
-fn areas() -> Vec<(&'static str, Vec<(&'static str, Contract)>)> {
-    vec![
-        ("repository", repository::contracts()),
-        ("labels", labels::contracts()),
-        ("issues", issues::contracts()),
-        ("branches", branches::contracts()),
-        ("changes", changes::contracts()),
-        ("files", files::contracts()),
-        ("pulls", pulls::contracts()),
-        ("merges", merges::contracts()),
-        ("lookups", lookups::contracts()),
-        ("attachments", attachments::contracts()),
-        ("recording", recording::contracts()),
-    ]
+struct GitHubBackend {
+    github: GitHub,
+    token: String,
 }
 
-/// The GitHub store on the sandbox repository.
+#[async_trait]
+impl Backend for GitHubBackend {
+    fn store(&self) -> &dyn Store {
+        &self.github
+    }
+
+    fn lag(&self) -> Duration {
+        GITHUB_LAG
+    }
+
+    fn skew(&self) -> chrono::TimeDelta {
+        chrono::TimeDelta::from_std(GITHUB_RESOLUTION).expect("a second is in range") + GITHUB_SKEW
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GitHub's own lag, which only the real time waits out"
+    )]
+    async fn tick(&self) {
+        tokio::time::sleep(GITHUB_RESOLUTION).await;
+    }
+
+    async fn reopen_pull(&self, pr: Number) -> Result<()> {
+        self.github
+            .repo_request(
+                Method::PATCH,
+                &format!("/pulls/{}", pr.0),
+                Some(json!({"state": "open"})),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn start_thread(&self, pr: Number, path: &str, body: &str) -> Result<String> {
+        sandbox::within(GITHUB_LAG, Duration::from_secs(1), async || {
+            self.github
+                .repo_request(
+                    Method::POST,
+                    &format!("/pulls/{}/reviews", pr.0),
+                    Some(json!({
+                        "event": "COMMENT",
+                        "body": THREAD_REVIEW,
+                        "comments": [{"path": path, "line": 1, "side": "RIGHT", "body": body}],
+                    })),
+                )
+                .await
+        })
+        .await?;
+        Ok(String::new())
+    }
+
+    async fn after_failing_workflow_pushed(
+        &self,
+        _pr: Number,
+        head: &str,
+        name: &str,
+        _line: &str,
+    ) -> Result<()> {
+        sandbox::within(CHECK_RUN_WAIT, CHECK_RUN_POLL, async || {
+            let checks = self
+                .github
+                .commit_checks(&linewright_core::git::CommitId::from(head))
+                .await?;
+            let found = checks
+                .into_checks()
+                .into_iter()
+                .any(|check| check.name.as_str() == name && check.state == CheckState::Failed);
+            anyhow::ensure!(found, "check {name} has not failed on {head} yet");
+            Ok(())
+        })
+        .await
+    }
+
+    fn reading_token(&self) -> String {
+        self.token.clone()
+    }
+
+    fn unreadable_token(&self) -> String {
+        format!("ghp_0000{}", uuid::Uuid::new_v4().simple())
+    }
+
+    async fn create_milestone(&self, title: &str) -> Result<Number> {
+        let made = self
+            .github
+            .repo_request(Method::POST, "/milestones", Some(json!({"title": title})))
+            .await?;
+        made["number"]
+            .as_u64()
+            .map(Number)
+            .context("a milestone has a number")
+    }
+
+    async fn delete_milestone(&self, number: Number) -> Result<()> {
+        self.github
+            .repo_request(Method::DELETE, &format!("/milestones/{}", number.0), None)
+            .await?;
+        Ok(())
+    }
+}
+
 struct Reached {
     github: GitHub,
-    /// The token it was reached with.
     token: String,
     repo: Repo,
 }
@@ -80,27 +151,27 @@ fn main() -> ExitCode {
         Some(_) | None => None,
     };
     let mut trials = vec![];
-    for (area, contracts) in areas() {
+    for (area, contracts) in contract::areas() {
         for (name, contract) in contracts {
-            let local = runtime.clone();
-            trials.push(Trial::test(format!("local::{area}::{name}"), move || {
-                run(&local, async move {
-                    checked(contract, Sandbox::local().await?).await
-                })
-            }));
             let on_github = runtime.clone();
             let reached = reached.clone();
             let trial = Trial::test(format!("github::{area}::{name}"), move || {
                 let reached = reached.with_context(|| format!("{REPO_VARIABLE} is not set"));
-                run(&on_github, async move {
-                    let Reached {
-                        github,
-                        token,
-                        repo,
-                    } = &*reached?;
-                    let sandbox = Sandbox::github(github.clone(), token.clone(), repo.clone())?;
-                    checked(contract, sandbox).await
-                })
+                on_github
+                    .block_on(async move {
+                        let Reached {
+                            github,
+                            token,
+                            repo,
+                        } = &*reached?;
+                        let backend = Arc::new(GitHubBackend {
+                            github: github.clone(),
+                            token: token.clone(),
+                        });
+                        let sandbox = Sandbox::new(backend, repo.clone(), tempfile::tempdir()?);
+                        checked(contract, sandbox).await
+                    })
+                    .map_err(|error| format!("{error:#}").into())
             });
             trials.push(trial.with_ignored_flag(named.is_none()));
         }
@@ -108,9 +179,6 @@ fn main() -> ExitCode {
     libtest_mimic::run(&args, trials).exit_code()
 }
 
-/// Connects to the sandbox repository `repo` with the token `gh` would use,
-/// checks that Linewright can push to it, and sweeps up what earlier runs
-/// left open in it: failing only when it cannot connect or push.
 async fn reach(repo: &str) -> Result<Reached> {
     let repo: Repo = repo.parse()?;
     let token = TOKEN_VARIABLES
@@ -119,7 +187,7 @@ async fn reach(repo: &str) -> Result<Reached> {
         .context("set GH_TOKEN or GITHUB_TOKEN to the token of the sandbox's account")?;
     let github = GitHub::connect(&repo, token.clone()).await?;
     github.identity().await?;
-    if let Err(error) = sandbox::sweep(&github).await {
+    if let Err(error) = sweep(&github).await {
         eprintln!("cannot close what earlier runs left open in {repo}: {error:#}");
     }
     Ok(Reached {
@@ -129,9 +197,6 @@ async fn reach(repo: &str) -> Result<Reached> {
     })
 }
 
-/// Runs `contract` in `sandbox`, then cleans up what it made, which is no
-/// part of what it checks: a cleanup that fails is reported, and leaves what
-/// it could not close to the next run's sweep.
 async fn checked(contract: Contract, sandbox: Sandbox) -> Result<()> {
     let made = sandbox.made();
     let checked = contract(sandbox).await;
@@ -141,11 +206,76 @@ async fn checked(contract: Contract, sandbox: Sandbox) -> Result<()> {
     checked
 }
 
-fn run(
-    runtime: &Runtime,
-    contract: impl Future<Output = Result<()>>,
-) -> Result<(), libtest_mimic::Failed> {
-    runtime
-        .block_on(contract)
-        .map_err(|error| format!("{error:#}").into())
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
+async fn sweep(github: &GitHub) -> Result<()> {
+    let linewright = github.linewright();
+    let before = chrono::Utc::now() - LONGEST_CONTRACT;
+    let path = |page: u32| format!("/issues?state=open&per_page=100&page={page}");
+    let mut left = vec![];
+    for page in 1.. {
+        let items = github.repo_request(Method::GET, &path(page), None).await?;
+        let items = items.as_array().context("GitHub lists the open issues")?;
+        for item in items {
+            if left_over(item, &linewright, before) {
+                let number = item["number"].as_u64().context("an issue has a number")?;
+                left.push((Number(number), item.get("pull_request").is_some()));
+            }
+        }
+        if items.len() < 100 {
+            break;
+        }
+    }
+    for (number, pull) in left {
+        if pull {
+            let pr = github
+                .repo_request(Method::GET, &format!("/pulls/{}", number.0), None)
+                .await?;
+            github.close_pull(number).await?;
+            if let Some(branch) = pr["head"]["ref"].as_str() {
+                github.delete_branch(branch).await?;
+            }
+        } else {
+            github.close_issue(number, CloseAs::NotPlanned).await?;
+        }
+    }
+    let refs = github
+        .repo_request(Method::GET, "/git/matching-refs/heads/", None)
+        .await?;
+    let refs = refs.as_array().context("GitHub lists the matching refs")?;
+    for branch in refs {
+        let name = branch["ref"].as_str().context("a ref has a name")?;
+        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+        let unnumbered = name
+            .split_once('-')
+            .filter(|(number, _)| number.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(name, |(_, rest)| rest);
+        if !unnumbered.starts_with(sandbox::MARK) {
+            continue;
+        }
+        let sha = branch["object"]["sha"]
+            .as_str()
+            .context("a ref has a commit")?;
+        let commit = github
+            .repo_request(Method::GET, &format!("/commits/{sha}"), None)
+            .await?;
+        let committed: Option<Timestamp> = commit["commit"]["committer"]["date"]
+            .as_str()
+            .and_then(|at| at.parse().ok());
+        if committed.is_some_and(|at| at < before) {
+            github.delete_branch(name).await?;
+        }
+    }
+    Ok(())
+}
+
+fn left_over(item: &Value, linewright: &Login, before: Timestamp) -> bool {
+    let opener = item["user"]["login"].as_str().map(Login::new);
+    let updated: Option<Timestamp> = item["updated_at"].as_str().and_then(|at| at.parse().ok());
+    let made = item["title"]
+        .as_str()
+        .is_some_and(|t| t.starts_with(sandbox::MARK));
+    made && opener.as_ref() == Some(linewright) && updated.is_some_and(|at| at < before)
 }

@@ -1,13 +1,13 @@
 //! Linewright as the OAuth authorization server of MCP clients, through the
 //! router, signing people in with the fake Google.
 
-use linewright_core::access::oauth::store::AccessTokens;
+use linewright_db::access::oauth::store::AccessTokens;
 
-use linewright_core::access::providers::Provider;
+use linewright_shell::access::providers::Provider;
 
 use super::sign_in::{Answer, Browsing, Signing, signing};
 use super::*;
-use linewright_core::testing::oauth::*;
+use linewright_shell::testing::oauth::*;
 
 /// What `answer` holds, as JSON.
 fn json(answer: &Answer) -> serde_json::Value {

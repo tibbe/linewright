@@ -498,7 +498,7 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
 /// What the local API answers at `path`, as a monitoring command's `--json`
 /// prints it.
 async fn answered(pages: &Pages, path: &str) -> Value {
-    let router = linewright_core::api::router(pages.sources.clone(), CancellationToken::new());
+    let router = linewright_shell::api::router(pages.sources.clone(), CancellationToken::new());
     let path = format!("/api{path}");
     let (status, body) =
         status_and_body(routed(&router, hyper::Method::GET, Some("localhost"), &path).await).await;

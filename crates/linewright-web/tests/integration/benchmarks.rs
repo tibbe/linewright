@@ -1052,7 +1052,7 @@ async fn record_run(pages: &Pages, id: u64, stage: &str, started: &str, head: Op
                     "items": [{"number": 1, "resources": {"issues/1": {"number": 1, "title": "Ship gh"}}}],
                     "heads": {"main": head},
                     "properties": {"resources": {"account": {"login": "factory", "id": 7}}},
-                    "event": linewright_core::testing::labeled_event(),
+                    "event": linewright_db::testing::labeled_event(),
                     "sessions": [],
                 }),
             )
@@ -1516,7 +1516,9 @@ async fn a_name_holding_markup_shows_as_text_on_every_screen_and_names_no_id() {
     let pages = with_benchmark_run().await;
     let head = committed(&pages).await;
     record_run(&pages, 3, "implement", "2026-10-13T11:00:00Z", Some(&head)).await;
-    let pool = back_door(&pages.path("")).await;
+    let db = linewright_db::testing::BackDoor::open(&pages.path(""))
+        .await
+        .unwrap();
     for (update, name) in [
         ("UPDATE benchmarks SET name = ? WHERE id = 1", BENCHMARK),
         ("UPDATE tasks SET name = ? WHERE id = 1", TASK),
@@ -1525,9 +1527,9 @@ async fn a_name_holding_markup_shows_as_text_on_every_screen_and_names_no_id() {
             CONFIGURATION,
         ),
     ] {
-        sqlx::query(update).bind(name).execute(&pool).await.unwrap();
+        db.execute_str(update, name).await.unwrap();
     }
-    pool.close().await;
+    db.close().await;
 
     for (path, names) in [
         ("/benchmarks", &[BENCHMARK][..]),

@@ -1,6 +1,6 @@
 use linewright_core::domain::label;
-use linewright_core::factory::SessionToken;
-use linewright_core::testing::*;
+use linewright_shell::factory::SessionToken;
+use linewright_shell::testing::{Log, *};
 
 use crate::programs::*;
 

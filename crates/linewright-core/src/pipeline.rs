@@ -494,7 +494,7 @@ pub struct EntryKey(String);
 
 impl EntryKey {
     /// The key as the database keeps it.
-    pub(crate) fn from_text(text: impl Into<String>) -> EntryKey {
+    pub fn from_text(text: impl Into<String>) -> EntryKey {
         EntryKey(text.into())
     }
 

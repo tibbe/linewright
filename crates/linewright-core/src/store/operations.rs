@@ -1,7 +1,4 @@
-//! The writes to the store that outputs plan, and [`execute`], which makes
-//! one write at most once.
-
-mod execute;
+//! The writes to the store that outputs plan.
 
 use std::path::PathBuf;
 
@@ -16,7 +13,6 @@ use crate::store::json::IssueState;
 use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, MilestoneChange, NewReview};
 
 pub use crate::domain::CloseAs;
-pub use execute::{execute, lacking_label};
 
 /// What of a run its writes work on and with.
 #[derive(Clone, Debug, Default)]

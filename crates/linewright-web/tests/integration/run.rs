@@ -2264,9 +2264,9 @@ async fn resume_and_discard_say_what_serve_did_under_the_screens_buttons() {
 
 #[test_log::test(tokio::test)]
 async fn each_refusal_to_resume_or_discard_shows_as_a_failed_notice_with_its_message() {
-    use linewright_core::api::FailedRunAct;
-    use linewright_core::factory::NotDone;
     use linewright_core::runs::RunId;
+    use linewright_shell::api::FailedRunAct;
+    use linewright_shell::factory::NotDone;
     let pages = through_the_pipeline("failed").await;
     let run = |n| RunId::new(n).unwrap();
     for (refusal, message) in [

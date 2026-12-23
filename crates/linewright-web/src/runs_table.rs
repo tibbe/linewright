@@ -2,10 +2,10 @@
 
 use askama::Template;
 
-use linewright_core::actions::ItemRuns;
 use linewright_core::domain::Number;
 use linewright_core::phrase::Status;
 use linewright_core::runs::{self, Listing, Run};
+use linewright_shell::actions::ItemRuns;
 
 use super::html::{self, Html};
 use super::names::Naming;

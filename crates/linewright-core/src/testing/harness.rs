@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
+pub use super::scenario::{LoggedTurn, Scenario, Step};
 use crate::cost::TurnSpend;
 use crate::domain::Timestamp;
-pub use crate::fake_claude::scenario::{LoggedTurn, Scenario, Step};
 
 /// The variables of the scripted harness's program.
 pub const VARIABLES: Variables = Variables {

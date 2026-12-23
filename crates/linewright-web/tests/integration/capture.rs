@@ -61,7 +61,7 @@ async fn record_input(pages: &Pages, head: &str) {
         "items": [{"number": 1, "resources": {"issues/1": {"number": 1, "title": "Ship gh"}}}],
         "heads": {"main": head},
         "properties": {"resources": {"account": {"login": "factory", "id": 7}}},
-        "event": linewright_core::testing::labeled_event(),
+        "event": linewright_db::testing::labeled_event(),
         "sessions": [],
     });
     pages.input("1", &input).await;

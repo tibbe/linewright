@@ -17,8 +17,8 @@ use linewright_core::runs::{
     AfterFailing, Outcome, Output, Recorded, RunId, StageVisit, StageVisits, State, VisitKind,
 };
 use linewright_core::status::View;
-use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{NOW, at, issue_seen as issue, linewright, view};
+use linewright_core::testing::{labeled, open_item};
 use rstest::rstest;
 
 /// Linewright's open pull request #`n`, ready for review, closing `closes`.

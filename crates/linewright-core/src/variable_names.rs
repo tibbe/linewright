@@ -2,6 +2,15 @@
 
 use crate::layer;
 
+/// The variable Linewright reads the webhook secret from.
+pub const WEBHOOK_SECRET_VARIABLE: &str = "LINEWRIGHT_WEBHOOK_SECRET";
+
+/// The variable Linewright reads Google's client secret from.
+pub const GOOGLE_SECRET_VARIABLE: &str = "LINEWRIGHT_GOOGLE_CLIENT_SECRET";
+
+/// The variable Linewright reads GitHub's client secret from.
+pub const GITHUB_SECRET_VARIABLE: &str = "LINEWRIGHT_GITHUB_CLIENT_SECRET";
+
 /// `pattern` is a variable's name, or a prefix when it ends in `*`.
 pub fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {

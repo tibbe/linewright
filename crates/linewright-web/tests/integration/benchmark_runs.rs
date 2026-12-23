@@ -1,8 +1,8 @@
 use linewright_core::access::{Caller, Permit, Read};
-use linewright_core::actions::{
+use linewright_core::transcript::lines::Verbosity;
+use linewright_shell::actions::{
     self, NoTrial, RunScreen, TrialAt, TrialTranscript, TrialTranscripts, TrialTranscriptsScreen,
 };
-use linewright_core::transcript::lines::Verbosity;
 use serde_json::json;
 
 use super::benchmarks::{BOARD_TASKS, edit_form, saved_regions, with_benchmarks};
@@ -261,9 +261,9 @@ impl Routed for Showing {
 
 /// `pages`' web UI, with `serve` showing benchmark run 1 as `shown`.
 fn showing(pages: &Pages, shown: linewright_core::benchmarks::Shown) -> Showing {
-    let (publish, links) = linewright_core::api::Publish::new();
+    let (publish, links) = linewright_shell::api::Publish::new();
     publish.benchmark_runs.shown(
-        linewright_core::benchmark_runs::runner::BenchmarkRunsShown {
+        linewright_shell::benchmark_runs::runner::BenchmarkRunsShown {
             benchmark_runs: std::collections::BTreeMap::from([("1".parse().unwrap(), shown)]),
             in_flight: 0,
             max_trials: 2,
@@ -1284,12 +1284,13 @@ async fn a_benchmark_run_of_the_whole_pipeline_shows_its_cost_by_stage_between_t
     let pages = with_benchmark_run().await;
     let work_dir = pages.path("");
     let of_a_stage = pages.page("/benchmark-runs/1").await;
-    let pool = back_door(&work_dir).await;
-    sqlx::query("UPDATE benchmarks SET stage = NULL WHERE id = 1")
-        .execute(&pool)
+    let db = linewright_db::testing::BackDoor::open(&work_dir)
         .await
         .unwrap();
-    pool.close().await;
+    db.execute("UPDATE benchmarks SET stage = NULL WHERE id = 1")
+        .await
+        .unwrap();
+    db.close().await;
     let through_no_stage = pages.page("/benchmark-runs/1").await;
     for (key, stages) in [
         (
@@ -1401,7 +1402,8 @@ async fn a_trial_opens_to_the_transcripts_of_its_run_and_of_its_scorer() {
 
 /// A reader's permit, of a viewer added to `pages`.
 async fn reader(pages: &Pages) -> Permit<Read> {
-    use linewright_core::access::people::{Claims, People, Vouched};
+    use linewright_core::access::people::{Claims, Vouched};
+    use linewright_db::access::people::People;
     let claims = Claims {
         subject: "subject-of-vera".into(),
         shown_as: "vera@example.com".into(),

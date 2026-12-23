@@ -1,4 +1,6 @@
 use linewright_core::testing::*;
+use linewright_db::testing::*;
+use linewright_shell::testing::*;
 use serde_json::json;
 
 use crate::programs::*;
@@ -112,12 +114,13 @@ async fn lw_runs_where_there_is_no_database_lists_none_and_makes_none() {
 async fn lw_runs_on_a_database_a_newer_release_made_exits_1_naming_that_release() {
     let (base, work_dir) = work_dir_holding(&[]);
     drop(runs_in(&work_dir.resolve()).await);
-    let pool = back_door(&work_dir.resolve()).await;
-    sqlx::raw_sql("PRAGMA user_version = 999; INSERT INTO releases VALUES (999, '99.0.0')")
-        .execute(&pool)
+    let db = linewright_db::testing::BackDoor::open(&work_dir.resolve())
         .await
         .unwrap();
-    pool.close().await;
+    db.raw_sql("PRAGMA user_version = 999; INSERT INTO releases VALUES (999, '99.0.0')")
+        .await
+        .unwrap();
+    db.close().await;
 
     let output = lw_in(base.path(), &["runs"]).await;
 
@@ -135,19 +138,17 @@ async fn lw_runs_on_a_database_a_newer_release_made_exits_1_naming_that_release(
 async fn a_command_on_a_database_an_earlier_release_made_exits_1_naming_that_release() {
     let (base, work_dir) = work_dir_holding(&[]);
     drop(runs_in(&work_dir.resolve()).await);
-    let pool = back_door(&work_dir.resolve()).await;
-    let current: u32 = sqlx::query_scalar("PRAGMA user_version")
-        .fetch_one(&pool)
+    let db = linewright_db::testing::BackDoor::open(&work_dir.resolve())
         .await
         .unwrap();
+    let current = db.scalar_u32("PRAGMA user_version").await.unwrap();
     let earlier = current - 1;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    db.raw_sql(&format!(
         "PRAGMA user_version = {earlier}; INSERT INTO releases VALUES ({earlier}, '0.1.0')"
-    )))
-    .execute(&pool)
+    ))
     .await
     .unwrap();
-    pool.close().await;
+    db.close().await;
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("export");
     let export = export.to_str().unwrap();

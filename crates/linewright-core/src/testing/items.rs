@@ -1,9 +1,9 @@
 use super::clock::at;
 use crate::board::{IssueSeen, Work};
 use crate::domain::{
-    Assignment, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing, IssueEvent, Login,
-    Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
-    SubIssueState, UndoneCloses, label,
+    Assignment, CheckState, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing,
+    IssueEvent, Login, Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot,
+    SubIssue, SubIssueState, UndoneCloses, label,
 };
 use crate::harness::HarnessKind;
 use crate::holds::{Drain, Memory};
@@ -11,8 +11,126 @@ use crate::status::{Polls, View};
 use crate::store::AnyItem;
 use crate::usage_limit::UsageLimitHeld;
 
+pub const LINEWRIGHT: &str = "factory";
+pub const REPO: &str = "owner/widgets";
+
 pub fn linewright() -> Login {
-    Login::new(super::LINEWRIGHT)
+    Login::new(LINEWRIGHT)
+}
+
+pub fn open_item(number: u64) -> crate::runs::StartedItem {
+    crate::runs::StartedItem {
+        number: Number(number),
+        at_start: crate::runs::AtStart::Open,
+    }
+}
+
+pub fn labeled(label: &str) -> crate::runs::StartedBy {
+    crate::runs::StartedBy {
+        event: serde_json::json!({"event": "issue_labeled", "label": label, "actor": "alice"}),
+        entry: std::num::NonZeroU32::MIN,
+    }
+}
+
+/// A commit status `name` in `state`, as the store gives it.
+pub fn status_check(name: &str, state: CheckState) -> crate::checks::Check {
+    crate::checks::Check {
+        name: crate::checks::NonBlank::new(name).expect("a check's name is not blank"),
+        reporter: crate::checks::Reporter::Status,
+        state,
+        description: None,
+        url: None,
+    }
+}
+
+/// The commit statuses on `commit`, each a name in a state.
+pub fn statuses_on(commit: &str, checks: &[(&str, CheckState)]) -> crate::checks::CommitChecks {
+    checks_on(
+        commit,
+        checks
+            .iter()
+            .map(|(name, state)| status_check(name, *state)),
+    )
+}
+
+/// The checks on `commit`, each run once, in the order given: of two runs
+/// with one source and name, the later is the latest.
+pub fn checks_on(
+    commit: &str,
+    checks: impl IntoIterator<Item = crate::checks::Check>,
+) -> crate::checks::CommitChecks {
+    let runs = (1..)
+        .zip(checks)
+        .map(|(id, check)| crate::checks::CheckRun { id, check });
+    crate::checks::CommitChecks::from_runs(crate::git::CommitId::from(commit), runs)
+}
+
+/// A check run `name` in `state` that GitHub names no app for: a source
+/// apart from every commit status.
+pub fn no_app_check(name: &str, state: CheckState) -> crate::checks::Check {
+    crate::checks::Check {
+        reporter: crate::checks::Reporter::NoApp,
+        ..status_check(name, state)
+    }
+}
+
+pub fn job_check(name: &str, job: u64, state: CheckState) -> crate::checks::Check {
+    crate::checks::Check {
+        reporter: crate::checks::Reporter::Job {
+            job: crate::checks::JobId(
+                std::num::NonZeroU64::new(job).expect("a job's ID is above 0"),
+            ),
+            workflow: crate::checks::WorkflowId(std::num::NonZeroU64::MIN),
+            event: crate::checks::NonBlank::new("pull_request")
+                .expect("an event's name is not blank"),
+        },
+        ..status_check(name, state)
+    }
+}
+
+pub fn model(text: &str) -> crate::work_settings::Model {
+    crate::work_settings::Model::new(text).unwrap()
+}
+
+pub fn secrets_of(variables: &[(&str, &str)]) -> crate::secrets::Secrets {
+    let names = crate::variable_names::VariableNames::new(
+        "secrets",
+        variables.iter().map(|(name, _)| name.to_string()),
+    )
+    .unwrap();
+    crate::secrets::Secrets::of(
+        &names,
+        variables
+            .iter()
+            .map(|(name, value)| (name.into(), value.into())),
+        &super::programs(),
+    )
+    .unwrap()
+}
+
+pub fn secrets_unnamed(variables: &[(&str, &str)]) -> crate::secrets::Secrets {
+    crate::secrets::Secrets::of(
+        &crate::variable_names::VariableNames::default(),
+        variables
+            .iter()
+            .map(|(name, value)| (name.into(), value.into())),
+        &super::programs(),
+    )
+    .unwrap()
+}
+
+pub fn redaction_of(variables: &[(&str, &str)]) -> crate::redaction::Redaction {
+    secrets_of(variables).redaction().clone()
+}
+
+pub fn dollars(amount: f64) -> crate::cost::Money {
+    crate::cost::Usd::new(amount)
+        .expect("an amount of dollars")
+        .into()
+}
+
+pub fn daily_limit(amount: f64) -> crate::daily_cost::Limit {
+    crate::daily_cost::Limit::new(dollars(amount)).expect("a limit above zero")
 }
 
 pub fn logins(logins: &[&str]) -> Vec<Login> {

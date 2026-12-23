@@ -16,8 +16,6 @@ use std::convert::Infallible;
 use tracing::warn;
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions::{self, Action, BenchmarkScreen};
-use linewright_core::api::Sources;
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkShown, CriteriaAnswer, RemoveError, TaskAnswer, TaskId,
     dollars, without,
@@ -26,6 +24,8 @@ use linewright_core::name::Name;
 use linewright_core::phrase::Status;
 use linewright_core::runs::RunId;
 use linewright_core::task::BenchmarkChoice;
+use linewright_shell::actions::{self, Action, BenchmarkScreen};
+use linewright_shell::api::Sources;
 
 use super::benchmark_run_page::state_status;
 use super::caller::{Asking, Reader};

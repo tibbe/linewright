@@ -9,7 +9,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-utils = ["dep:tower", "tokio/test-util"]
+test-utils = ["tokio/test-util"]
 
 [lints]
 workspace = true
@@ -18,29 +18,20 @@ workspace = true
 aho-corasick = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
-clap = { workspace = true }
 croner = { workspace = true }
-dirs = { workspace = true }
 form_urlencoded = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true }
-hmac = { workspace = true }
-http-body-util = { workspace = true }
 humantime = { workspace = true }
-hyper = { workspace = true }
-hyper-util = { workspace = true, features = ["client-proxy"] }
 icu_collator = { workspace = true }
 icu_normalizer = { workspace = true }
 icu_properties = { workspace = true }
 jsonschema = { workspace = true }
 percent-encoding = { workspace = true }
 pulldown-cmark = { workspace = true }
-rayon = { workspace = true }
-reflink-copy = { workspace = true }
 regex-syntax = { workspace = true }
 reqwest = { workspace = true }
 rustix = { workspace = true }
@@ -48,24 +39,18 @@ schemars = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_json = { workspace = true }
-serde_urlencoded = { workspace = true }
 sha2 = { workspace = true }
-sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
-tower = { workspace = true, optional = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-# Cargo turns a feature on for a package's own tests only through a
-# dev-dependency on the package:
-# https://github.com/rust-lang/cargo/issues/2911
 linewright-core = { path = ".", features = ["test-utils"] }
 proptest = { workspace = true }
 rstest = { workspace = true }
+serde_urlencoded = { workspace = true }
 test-log = { workspace = true }

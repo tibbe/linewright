@@ -1,0 +1,38 @@
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::trial_runs::entries;
+use linewright_core::testing::Answer;
+
+/// A scorer's result: the verdict `verdict`, and a leak found when `calls`
+/// quotes any.
+pub fn scored_as(verdict: &str, calls: &[&str]) -> Answer {
+    json!({
+        "outcome": "judged",
+        "correctness": {"reasoning": format!("It is a {verdict}."), "verdict": verdict},
+        "leak": {
+            "reasoning": "I read every transcript.",
+            "found": !calls.is_empty(),
+            "calls": calls,
+        },
+    })
+    .into()
+}
+
+/// The score kept in the output `out`.
+pub fn score_in(out: &Path) -> Value {
+    let text = std::fs::read_to_string(out.join("score.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The names in the scorers' directory of the output `out`.
+pub fn scorer_records(out: &Path) -> Vec<String> {
+    let dir = out.join("scorer");
+    if !dir.exists() {
+        return vec![];
+    }
+    entries(&dir)
+}
+
+pub use linewright_core::testing::scores::scorer_session;

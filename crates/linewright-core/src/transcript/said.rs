@@ -230,7 +230,7 @@ pub fn first_line(text: &str) -> &str {
 
 /// How a maintenance command or a build ended and how long it ran, as its
 /// line in `logs` says them.
-pub(crate) fn maintenance_account(ended: &MaintenanceEnded) -> String {
+pub fn maintenance_account(ended: &MaintenanceEnded) -> String {
     maintenance_said(ended).to_string()
 }
 

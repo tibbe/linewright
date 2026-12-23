@@ -21,7 +21,7 @@
 {%- call(part) ui::table_card("Tasks", None::<crate::icons::CardIcon>, shows_name = false, buttons = true) %}
 {%- match part %}
 {%- when crate::table::Part::Buttons %}
-{%- if frame.allows(linewright_core::actions::Action::AddTask) %}{% call ui::new_button(NEW_TASK) %}{% endcall %}{% endif %}
+{%- if frame.allows(linewright_shell::actions::Action::AddTask) %}{% call ui::new_button(NEW_TASK) %}{% endcall %}{% endif %}
 {%- when crate::table::Part::Table %}
 {%- include "benchmark_tasks.html" %}
 {%- when crate::table::Part::Filters %}

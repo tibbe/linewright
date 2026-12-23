@@ -8,13 +8,15 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use linewright_claude::ClaudeCode;
 use linewright_core::cost::{Figures, Spend, Tokens, Usd};
-use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::ReviewState;
 use linewright_core::harness::{Harness, HarnessSettings, Harnesses, Programs};
 use linewright_core::redaction::Redaction;
-use linewright_core::runs::{Outcome, RunId, Runs};
+use linewright_core::runs::{Outcome, RunId};
 use linewright_core::session_env::{OperatorEnv, PassEnv, SetEnv};
 use linewright_core::testing::*;
+use linewright_db::database::{Database, UpgradeSettings};
+use linewright_db::runs::Runs;
+use linewright_shell::testing::*;
 use serde_json::{Value, json};
 
 use crate::programs::*;

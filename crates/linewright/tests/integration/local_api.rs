@@ -1,15 +1,17 @@
 use std::path::Path;
 use std::time::Duration;
 
-use linewright_core::api::{self, Api, ClaimError, Sources};
 use linewright_core::clock::Clock;
 use linewright_core::ending::{Ends, Event, Signal};
-use linewright_core::factory::ServeEnd;
-use linewright_core::serving::{Listeners, UiListener};
-use linewright_core::testing;
 use linewright_core::testing::*;
-use linewright_core::webhook::Pending;
 use linewright_core::winding_up::{Remaining, WindingUp};
+use linewright_db::testing::*;
+use linewright_shell::api::{self, Api, ClaimError, Sources};
+use linewright_shell::factory::ServeEnd;
+use linewright_shell::serving::{Listeners, UiListener};
+use linewright_shell::testing;
+use linewright_shell::testing::*;
+use linewright_shell::webhook::Pending;
 use tokio_util::sync::CancellationToken;
 
 use crate::programs::*;
@@ -308,14 +310,15 @@ impl RunUnderWay {
             "{}\n",
             linewright_core::transcript::session_ended(at("2026-10-13T10:12:07Z"))
         ));
-        let pool = back_door(&self.work_dir).await;
-        sqlx::query(
+        let db = linewright_db::testing::BackDoor::open(&self.work_dir)
+            .await
+            .unwrap();
+        db.execute(
             "UPDATE runs SET ended_at = '2026-10-13T10:12:08Z', outcome = 'done' WHERE id = 1",
         )
-        .execute(&pool)
         .await
         .unwrap();
-        pool.close().await;
+        db.close().await;
     }
 }
 
@@ -1087,12 +1090,13 @@ async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
     else {
         panic!("one database");
     };
-    let pool = back_door(database.parent().unwrap()).await;
-    sqlx::query("UPDATE sessions SET ran = 'not a record'")
-        .execute(&pool)
+    let db = linewright_db::testing::BackDoor::open(database.parent().unwrap())
         .await
         .unwrap();
-    pool.close().await;
+    db.execute("UPDATE sessions SET ran = 'not a record'")
+        .await
+        .unwrap();
+    db.close().await;
     let (code, _, stderr) = follow.exits().await;
 
     assert_eq!(code, Some(1), "{stderr}");
@@ -1366,7 +1370,7 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
     let mut draining = tokio::spawn({
         let (clock, dir, said) = (clock.clone(), dir.clone(), said.clone());
         async move {
-            linewright_core::cli::drained(
+            linewright::cli::drained(
                 clock.as_ref(),
                 &dir,
                 REPO,
@@ -1449,7 +1453,7 @@ async fn said_of_a_drain_across_a_restart(
     let mut draining = tokio::spawn({
         let (clock, dir, said) = (clock.clone(), dir.clone(), said.clone());
         async move {
-            linewright_core::cli::drained(
+            linewright::cli::drained(
                 clock.as_ref(),
                 &dir,
                 REPO,
@@ -1607,8 +1611,8 @@ fn built_and_idle(answer: &serde_json::Value) -> bool {
 async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when_it_ends() {
     use tokio::io::AsyncBufReadExt as _;
     let marks = testing::Marks::new();
-    let go = testing::Turnstile::new(marks.path("go"));
-    let mut waiting = testing::Bell::new(marks.path("waiting"));
+    let go = Turnstile::new(marks.path("go"));
+    let mut waiting = Bell::new(marks.path("waiting"));
     let world = setting_up_with(&format!(
         "echo started; {}; {}; echo done",
         waiting.shell_ring(),
@@ -1678,8 +1682,8 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
 async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_how() {
     let marks = testing::Marks::new();
     let (hold, fail) = (marks.path("hold"), marks.path("fail"));
-    let go = testing::Turnstile::new(marks.path("go"));
-    let mut built = testing::Bell::new(marks.path("built"));
+    let go = Turnstile::new(marks.path("go"));
+    let mut built = Bell::new(marks.path("built"));
     let world = setting_up_with(&format!(
         "echo built; if [ -e '{}' ]; then {}; {}; fi; test ! -e '{}'",
         hold.display(),

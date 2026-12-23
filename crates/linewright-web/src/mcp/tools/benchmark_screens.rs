@@ -6,12 +6,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Permit, Read};
-use linewright_core::actions::{
+use linewright_core::task::Target;
+use linewright_core::transcript::lines::Verbosity;
+use linewright_shell::actions::{
     self, Action, BenchmarkRow, BenchmarkRunScreen, BenchmarkScreen, BenchmarksFilters, Missing,
     Outputs, TaskScreen, TranscriptScreen, TrialEntry,
 };
-use linewright_core::task::Target;
-use linewright_core::transcript::lines::Verbosity;
 
 use super::benchmarks::{benchmark_id, benchmark_run_id, task_id};
 use super::{Context, Tool};

@@ -19,16 +19,16 @@ use super::html::{self, Html};
 use super::icons::{CardIcon, Icon};
 use super::names::Naming;
 use super::{Page, cookie_headers, cookie_values, render};
-pub(super) use linewright_core::actions::Missing;
-use linewright_core::actions::{self, Action, Overview};
-use linewright_core::api::Sources;
 use linewright_core::domain::{Repo, Timestamp};
-use linewright_core::environment::shown::{Attention, EnvironmentShown};
 use linewright_core::phrase::{Phrase, Status};
 use linewright_core::repo_files::FileError;
 use linewright_core::status::{
     self, DayCostShown, DrainShown, FailedPolls, Linewright, UsageLimitShown,
 };
+pub(super) use linewright_shell::actions::Missing;
+use linewright_shell::actions::{self, Action, Overview};
+use linewright_shell::api::Sources;
+use linewright_shell::environment::shown::{Attention, EnvironmentShown};
 
 /// The screen of the navigation that an area starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,7 +620,7 @@ pub(super) fn holds(frame: &Frame) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use linewright_core::environment::shown::BuiltShown;
+    use linewright_shell::environment::shown::BuiltShown;
 
     /// The cookie the server sets, among the browser's others, chooses the
     /// rail; anything else is the sidebar.
@@ -824,7 +824,7 @@ mod tests {
             working_runs: 0,
             max_runs: 4,
             trials_in_flight: None,
-            webhooks: Some(linewright_core::webhook::Received {
+            webhooks: Some(linewright_shell::webhook::Received {
                 last_accepted: None,
                 refused: 1,
                 last_refused: Some(at("2026-10-01T11:57:00Z")),

@@ -7,10 +7,10 @@ use axum::extract::Query;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use linewright_core::actions::{self, BoardScreen, CardScreen, LaneScreen};
 use linewright_core::board::Column;
 use linewright_core::domain::{ItemKind, Login, Number};
 use linewright_core::phrase::Status;
+use linewright_shell::actions::{self, BoardScreen, CardScreen, LaneScreen};
 
 use super::caller::Reader;
 use super::cards::{self, lane_head, line_html};

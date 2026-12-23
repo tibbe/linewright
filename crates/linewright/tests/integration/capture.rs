@@ -1,5 +1,7 @@
-use linewright_core::testing::captures::*;
 use linewright_core::testing::*;
+use linewright_db::testing::*;
+use linewright_shell::testing::captures::*;
+use linewright_shell::testing::{Log, *};
 
 use crate::fake_serve::FakeServe;
 use crate::programs::*;

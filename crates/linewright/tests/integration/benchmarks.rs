@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use linewright_core::testing::*;
+use linewright_db::testing::*;
+use linewright_shell::testing::*;
 use serde_json::json;
 
 use crate::fake_serve::{FakeServe, TRIAGE_PIPELINE};

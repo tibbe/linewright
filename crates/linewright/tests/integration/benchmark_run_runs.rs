@@ -1,9 +1,9 @@
 //! Benchmark runs run under `serve`, through the system: their trials.
 
 use linewright_core::benchmarks::{BenchmarkRunState, NoScore, TrialEnd, TrialState};
-use linewright_core::testing::benchmark_runs::*;
 use linewright_core::testing::*;
-use linewright_core::trial::Configuration;
+use linewright_shell::testing::benchmark_runs::*;
+use linewright_shell::trial::Configuration;
 
 use crate::programs::*;
 

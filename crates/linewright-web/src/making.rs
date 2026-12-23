@@ -309,7 +309,7 @@ pub(super) fn success(said: &Html) -> Html {
     ))
 }
 
-pub(super) use linewright_core::actions::REQUIRED;
+pub(super) use linewright_shell::actions::REQUIRED;
 
 /// The name `sent`, clean, or else [`REQUIRED`] while it is no name.
 pub(super) fn parse_name(sent: &str) -> Result<Name, &'static str> {

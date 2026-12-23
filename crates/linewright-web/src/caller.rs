@@ -15,12 +15,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use tokio_util::sync::CancellationToken;
 use tracing::error;
 
-use linewright_core::access::sessions::{
-    Reason, Resolved, SESSION_COOKIE, SessionCookie, Sessions,
-};
 use linewright_core::access::{Caller, LevelMarker, NeedsLevel, Permit, Read};
-use linewright_core::actions::Action;
-use linewright_core::api::Sources;
+use linewright_db::access::sessions::{Reason, Resolved, SESSION_COOKIE, SessionCookie, Sessions};
+use linewright_shell::actions::Action;
+use linewright_shell::api::Sources;
 
 use super::sign_in::{ReturnPath, SignIn, ended_page, sign_in_path};
 use super::{cookie_headers, cookie_values};
@@ -95,7 +93,7 @@ fn not_signed_in(sources: &Sources, request: &Request, reason: Option<&Reason>) 
     let read = matches!(*request.method(), Method::GET | Method::HEAD);
     if read && request.uri().path().starts_with("/events/") {
         let sent = futures_util::stream::once(std::future::ready(Ok(signed_out())));
-        return linewright_core::event_stream::respond(sources.clock.clone(), sent);
+        return linewright_shell::event_stream::respond(sources.clock.clone(), sent);
     }
     if !read {
         return sign_in_first();

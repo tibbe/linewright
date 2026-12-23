@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use linewright_core::testing::exports::*;
 use linewright_core::testing::*;
+use linewright_db::testing::*;
+use linewright_shell::testing::exports::*;
 use serde_json::json;
 
 use crate::programs::*;

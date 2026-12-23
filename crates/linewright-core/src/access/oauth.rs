@@ -1,12 +1,7 @@
 //! Linewright as its own OAuth 2.1 authorization server for the MCP server: the
 //! decisions on an authorization request and on a token request, made from what
-//! the database holds, which [`store`] reads and writes, and the clients, which
-//! [`clients`] registers and fetches.
+//! the database holds and the clients registered and fetched.
 //! <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13>
-
-pub mod clients;
-pub mod metadata_document;
-pub mod store;
 
 use std::fmt;
 
@@ -14,10 +9,21 @@ use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-use self::clients::Found;
 use super::tokens::s256;
 use crate::domain::Timestamp;
 use crate::host::PublicUrl;
+
+/// What a client ID names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// The client Linewright knows by it.
+    Client(Client),
+    /// No client Linewright knows, nor a metadata document's URL.
+    Unknown,
+    /// The URL of a metadata document that Linewright cannot fetch, or that
+    /// describes no client.
+    UnusableDocument,
+}
 
 /// How long an access token works after Linewright issues it.
 pub const ACCESS_TOKEN_LASTS: TimeDelta = TimeDelta::hours(1);
@@ -624,7 +630,7 @@ impl AuthorizationId {
         self.0
     }
 
-    pub(crate) fn of_row(row: i64) -> AuthorizationId {
+    pub fn of_row(row: i64) -> AuthorizationId {
         AuthorizationId(row)
     }
 }
@@ -680,14 +686,14 @@ pub enum RefreshState {
 }
 
 impl RefreshState {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             RefreshState::Current => "current",
             RefreshState::Used => "used",
         }
     }
 
-    pub(crate) fn named(name: &str) -> Option<RefreshState> {
+    pub fn named(name: &str) -> Option<RefreshState> {
         [RefreshState::Current, RefreshState::Used]
             .into_iter()
             .find(|state| state.name() == name)
@@ -879,7 +885,7 @@ pub fn registration(
 
 /// The name a client gives as `given`, none for an empty one, or else why
 /// Linewright does not keep it.
-pub(crate) fn client_name_of(given: Option<String>) -> Result<Option<String>, String> {
+pub fn client_name_of(given: Option<String>) -> Result<Option<String>, String> {
     let name = given.filter(|name| !name.is_empty());
     if name
         .as_ref()
@@ -893,7 +899,7 @@ pub(crate) fn client_name_of(given: Option<String>) -> Result<Option<String>, St
 }
 
 /// The redirect URIs of `given`, or else why one is none.
-pub(crate) fn redirect_uris(given: &[String]) -> Result<Vec<RedirectUri>, String> {
+pub fn redirect_uris(given: &[String]) -> Result<Vec<RedirectUri>, String> {
     if given.is_empty() {
         return Err("a client registers at least one redirect URI".into());
     }

@@ -14,9 +14,9 @@ use linewright_core::access::people::{
     ChangeRefusal, ManagerName, Person, PersonId, State as PersonState,
 };
 use linewright_core::access::{Manage, Permit, Read, Role};
-use linewright_core::actions::{self, Action, PersonListed};
-use linewright_core::api::Sources;
 use linewright_core::phrase::Status;
+use linewright_shell::actions::{self, Action, PersonListed};
+use linewright_shell::api::Sources;
 
 use super::buttons::Verb;
 use super::caller::{Asking, Reader, Watch};

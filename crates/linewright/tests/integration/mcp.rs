@@ -7,11 +7,12 @@ use linewright_core::access::Role;
 use linewright_core::benchmarks::BenchmarkRunState;
 use linewright_core::clock::Clock as _;
 use linewright_core::runs::RepoWorkDir;
-use linewright_core::serving::UiListener;
-use linewright_core::testing::benchmark_runs::*;
-use linewright_core::testing::oauth::authorized_by_back_door;
 use linewright_core::testing::*;
-use linewright_core::trial::Configuration;
+use linewright_shell::serving::UiListener;
+use linewright_shell::testing::benchmark_runs::*;
+use linewright_shell::testing::oauth::authorized_by_back_door;
+use linewright_shell::testing::*;
+use linewright_shell::trial::Configuration;
 use serde_json::{Value, json};
 
 use crate::local_api::sources_of;

@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use linewright_core::api::{self, Api};
 use linewright_core::clock::Clock as _;
 use linewright_core::redaction::Redaction;
 use linewright_core::runs::RepoWorkDir;
 use linewright_core::testing::*;
-use linewright_core::webhook::Pending;
 use linewright_core::winding_up::WindingUp;
 use linewright_core::work_settings::Partial;
+use linewright_shell::api::{self, Api};
+use linewright_shell::testing::*;
+use linewright_shell::webhook::Pending;
 use tokio::sync::watch;
 
 use crate::local_api::sources_of;

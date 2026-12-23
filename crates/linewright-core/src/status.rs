@@ -7,7 +7,7 @@ use crate::board;
 use crate::cost::Money;
 use crate::daily_cost::{self, Limit};
 use crate::domain::{Number, Timestamp, label};
-use crate::environment::shown::{self, EnvironmentShown};
+use crate::environment::{self, EnvironmentShown};
 use crate::harness::HarnessKind;
 use crate::holds::{Drain, Memory};
 use crate::phrase::Phrase;
@@ -400,7 +400,7 @@ fn needs_a_person_line(item: &NeedsAPerson) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Paint(pub bool);
+pub struct Paint(pub bool);
 
 impl Paint {
     fn with(self, code: &str, text: impl fmt::Display) -> String {
@@ -419,7 +419,7 @@ impl Paint {
         self.with("33", text)
     }
 
-    pub(crate) fn red(self, text: impl fmt::Display) -> String {
+    pub fn red(self, text: impl fmt::Display) -> String {
         self.with("31", text)
     }
 }
@@ -427,14 +427,14 @@ impl Paint {
 /// A line about Linewright itself, and how much it asks
 /// for the reader's attention: a warning is a usage limit in force or a
 /// drain under way.
-pub(crate) enum Fact {
+pub enum Fact {
     Plain(Phrase),
     Warning(Phrase),
     Problem(Phrase),
 }
 
 impl Fact {
-    pub(crate) fn render(&self, paint: Paint) -> String {
+    pub fn render(&self, paint: Paint) -> String {
         match self {
             Fact::Plain(phrase) => phrase.to_string(),
             Fact::Warning(phrase) => paint.yellow(phrase),
@@ -524,7 +524,7 @@ pub(crate) fn linewright_facts(linewright: &Linewright) -> Vec<Fact> {
             }],
             LinewrightFact::UnusableFile(file) => vec![Fact::Problem(unusable_file(file))],
             LinewrightFact::Drain(drain) => vec![Fact::Warning(drain_under_way(drain))],
-            LinewrightFact::Environment(environment) => shown::facts(environment),
+            LinewrightFact::Environment(environment) => environment::facts(environment),
             LinewrightFact::WorkingRuns { runs, max_runs } => vec![Fact::Plain(
                 format!("working runs: {runs} of {max_runs}").into(),
             )],

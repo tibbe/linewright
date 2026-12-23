@@ -2,10 +2,10 @@
 
 use askama::Template;
 
-use linewright_core::actions::LaneHeadScreen;
 use linewright_core::board::CardStatus;
 use linewright_core::domain::ItemKind;
 use linewright_core::phrase::{Phrase, Status};
+use linewright_shell::actions::LaneHeadScreen;
 
 use super::html::{self, Html};
 use super::icons;

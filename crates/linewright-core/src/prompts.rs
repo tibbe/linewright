@@ -11,7 +11,7 @@ use crate::outputs::ItemRef;
 use crate::results::{Mismatch, ParseError};
 use crate::store::json::{self, EventJson, ItemJson, NonEmpty};
 use crate::store::operations::Reason;
-use crate::trial::scorer::TrialCopy;
+use crate::trial::TrialCopy;
 
 /// Each file of Linewright's own prompts, by its path under `prompts/`.
 pub const FILES: &[(&str, &str)] = &[

@@ -24,6 +24,8 @@ http-body-util = { workspace = true }
 humantime = { workspace = true }
 jsonschema = { workspace = true }
 linewright-core = { workspace = true }
+linewright-db = { workspace = true }
+linewright-shell = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest = { workspace = true }
 rmcp = { workspace = true }
@@ -40,10 +42,11 @@ url = { workspace = true }
 
 [dev-dependencies]
 linewright-core = { workspace = true, features = ["test-utils"] }
+linewright-db = { workspace = true, features = ["test-utils"] }
+linewright-shell = { workspace = true, features = ["test-utils"] }
 boa_engine = { workspace = true }
 hyper = { workspace = true }
 scraper = { workspace = true }
-sqlx = { workspace = true }
 tempfile = { workspace = true }
 test-log = { workspace = true }
 tower = { workspace = true }

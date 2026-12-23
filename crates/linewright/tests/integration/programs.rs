@@ -122,7 +122,7 @@ pub fn fake_claude_running(dir: &Path, scenario: &Scenario) -> std::path::PathBu
 /// finds beside it, as `dir/agy.json`.
 pub fn fake_agy_running(
     dir: &Path,
-    scenario: &linewright_core::fake_agy::scenario::Scenario,
+    scenario: &linewright::fake_agy::scenario::Scenario,
 ) -> std::path::PathBuf {
     let program = dir.join("agy");
     std::fs::write(

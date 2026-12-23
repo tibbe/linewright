@@ -3,15 +3,74 @@
 
 pub mod oauth;
 pub mod people;
-pub mod providers;
-pub mod sessions;
-pub mod sign_ins;
-pub(crate) mod tokens;
+pub mod signup;
+pub mod tokens;
+
+pub use signup::{MemberOf, Membership, SignUpDomains, SignUpOrgs, github_login};
 
 use std::fmt;
 use std::marker::PhantomData;
 
 use people::{PersonId, State};
+
+/// An identity provider Linewright can sign people in through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    Google,
+    GitHub,
+}
+
+impl Provider {
+    /// Every provider.
+    pub const ALL: [Provider; 2] = [Provider::Google, Provider::GitHub];
+
+    /// Its name, as the spec gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::Google => "Google",
+            Provider::GitHub => "GitHub",
+        }
+    }
+
+    /// The provider whose [`Provider::key`] is `key`.
+    pub fn named(key: &str) -> Option<Provider> {
+        Provider::ALL
+            .into_iter()
+            .find(|provider| provider.key() == key)
+    }
+
+    /// Its name in `manager`, before the `:`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Provider::Google => "google",
+            Provider::GitHub => "github",
+        }
+    }
+
+    /// The one that is not it.
+    #[must_use]
+    pub fn other(self) -> Provider {
+        match self {
+            Provider::Google => Provider::GitHub,
+            Provider::GitHub => Provider::Google,
+        }
+    }
+}
+
+impl fmt::Display for Provider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+/// What a sign-in begun at a provider is checked by when it comes back.
+#[derive(Clone, Debug)]
+pub struct Begun<'a> {
+    pub state: &'a str,
+    /// The PKCE code verifier.
+    pub verifier: &'a str,
+    pub nonce: &'a str,
+}
 
 /// An access level, each including the ones before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,7 +194,7 @@ pub struct Permit<L, H = Person> {
 }
 
 impl<L, H: Holder> Permit<L, H> {
-    pub(crate) fn holder(&self) -> &H {
+    pub fn holder(&self) -> &H {
         &self.holder
     }
 
@@ -156,7 +215,7 @@ impl<L> Permit<L, Person> {
 
 impl<L: LevelMarker> Permit<L, Operator> {
     /// The operator's permit, which is of every level.
-    pub(crate) fn operator() -> Permit<L, Operator> {
+    pub fn operator() -> Permit<L, Operator> {
         Permit {
             holder: Operator,
             level: PhantomData,
@@ -182,7 +241,7 @@ pub enum Logged {
 pub struct Person(Caller);
 
 impl Person {
-    pub(crate) fn of(caller: Caller) -> Person {
+    pub fn of(caller: Caller) -> Person {
         Person(caller)
     }
 }
@@ -269,8 +328,24 @@ impl<H: Holder> From<Permit<Manage, H>> for Permit<Read, H> {
 mod tests {
     use super::*;
 
+    fn person(id: i64, role: Role, state: State) -> people::Person {
+        people::Person {
+            id: PersonId(id),
+            identity: people::Identity {
+                provider: Provider::Google,
+                subject: format!("10{id}"),
+            },
+            shown_as: format!("person{id}@example.com"),
+            name: None,
+            avatar: None,
+            role,
+            state,
+            signed_in_at: chrono::DateTime::UNIX_EPOCH,
+        }
+    }
+
     fn caller(role: Role) -> Caller {
-        Caller::of(people::tests::person(1, role, State::Enabled)).unwrap()
+        Caller::of(person(1, role, State::Enabled)).unwrap()
     }
 
     /// Each level includes the ones above it in the table.
@@ -328,7 +403,7 @@ mod tests {
     /// A disabled person asks nothing.
     #[test_log::test]
     fn a_disabled_person_is_no_caller() {
-        let disabled = people::tests::person(1, Role::Manager, State::Disabled);
+        let disabled = person(1, Role::Manager, State::Disabled);
 
         assert_eq!(Caller::of(disabled), None);
     }
