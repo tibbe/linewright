@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use super::names::{END, shape};
 use super::{
-    AgentStage, Entry, FilePath, GroupStage, Next, Outcome, Overlap, Pipeline, Schedule, Stage,
-    StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings, Workers,
-    routes,
+    AgentStage, Entry, EntryKey, FilePath, GroupStage, Next, Outcome, Overlap, Pipeline, Schedule,
+    Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings,
+    Workers, routes,
 };
 use crate::config;
 use crate::domain::{Login, Number};
@@ -19,7 +19,7 @@ use crate::prompts::listed;
 use crate::settings_file::{self, Mapping, Value};
 use crate::store::events::ItemState;
 use crate::store::filters::{
-    EventName, Filter, FilterKey, KeyMatcher, Matcher, PathGlob, SkipBots,
+    EventName, Filter, FilterKey, ItemOf, KeyMatcher, Matcher, PathGlob, SkipBots,
 };
 use crate::store::json::{ChecksConclusion, ReviewState, StatusState};
 use crate::work_settings::{Partial, SessionSetting};
@@ -45,8 +45,11 @@ pub(super) struct EntryDraft {
     pub(super) event: Option<EventName>,
     trigger: Option<Trigger>,
     overlap: Overlap,
+    limit: Option<NonZeroU32>,
     /// `None` where it gives none, or not a stage's name.
     pub(super) then: Option<StageName>,
+    /// `None` where it is not a mapping.
+    key: Option<EntryKey>,
 }
 
 impl EntryDraft {
@@ -206,7 +209,9 @@ impl Draft {
                 Some(Entry {
                     trigger: entry.trigger?,
                     overlap: entry.overlap,
+                    limit: entry.limit,
                     then: entry.then?,
+                    key: entry.key?,
                 })
             })
             .collect::<Option<_>>()?;
@@ -746,7 +751,9 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
         event: None,
         trigger: None,
         overlap: Overlap::default(),
+        limit: None,
         then: None,
+        key: None,
     };
     let Value::Mapping(keys) = given_entry else {
         problems.push(not_a_mapping(&place));
@@ -756,13 +763,16 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
     let mut given: Vec<(String, Value)> = Vec::new();
     for (key, value) in keys {
         match key.as_str() {
-            "event" | "filter" | "schedule" | "overlap" | "then" => given.push((key, value)),
+            "event" | "filter" | "schedule" | "overlap" | "limit" | "then" => {
+                given.push((key, value));
+            }
             key => problems.push(format!(
                 "{place} has the key `{key}`: an entry's keys are `event`, `filter`, \
-                 `schedule`, `overlap` and `then`"
+                 `schedule`, `overlap`, `limit` and `then`"
             )),
         }
     }
+    entry.key = Some(entry_key(&given));
     let take = |name: &str, entries: &mut Vec<(String, Value)>| {
         let i = entries.iter().position(|(key, _)| key == name)?;
         Some(entries.remove(i).1)
@@ -771,6 +781,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
     let filter_given = take("filter", &mut given);
     let schedule_given = take("schedule", &mut given);
     let overlap_given = take("overlap", &mut given);
+    let limit_given = take("limit", &mut given);
     let then_given = take("then", &mut given);
 
     match event_given {
@@ -827,6 +838,26 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
             }
         }
     }
+    if let Some(value) = limit_given {
+        let of = format!("{place}'s `limit`");
+        if let Some(text) = one(value, &of, problems) {
+            entry.limit = text.parse().ok();
+            if entry.limit.is_none() {
+                problems.push(format!(
+                    "{of} is `{text}`, not a whole number of runs, 1 or more"
+                ));
+            }
+        }
+        if let Some(event) = entry.event
+            && event.item() == ItemOf::None
+        {
+            let name = event.name();
+            problems.push(format!(
+                "{place} has a `limit`, which `{name}` does not accept: a run that `{name}` \
+                 starts has no item"
+            ));
+        }
+    }
     match then_given.map(|value| walk_then(&place, value, problems).unwrap_or(Then::End)) {
         Some(Then::Stage(stage)) => entry.then = Some(stage),
         Some(Then::End) => problems.push(format!("{place} leads to `{END}`, which is not a stage")),
@@ -838,6 +869,51 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
         _ => None,
     };
     entry
+}
+
+/// The key of an entry whose keys and values are `given`, of which its
+/// `event`, `filter`, `schedule` and `then` make it.
+fn entry_key(given: &[(String, Value)]) -> EntryKey {
+    use sha2::Digest as _;
+    let mut made_of: Vec<(&str, &Value)> = given
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "overlap" | "limit"))
+        .map(|(key, value)| (key.as_str(), value))
+        .collect();
+    made_of.sort_by_key(|(key, _)| *key);
+    let text = canonical_mapping(made_of);
+    EntryKey(hex::encode(sha2::Sha256::digest(text.as_bytes())))
+}
+
+/// `value` as JSON text, each mapping's keys in order.
+fn canonical(value: &Value) -> String {
+    match value {
+        Value::Scalar(text) => serde_json::Value::String(text.clone()).to_string(),
+        Value::List(values) => {
+            let values: Vec<String> = values.iter().map(canonical).collect();
+            format!("[{}]", values.join(","))
+        }
+        Value::Mapping(mapping) => {
+            let mut entries: Vec<(&str, &Value)> = mapping
+                .keys()
+                .filter_map(|key| Some((key, mapping.get(key)?)))
+                .collect();
+            entries.sort_by_key(|(key, _)| *key);
+            canonical_mapping(entries)
+        }
+    }
+}
+
+/// The mapping of `entries`, in order, as JSON text.
+fn canonical_mapping(entries: Vec<(&str, &Value)>) -> String {
+    let fields: Vec<String> = entries
+        .into_iter()
+        .map(|(key, value)| {
+            let key = serde_json::Value::String(key.to_string());
+            format!("{key}:{}", canonical(value))
+        })
+        .collect();
+    format!("{{{}}}", fields.join(","))
 }
 
 /// The `schedule` of `place`, `None` where it has a problem.

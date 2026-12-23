@@ -107,6 +107,11 @@ impl Pipeline {
         &self.on
     }
 
+    /// Whether an entry of `on` has a `limit`.
+    pub fn has_limits(&self) -> bool {
+        self.on.iter().any(|entry| entry.limit.is_some())
+    }
+
     /// The stages outside every group, in the file's order.
     pub fn stages(&self) -> &Stages<Stage> {
         &self.stages
@@ -497,12 +502,15 @@ pub enum Then {
 }
 
 /// An entry of `on`: what starts a run, what its event does on an item that
-/// a run in flight holds, and the stage that the run starts at.
+/// a run in flight holds, how many runs it starts on one item without a
+/// person acting on it, and the stage that the run starts at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     trigger: Trigger,
     overlap: Overlap,
+    limit: Option<NonZeroU32>,
     then: StageName,
+    key: EntryKey,
 }
 
 impl Entry {
@@ -512,6 +520,18 @@ impl Entry {
 
     pub fn overlap(&self) -> Overlap {
         self.overlap
+    }
+
+    /// How many runs it may start on one item without a person acting on
+    /// the item: `None` for no such limit.
+    pub fn limit(&self) -> Option<NonZeroU32> {
+        self.limit
+    }
+
+    /// What tells it apart from the other entries of `on` wherever it is
+    /// among them.
+    pub fn key(&self) -> &EntryKey {
+        &self.key
     }
 
     /// The stage that the run starts at.
@@ -525,6 +545,19 @@ impl Entry {
             Trigger::Event(filter) => filter.event(),
             Trigger::Cron(_) => EventName::CronFired,
         }
+    }
+}
+
+/// What an entry of `on` is, whatever its place among the entries: the
+/// same for two entries whose `event`, `filter`, `schedule` and `then` the
+/// file gives alike, whatever the order of a mapping's keys, and whatever
+/// their `overlap` and `limit`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EntryKey(String);
+
+impl EntryKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

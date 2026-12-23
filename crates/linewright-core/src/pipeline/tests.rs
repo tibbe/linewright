@@ -928,14 +928,14 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
         &with_on("  - event: issue_labeled\n    labels: [x]\n    then: a\n"),
         &[
             "entry 1 of `on` has the key `labels`: an entry's keys are `event`, `filter`, \
-           `schedule`, `overlap` and `then`",
+           `schedule`, `overlap`, `limit` and `then`",
         ],
     );
     assert_problems(
         &with_on("  - event: issue_labeled\n    do: [comment]\n    then: a\n"),
         &[
             "entry 1 of `on` has the key `do`: an entry's keys are `event`, `filter`, \
-           `schedule`, `overlap` and `then`",
+           `schedule`, `overlap`, `limit` and `then`",
         ],
     );
 }
@@ -1770,6 +1770,104 @@ fn a_skip_bots_or_overlap_that_is_none_of_its_values_is_a_problem() {
         &with_on("  - event: issue_labeled\n    overlap: cancel\n    then: a\n"),
         &["entry 1 of `on`'s `overlap` is `cancel`: it is `queue` or `skip`"],
     );
+}
+
+#[test_log::test]
+fn a_limit_is_a_whole_number_of_runs_of_1_or_more() {
+    let pipeline = check(&with_on(
+        "  - event: pull_request_checks_completed\n    limit: 5\n    then: a\n  \
+         - event: issue_labeled\n    then: a\n",
+    ))
+    .unwrap();
+
+    let limits: Vec<Option<u32>> = pipeline
+        .on()
+        .iter()
+        .map(|entry| entry.limit().map(NonZeroU32::get))
+        .collect();
+    assert_eq!(limits, [Some(5), None]);
+    for limit in ["0", "-1", "many"] {
+        assert_problems(
+            &with_on(&format!(
+                "  - event: issue_labeled\n    limit: {limit}\n    then: a\n"
+            )),
+            &[&format!(
+                "entry 1 of `on`'s `limit` is `{limit}`, not a whole number of runs, 1 or more"
+            )],
+        );
+    }
+}
+
+#[test_log::test]
+fn a_limit_on_an_event_whose_runs_have_no_item_is_a_problem() {
+    assert_problems(
+        &with_on("  - event: push\n    limit: 2\n    then: a\n"),
+        &[
+            "entry 1 of `on` has a `limit`, which `push` does not accept: a run that `push` \
+           starts has no item",
+        ],
+    );
+    assert_problems(
+        &with_on("  - event: commit_status\n    limit: 2\n    then: a\n"),
+        &[
+            "entry 1 of `on` has a `limit`, which `commit_status` does not accept: a run that \
+           `commit_status` starts has no item",
+        ],
+    );
+    assert_problems(
+        &with_on(
+            "  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n    \
+             limit: 2\n    then: a\n",
+        ),
+        &[
+            "entry 1 of `on` has a `limit`, which `cron_fired` does not accept: a run that \
+           `cron_fired` starts has no item",
+        ],
+    );
+}
+
+#[test_log::test]
+fn an_entrys_key_survives_reordering_and_its_limit_and_overlap_but_not_its_trigger_or_then() {
+    let checks = "  - event: pull_request_checks_completed\n    filter:\n      \
+                  conclusions: [failure]\n      authors: [bot]\n    limit: 2\n    then: a\n";
+    let labeled = "  - event: issue_labeled\n    then: a\n";
+    let stages = with_stages(
+        "  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done: {}\n",
+    );
+    let key = |on: &str, n: usize| {
+        check(&format!("{stages}on:\n{on}")).unwrap().on()[n]
+            .key()
+            .clone()
+    };
+
+    let first = key(&format!("{checks}{labeled}"), 0);
+
+    assert_eq!(key(&format!("{labeled}{checks}"), 1), first);
+    assert_eq!(
+        key(
+            "  - event: pull_request_checks_completed\n    overlap: skip\n    limit: 7\n    \
+             filter:\n      authors: [bot]\n      conclusions: [failure]\n    then: a\n",
+            0
+        ),
+        first
+    );
+    assert_ne!(
+        key(
+            "  - event: pull_request_checks_completed\n    filter:\n      \
+             conclusions: [success]\n      authors: [bot]\n    then: a\n",
+            0
+        ),
+        first
+    );
+    assert_ne!(
+        key(
+            "  - event: pull_request_checks_completed\n    filter:\n      \
+             conclusions: [failure]\n      authors: [bot]\n    then: b\n",
+            0
+        ),
+        first
+    );
+    assert_ne!(key(&format!("{checks}{labeled}"), 1), first);
 }
 
 #[test_log::test]
