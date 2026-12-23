@@ -32,7 +32,8 @@ earlier session on the same item.
 
 **Harness**:
 The program that runs an agent in a session, providing the loop, tools, context
-and permission gating around the model (such as Claude Code or Antigravity).
+and permission gating around the model (such as Claude Code, Antigravity or
+Codex).
 Refers to the agent harness, not an evaluation harness.
 _Avoid_: agent runtime, runtime, scaffold, engine, CLI, binary, coding agent,
 coding tool, framework, platform, assistant

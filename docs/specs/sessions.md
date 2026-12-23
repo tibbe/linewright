@@ -34,6 +34,7 @@ Each harness runs its unmodified program in headless mode.
 | --- | --- | --- |
 | `claude` | `claude` (Claude Code) | `ANTHROPIC_*`, `CLAUDE_*` |
 | `antigravity` | `agy` (Google Antigravity) | `AGY_*`, `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`, `DBUS_SESSION_BUS_ADDRESS` |
+| `codex` | `codex` (OpenAI Codex) | `CODEX_*`, `OPENAI_*`, `DBUS_SESSION_BUS_ADDRESS` |
 
 - **Program lookup.** Each time a session runs a harness's program, Linewright
   looks up that program on `serve`'s `PATH`.
@@ -47,6 +48,9 @@ Each harness runs its unmodified program in headless mode.
   first available mechanism: Google Cloud Application Default Credentials when
   `AGY_ADC_AUTH` is set, `GEMINI_API_KEY` (selecting the Gemini API provider)
   when set, or the host's Antigravity login.
+- **Codex authentication.** A Codex session authenticates using the first
+  available mechanism: `CODEX_API_KEY` when set, `OPENAI_API_KEY` when set, or
+  the host's Codex login.
 
 ## Session capabilities
 
@@ -65,7 +69,9 @@ restricts everything else that costs the work nothing.
   operator sets `LINEWRIGHT_SESSION_GITHUB_TOKEN`, Linewright passes that token
   instead so the operator can restrict what sessions can do on GitHub, such as
   limiting them to read-only access.
-- **Shell.** Agent commands run in `bash`, regardless of the operator's shell.
+- **Shell.** Agent commands run in `bash` when the harness lets Linewright set
+  the shell, regardless of the operator's shell. Otherwise, the harness chooses
+  the shell.
 - **Installed harness.** Every session runs the harness installed by the
   operator and never updates it, whether in the background or on an agent's
   command.
