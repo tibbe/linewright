@@ -1,0 +1,19 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAAByo7UDw",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

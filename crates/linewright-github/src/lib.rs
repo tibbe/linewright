@@ -32,11 +32,11 @@ mod skipping;
 use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks, JobId};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
-    Assignment, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment, Filed, Issue,
-    IssueCloseReason, IssueEvent, Labeling, Linked, Login, ManagedFacts, MergeMethod, Mergeability,
-    MergedPull, Number, OpenChange, Parent, Pull, PullHeld, PullSigns, PullState, Push,
-    Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState, SubIssue, SubIssueState,
-    Thread, Timestamp, UndoneCloses, UpdateMethod, Windows, WorkFacts, label,
+    Assignment, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment, CommentId,
+    Filed, Issue, IssueCloseReason, IssueEvent, Labeling, Linked, Login, ManagedFacts, MergeMethod,
+    Mergeability, MergedPull, Number, OpenChange, Parent, Pull, PullHeld, PullSigns, PullState,
+    Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState, SubIssue,
+    SubIssueState, Thread, Timestamp, UndoneCloses, UpdateMethod, Windows, WorkFacts, label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -578,6 +578,7 @@ struct ListedIssue {
 /// <https://docs.github.com/en/rest/issues/comments#list-issue-comments>
 #[derive(Deserialize)]
 struct ListedComment {
+    node_id: String,
     body: Option<String>,
     user: RestUser,
     created_at: Timestamp,
@@ -800,11 +801,67 @@ fn comments_since(listed: Vec<ListedComment>, linewright: &Login, since: Timesta
         .collect()
 }
 
-/// Whether `linewright` commented `body` among `listed` since `since`.
-fn commented(listed: Vec<ListedComment>, linewright: &Login, body: &str, since: Timestamp) -> bool {
-    comments_since(listed, linewright, since)
-        .iter()
-        .any(|posted| posted == body)
+/// The ID of the latest comment among `listed` that `linewright` commented
+/// `body` with since `since`: `None` where it has not.
+fn posted_comment(
+    listed: Vec<ListedComment>,
+    linewright: &Login,
+    body: &str,
+    since: Timestamp,
+) -> Option<CommentId> {
+    listed
+        .into_iter()
+        .rev()
+        .find(|comment| {
+            Login::new(comment.user.login.as_str()) == *linewright
+                && comment.created_at >= since
+                && comment.body.as_deref().unwrap_or_default() == body
+        })
+        .map(|comment| CommentId(comment.node_id))
+}
+
+/// What GitHub answers a `POST` that made a comment with
+/// (<https://docs.github.com/en/rest/issues/comments#create-an-issue-comment>).
+#[derive(Deserialize)]
+struct PostedComment {
+    node_id: String,
+}
+
+/// The latest comments of an issue or a pull request, as the query of
+/// [`Store::latest_linewright_comment`] reads them.
+#[derive(Deserialize)]
+struct LatestCommentsData {
+    repository: LatestCommentsRepository,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LatestCommentsRepository {
+    /// `None` where the repository has no such item.
+    issue_or_pull_request: Option<LatestCommentsItem>,
+}
+
+#[derive(Deserialize)]
+struct LatestCommentsItem {
+    comments: Nodes<LatestComment>,
+}
+
+#[derive(Deserialize)]
+struct LatestComment {
+    id: String,
+    /// `None` for an account that is gone.
+    author: Option<Actor>,
+}
+
+/// The ID of the latest of `comments`, oldest first, that `linewright`
+/// posted, its author's login read as the item's JSON reads it: `None`
+/// where it posted none of them.
+fn latest_by(comments: Vec<LatestComment>, linewright: &Login) -> Option<CommentId> {
+    comments
+        .into_iter()
+        .rev()
+        .find(|comment| login(comment.author.clone()) == *linewright)
+        .map(|comment| CommentId(comment.id))
 }
 
 /// The pull request among `listed`, all from one head, that `linewright`
@@ -4330,10 +4387,10 @@ impl Store for GitHub {
             .map(|_| ())
     }
 
-    async fn comment(&self, number: Number, body: &str) -> Result<()> {
+    async fn comment(&self, number: Number, body: &str) -> Result<CommentId> {
         let path = self.repo_path(&format!("/issues/{}/comments", number.0));
         let since = since_sent(&*self.clock);
-        let IgnoredAny = self
+        let posted: PostedComment = self
             .make(&path, json!({"body": body}), || async {
                 let listed: Vec<ListedComment> = self
                     .rest(
@@ -4342,10 +4399,11 @@ impl Store for GitHub {
                         None,
                     )
                     .await?;
-                Ok(commented(listed, &self.linewright(), body, since).then_some(IgnoredAny))
+                let found = posted_comment(listed, &self.linewright(), body, since);
+                Ok(found.map(|CommentId(node_id)| PostedComment { node_id }))
             })
             .await?;
-        Ok(())
+        Ok(CommentId(posted.node_id))
     }
 
     async fn create_issue(&self, issue: NewIssue) -> Result<Number> {
@@ -5013,6 +5071,27 @@ impl Store for GitHub {
         })
         .await?;
         Ok(comments_since(listed, &self.linewright(), since))
+    }
+
+    async fn latest_linewright_comment(&self, number: Number) -> Result<Option<CommentId>> {
+        let data: LatestCommentsData = self
+            .graphql(
+                "query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    issueOrPullRequest(number: $number) {
+                      ... on Issue { comments(last: 100) { nodes { id author { __typename login } } } }
+                      ... on PullRequest { comments(last: 100) { nodes { id author { __typename login } } } }
+                    }
+                  }
+                }",
+                json!({"owner": self.owner, "name": self.name, "number": number.0}),
+            )
+            .await?;
+        let item = data
+            .repository
+            .issue_or_pull_request
+            .with_context(|| format!("no issue or pull request {number}"))?;
+        Ok(latest_by(item.comments.nodes, &self.linewright()))
     }
 
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
@@ -7166,37 +7245,44 @@ mod retry_tests {
     const HANDED_BACK: &str = "Recording the run's outcome failed: POST /repos/tibbe/linewright/issues: error sending request for url (https://api.github.com/repos/tibbe/linewright/issues): client error (SendRequest): connection closed before message completed";
 
     #[test_log::test]
-    fn a_comment_linewright_made_since_the_request_is_found_by_its_body() {
-        assert!(commented(
-            comments_on_930(),
-            &Login::new("tibbe-bot"),
-            HANDED_BACK,
-            at("2026-11-01T09:29:23Z")
-        ));
+    fn a_comment_linewright_made_since_the_request_is_found_by_its_body_with_its_id() {
+        assert_eq!(
+            posted_comment(
+                comments_on_930(),
+                &Login::new("tibbe-bot"),
+                HANDED_BACK,
+                at("2026-11-01T09:29:23Z")
+            ),
+            Some(CommentId("IC_kwDOU_pihc8AAAABhsacrA".into()))
+        );
     }
 
     #[test_log::test]
     fn a_comment_with_another_body_another_author_or_made_before_the_request_is_not_found() {
         let since = at("2026-11-01T09:29:23Z");
 
-        assert!(!commented(
-            comments_on_930(),
-            &Login::new("tibbe-bot"),
-            "Another body",
-            since
-        ));
-        assert!(!commented(
-            comments_on_930(),
-            &Login::new("tibbe"),
-            HANDED_BACK,
-            since
-        ));
-        assert!(!commented(
-            comments_on_930(),
-            &Login::new("tibbe-bot"),
-            HANDED_BACK,
-            at("2026-11-01T09:31:00Z")
-        ));
+        assert_eq!(
+            posted_comment(
+                comments_on_930(),
+                &Login::new("tibbe-bot"),
+                "Another body",
+                since
+            ),
+            None
+        );
+        assert_eq!(
+            posted_comment(comments_on_930(), &Login::new("tibbe"), HANDED_BACK, since),
+            None
+        );
+        assert_eq!(
+            posted_comment(
+                comments_on_930(),
+                &Login::new("tibbe-bot"),
+                HANDED_BACK,
+                at("2026-11-01T09:31:00Z")
+            ),
+            None
+        );
     }
 
     /// `fixtures/pull-reviews.json` is what GitHub returned for the reviews
@@ -8432,6 +8518,86 @@ mod failing_tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
         sent[1] - sent[0]
+    }
+
+    /// The comment that GitHub posted for Linewright's handing back
+    /// <https://github.com/tibbe/linewright/issues/930>, as it lists it: what
+    /// it answers the `POST` that made it with too
+    /// (<https://docs.github.com/en/rest/issues/comments#create-an-issue-comment>).
+    /// Its time is moved on to after the store's clock starts.
+    fn handed_back_930() -> Value {
+        let mut listed: Vec<Value> =
+            serde_json::from_str(include_str!("fixtures/issue-comments.json")).unwrap();
+        let mut comment = listed.remove(1);
+        comment["created_at"] = json!(query_time(skipping::wall_start()));
+        comment
+    }
+
+    const HANDED_BACK_930: &str = "IC_kwDOU_pihc8AAAABhsacrA";
+
+    #[test_log::test(tokio::test)]
+    async fn a_posted_comment_is_given_by_the_node_id_github_answers_with() {
+        let answered = handed_back_930().to_string();
+        let (github, sent, _) = scripted(vec![answer(201, &[], &answered)]).await;
+
+        let posted = github
+            .comment(Number(930), handed_back_930()["body"].as_str().unwrap())
+            .await;
+
+        assert_eq!(posted.unwrap(), CommentId(HANDED_BACK_930.into()));
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_comment_whose_answer_is_lost_is_given_by_the_id_of_the_one_found_posted() {
+        let listed = json!([handed_back_930()]).to_string();
+        let (github, sent, _) = scripted(vec![Scripted::Close, answer(200, &[], &listed)]).await;
+
+        let posted = github
+            .comment(Number(930), handed_back_930()["body"].as_str().unwrap())
+            .await;
+
+        assert_eq!(posted.unwrap(), CommentId(HANDED_BACK_930.into()));
+        assert_eq!(sent.lock().unwrap().len(), 2, "not posted again");
+    }
+
+    /// `fixtures/latest-comments-1924.json` is what GitHub answered the
+    /// query of [`Store::latest_linewright_comment`] with for
+    /// <https://github.com/tibbe/linewright/issues/1924> on 2026-12-23: a
+    /// comment of tibbe-bot's, then one of tibbe's.
+    #[test_log::test(tokio::test)]
+    async fn linewrights_latest_comment_is_its_own_latest_whoever_commented_after_it() {
+        let (github, _, _) = scripted(vec![answer(
+            200,
+            &[],
+            include_str!("fixtures/latest-comments-1924.json"),
+        )])
+        .await;
+
+        let latest = github.latest_linewright_comment(Number(1924)).await;
+
+        assert_eq!(
+            latest.unwrap(),
+            Some(CommentId("IC_kwDOU_pihc8AAAABt_6_jg".into()))
+        );
+    }
+
+    /// `fixtures/latest-comments-2154.json` is what GitHub answered the
+    /// query of [`Store::latest_linewright_comment`] with for
+    /// <https://github.com/tibbe/linewright/issues/2154> on 2026-12-23: a
+    /// comment of tibbe's alone.
+    #[test_log::test(tokio::test)]
+    async fn an_item_that_only_others_commented_on_has_no_latest_comment_of_linewrights() {
+        let (github, _, _) = scripted(vec![answer(
+            200,
+            &[],
+            include_str!("fixtures/latest-comments-2154.json"),
+        )])
+        .await;
+
+        let latest = github.latest_linewright_comment(Number(2154)).await;
+
+        assert_eq!(latest.unwrap(), None);
     }
 
     #[test_log::test(tokio::test)]

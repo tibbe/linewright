@@ -29,12 +29,12 @@ use crate::checks::{
 };
 use crate::clock::Clock;
 use crate::domain::{
-    Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosingPull, Comment, Filed, Issue,
-    IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login, MergeMethod,
-    MergeMethods, Mergeability, MergedPull, Number, OpenChange, Openness, Parent, Pull, PullHeld,
-    PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement, Review, ReviewDecision,
-    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UndoneCloses, UpdateMethod, Windows,
-    closing_references, label, pull_events,
+    Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosingPull, Comment, CommentId,
+    Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login,
+    MergeMethod, MergeMethods, Mergeability, MergedPull, Number, OpenChange, Openness, Parent,
+    Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement, Review,
+    ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UndoneCloses,
+    UpdateMethod, Windows, closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
@@ -829,18 +829,20 @@ impl LocalStore {
         number
     }
 
-    pub fn comment_as(&self, author: &str, number: Number, body: &str) -> Result<()> {
+    pub fn comment_as(&self, author: &str, number: Number, body: &str) -> Result<CommentId> {
         let now = self.now();
         let comment = Comment {
             author: Login::new(author),
             body: body.into(),
             created_at: now,
         };
-        match self.state().item_written(number, now)? {
-            Written::Issue(record) => record.issue.comments.push(comment),
-            Written::Pull(pull) => pull.comments.push(comment),
-        }
-        Ok(())
+        let mut state = self.state();
+        let comments = match state.item_written(number, now)? {
+            Written::Issue(record) => &mut record.issue.comments,
+            Written::Pull(pull) => &mut pull.comments,
+        };
+        comments.push(comment);
+        Ok(comment_id(number, comments.len()))
     }
 
     /// Gives the repository the issue field `name`.
@@ -2077,14 +2079,33 @@ fn bodies_since(comments: &[Comment], author: &Login, since: Timestamp) -> Vec<S
         .collect()
 }
 
+/// Which of `comments`, counting from 1, is the latest by `author` among the
+/// latest hundred: `None` where none of them is by `author`.
+fn latest_by(comments: &[Comment], author: &Login) -> Option<usize> {
+    let first = comments.len().saturating_sub(LATEST_COMMENTS);
+    comments[first..]
+        .iter()
+        .rposition(|comment| comment.author == *author)
+        .map(|index| first + index + 1)
+}
+
+/// How many of an item's latest comments
+/// [`Store::latest_linewright_comment`] looks among.
+const LATEST_COMMENTS: usize = 100;
+
 /// `comments`, those of the item #`number` at `url`, each with an ID of its
 /// own.
 fn issue_comments(url: &str, number: Number, comments: &[Comment]) -> Vec<CommentJson> {
     comments
         .iter()
         .enumerate()
-        .map(|(i, c)| comment_json(url, format!("IC_{}-{}", number.0, i + 1), c))
+        .map(|(i, c)| comment_json(url, comment_id(number, i + 1).0, c))
         .collect()
+}
+
+/// The ID of the `nth` comment, counting from 1, of the item #`number`.
+fn comment_id(number: Number, nth: usize) -> CommentId {
+    CommentId(format!("IC_{}-{nth}", number.0))
 }
 
 /// `comment`, on the item at `url`, with the ID `id`.
@@ -2320,6 +2341,15 @@ impl State {
             .get_mut(&number)
             .map(Written::Pull)
             .with_context(|| format!("no issue or pull request {number}"))
+    }
+
+    /// The comments of the issue or pull request #`number`, oldest first.
+    fn comments(&self, number: Number) -> Result<&[Comment]> {
+        match (self.issues.get(&number), self.pulls.get(&number)) {
+            (Some(record), _) => Ok(&record.issue.comments),
+            (None, Some(pull)) => Ok(&pull.comments),
+            (None, None) => bail!("no issue or pull request {number}"),
+        }
     }
 
     fn pull(&self, number: Number) -> Result<&PullRecord> {
@@ -3978,16 +4008,16 @@ impl Store for LocalStore {
         Ok(())
     }
 
-    async fn comment(&self, number: Number, body: &str) -> Result<()> {
+    async fn comment(&self, number: Number, body: &str) -> Result<CommentId> {
         self.requested();
         let linewright = self.state().linewright.clone();
-        self.comment_as(linewright.as_str(), number, body)?;
+        let id = self.comment_as(linewright.as_str(), number, body)?;
         let then = self.state().after_comment.take();
         if let Some(then) = then {
             then();
         }
         self.paused(Write::Comment { number }).await?;
-        Ok(())
+        Ok(id)
     }
 
     async fn create_issue(&self, issue: NewIssue) -> Result<Number> {
@@ -4201,7 +4231,7 @@ impl Store for LocalStore {
         let record = state.issue_mut(number)?.clone();
         let status = Some(record.status().name);
         let hidden = (1..=record.issue.comments.len())
-            .map(|index| format!("IC_{number}-{index}", number = number.0))
+            .map(|index| comment_id(number, index).0)
             .filter_map(|id| state.hidden.get(&id).map(|reason| (id, *reason)))
             .collect();
         Ok(IssueDetails {
@@ -4496,12 +4526,16 @@ impl Store for LocalStore {
         self.requested();
         self.readable()?;
         let state = self.state();
-        let comments = match (state.issues.get(&number), state.pulls.get(&number)) {
-            (Some(record), _) => &record.issue.comments,
-            (None, Some(pull)) => &pull.comments,
-            (None, None) => bail!("no issue or pull request {number}"),
-        };
+        let comments = state.comments(number)?;
         Ok(bodies_since(comments, &state.linewright, since))
+    }
+
+    async fn latest_linewright_comment(&self, number: Number) -> Result<Option<CommentId>> {
+        self.requested();
+        self.readable()?;
+        let state = self.state();
+        let comments = state.comments(number)?;
+        Ok(latest_by(comments, &state.linewright).map(|nth| comment_id(number, nth)))
     }
 
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
@@ -4634,6 +4668,30 @@ mod tests {
     use super::*;
     use crate::clock::SystemClock;
     use crate::store::attempts_read::{self as read, LINEWRIGHT, REGISTER};
+
+    #[test_log::test(tokio::test)]
+    async fn linewrights_latest_comment_is_looked_for_among_the_latest_hundred_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::testing::local_store(
+            dir.path(),
+            &crate::testing::Repository::default(),
+            Arc::new(crate::testing::FakeClock::new()),
+        )
+        .await;
+        let issue = store.open_issue("person", "An issue", "", &[]);
+        store.comment(issue, "The first.").await.unwrap();
+        let second = store.comment(issue, "The second.").await.unwrap();
+        for _ in 0..99 {
+            store.comment_as("person", issue, "A person's.").unwrap();
+        }
+
+        let among_the_hundred = store.latest_linewright_comment(issue).await.unwrap();
+        store.comment_as("person", issue, "A person's.").unwrap();
+        let past_the_hundred = store.latest_linewright_comment(issue).await.unwrap();
+
+        assert_eq!(among_the_hundred, Some(second));
+        assert_eq!(past_the_hundred, None);
+    }
 
     /// A local store of `repo` holding `attempts`, with the directory it
     /// keeps it in.

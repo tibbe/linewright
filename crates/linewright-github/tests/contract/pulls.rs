@@ -7,7 +7,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
-    Assignment, CheckState, Mergeability, Number, Pull, PullState, Rebaseability, Required, Thread,
+    Assignment, CheckState, CommentId, Mergeability, Number, Pull, PullState, Rebaseability,
+    Required, Thread,
 };
 use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
 use linewright_core::store::json;
@@ -40,6 +41,7 @@ contracts![
     a_thread_read_by_its_id_names_its_pull_request,
     a_resolved_thread_is_read_among_the_threads_with_its_comments,
     a_title_edited_reads_back,
+    linewrights_latest_comment_on_a_pull_request_is_the_one_it_posted_last,
     a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
     a_review_that_approves_linewrights_own_pull_request_is_refused,
     a_failed_check_reads_among_the_checks_on_the_pull_requests_head,
@@ -834,6 +836,37 @@ async fn a_resolved_thread_is_read_among_the_threads_with_its_comments(
                     comments: vec![comment.clone()],
                 }],
             )
+        })
+        .await
+}
+
+async fn linewrights_latest_comment_on_a_pull_request_is_the_one_it_posted_last(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let Opened { pr, .. } = opened(&sandbox, "latest-comment").await?;
+    equal(
+        "the latest comment before any",
+        &sandbox.store().latest_linewright_comment(pr).await?,
+        &None,
+    )?;
+    sandbox.store().comment(pr, "The first.").await?;
+    sandbox.tick().await;
+    let last = sandbox.store().comment(pr, "The second.").await?;
+
+    sandbox
+        .eventually(async || {
+            let latest = sandbox.store().latest_linewright_comment(pr).await?;
+            equal("the latest comment", &latest, &Some(last.clone()))?;
+            let ids: Vec<CommentId> = match sandbox.store().item(pr).await? {
+                Some(ItemRead::Pull(pull)) => pull
+                    .json
+                    .comments
+                    .into_iter()
+                    .map(|c| CommentId(c.id))
+                    .collect(),
+                other => bail!("read {other:?}"),
+            };
+            equal("the last comment read back", &ids.last(), &Some(&last))
         })
         .await
 }

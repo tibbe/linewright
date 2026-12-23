@@ -380,6 +380,12 @@ impl fmt::Display for StatusLabel {
     }
 }
 
+/// The node ID of a comment on an issue or a pull request, as its item's
+/// JSON gives it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CommentId(pub String);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
     pub author: Login,
