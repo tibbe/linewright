@@ -9,8 +9,10 @@ use sqlx::Row as _;
 
 use crate::database::{Database, parse_time, time_text};
 use crate::domain::Number;
+use crate::git::CommitId;
 use crate::store::changes::Cursor;
 use crate::store::events::{ItemObserved, Mark, Observed, OptionalEvent, Sight};
+use crate::store::json::ChecksConclusion;
 use crate::workflow_run::{AttemptId, WorkflowRunId};
 
 /// The database's record of what Linewright last saw of the store.
@@ -44,6 +46,7 @@ impl ObservedRecord {
             attempts: BTreeMap::new(),
             marks: BTreeMap::new(),
             heeded: BTreeMap::new(),
+            settled: BTreeMap::new(),
         };
         for row in sqlx::query("SELECT number, through, at_through, conflicts FROM observed_items")
             .fetch_all(pool)
@@ -103,6 +106,26 @@ impl ObservedRecord {
                     .context("reading an event that an `on` entry uses")?,
                 parse_time(row.try_get("since")?)?,
             );
+        }
+        for row in sqlx::query("SELECT number, commit_id, conclusion FROM observed_settled")
+            .fetch_all(pool)
+            .await
+            .with_context(reading)?
+        {
+            let number: i64 = row.try_get("number")?;
+            let conclusion: &str = row.try_get("conclusion")?;
+            observed
+                .settled
+                .entry(Number(
+                    u64::try_from(number).context("a pull request's number is below 1")?,
+                ))
+                .or_default()
+                .insert(
+                    CommitId::from(row.try_get::<&str, _>("commit_id")?),
+                    ChecksConclusion::from_name(conclusion).with_context(|| {
+                        format!("reading the checks' conclusion `{conclusion}`")
+                    })?,
+                );
         }
         Ok(observed)
     }
@@ -213,6 +236,25 @@ impl ObservedRecord {
                 .await
                 .with_context(keeping)?;
         }
+        for (number, commits) in &after.settled {
+            if before.settled.get(number) == Some(commits) {
+                continue;
+            }
+            let number =
+                i64::try_from(number.0).context("an item's number is beyond the database")?;
+            for (commit, conclusion) in commits {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO observed_settled (number, commit_id, conclusion)
+                        VALUES (?, ?, ?)",
+                )
+                .bind(number)
+                .bind(commit.as_str())
+                .bind(conclusion.name())
+                .execute(&mut *tx)
+                .await
+                .with_context(keeping)?;
+            }
+        }
         tx.commit().await.with_context(keeping)
     }
 }
@@ -303,8 +345,41 @@ mod tests {
                 (OptionalEvent::CheckSuiteCompleted, at(10, 0)),
             ]
             .into(),
+            settled: [
+                (
+                    Number(50),
+                    [(
+                        CommitId::from("5ff00348cb5a392276a772be09ca518186fc4e3e"),
+                        ChecksConclusion::Failure,
+                    )]
+                    .into(),
+                ),
+                (
+                    Number(51),
+                    [(
+                        CommitId::from("a883593c5ae1cc5bfde8c850aa168b45646cc7d1"),
+                        ChecksConclusion::Success,
+                    )]
+                    .into(),
+                ),
+            ]
+            .into(),
         };
         let mut second = first.clone();
+        second.settled.insert(
+            Number(50),
+            [
+                (
+                    CommitId::from("5ff00348cb5a392276a772be09ca518186fc4e3e"),
+                    ChecksConclusion::Success,
+                ),
+                (
+                    CommitId::from("1111111111111111111111111111111111111111"),
+                    ChecksConclusion::Failure,
+                ),
+            ]
+            .into(),
+        );
         second.sight = Some(Sight {
             first_sight: at(10, 0),
             cursor: Cursor(at(10, 3)),

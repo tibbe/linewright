@@ -492,6 +492,11 @@ on:
     then: rework
   - event: pull_request_conflicted
     then: rework
+  - event: pull_request_checks_completed
+    filter:
+      conclusions: [failure]
+      base_branches: [main]
+    then: rework
   - event: issue_mentioned
     filter:
       mentioned: [linewright]
@@ -1728,10 +1733,16 @@ fn a_value_that_the_key_does_not_take_is_a_problem_saying_what_it_takes() {
             "seven",
             "a pull request's number is a whole number",
         ),
+        (
+            "conclusions",
+            "cancelled",
+            "a pull request's checks conclude `success` or `failure`",
+        ),
     ] {
         let event = match (key, value) {
             ("review_states", _) => "pull_request_review_submitted",
             ("states", "pending") => "commit_status",
+            ("conclusions", _) => "pull_request_checks_completed",
             _ => "pull_request_opened",
         };
         assert_problems(
@@ -1797,6 +1808,50 @@ fn the_filter_of_an_entry_is_read_into_its_keys() {
     assert_eq!(
         filter.get(FilterKey::SkipBots),
         Some(&KeyMatcher::SkipBots(SkipBots::None))
+    );
+}
+
+#[test_log::test]
+fn the_conclusions_of_a_settled_checks_entry_are_success_and_failure() {
+    let pipeline = check(&with_on(
+        "  - event: pull_request_checks_completed\n    filter:\n      conclusions: { in: [failure], \
+         not_in: [success] }\n    then: a\n",
+    ))
+    .unwrap();
+    let Trigger::Event(filter) = pipeline.on()[0].trigger() else {
+        panic!("an event's entry");
+    };
+
+    let Some(KeyMatcher::ChecksConclusions(conclusions)) = filter.get(FilterKey::Conclusions)
+    else {
+        panic!("{filter:?}");
+    };
+    assert_eq!(
+        conclusions,
+        &crate::store::filters::Matcher::new(
+            vec![crate::store::json::ChecksConclusion::Failure],
+            vec![crate::store::json::ChecksConclusion::Success]
+        )
+        .unwrap()
+    );
+}
+
+#[test_log::test]
+fn the_conclusions_of_another_entry_stay_any_text() {
+    let pipeline = check(&with_on(
+        "  - event: check_suite_completed\n    filter:\n      conclusions: [cancelled]\n    then: a\n",
+    ))
+    .unwrap();
+    let Trigger::Event(filter) = pipeline.on()[0].trigger() else {
+        panic!("an event's entry");
+    };
+
+    assert!(
+        matches!(
+            filter.get(FilterKey::Conclusions),
+            Some(KeyMatcher::Conclusions(_))
+        ),
+        "{filter:?}"
     );
 }
 

@@ -5,7 +5,8 @@ use crate::domain::{Login, Number};
 use crate::store::changes::Reviewer;
 use crate::store::events::{ActorKind, EventFacts, ItemState};
 use crate::store::json::{
-    CommitStatusJson, EventJson, NonEmpty, ReviewState, StatusState, WorkflowRunJson,
+    ChecksCompletedJson, ChecksConclusion, CommitStatusJson, EventJson, NonEmpty, ReviewState,
+    StatusState, WorkflowRunJson,
 };
 use crate::workflow_run::AttemptConclusion;
 
@@ -30,6 +31,7 @@ pub enum EventName {
     PullRequestEnqueued,
     PullRequestDequeued,
     PullRequestConflicted,
+    PullRequestChecksCompleted,
     PullRequestAssigned,
     PullRequestCommented,
     PullRequestMentioned,
@@ -54,7 +56,7 @@ pub enum ItemOf {
 }
 
 impl EventName {
-    pub const ALL: [EventName; 26] = [
+    pub const ALL: [EventName; 27] = [
         EventName::IssueCreated,
         EventName::IssueLabeled,
         EventName::IssueAssigned,
@@ -71,6 +73,7 @@ impl EventName {
         EventName::PullRequestEnqueued,
         EventName::PullRequestDequeued,
         EventName::PullRequestConflicted,
+        EventName::PullRequestChecksCompleted,
         EventName::PullRequestAssigned,
         EventName::PullRequestCommented,
         EventName::PullRequestMentioned,
@@ -102,6 +105,7 @@ impl EventName {
             EventName::PullRequestEnqueued => "pull_request_enqueued",
             EventName::PullRequestDequeued => "pull_request_dequeued",
             EventName::PullRequestConflicted => "pull_request_conflicted",
+            EventName::PullRequestChecksCompleted => "pull_request_checks_completed",
             EventName::PullRequestAssigned => "pull_request_assigned",
             EventName::PullRequestCommented => "pull_request_commented",
             EventName::PullRequestMentioned => "pull_request_mentioned",
@@ -170,6 +174,16 @@ impl EventName {
                 States,
                 SkipBots,
             ],
+            EventName::PullRequestChecksCompleted => &[
+                Conclusions,
+                BaseBranches,
+                PrNumbers,
+                Paths,
+                Assignees,
+                Authors,
+                Labels,
+                States,
+            ],
             EventName::PullRequestConflicted => &[
                 BaseBranches,
                 PrNumbers,
@@ -220,6 +234,7 @@ impl EventName {
             | EventName::PullRequestEnqueued
             | EventName::PullRequestDequeued
             | EventName::PullRequestConflicted
+            | EventName::PullRequestChecksCompleted
             | EventName::PullRequestAssigned
             | EventName::PullRequestCommented
             | EventName::PullRequestMentioned
@@ -249,6 +264,7 @@ impl EventName {
             EventJson::PullRequestEnqueued { .. } => EventName::PullRequestEnqueued,
             EventJson::PullRequestDequeued { .. } => EventName::PullRequestDequeued,
             EventJson::PullRequestConflicted => EventName::PullRequestConflicted,
+            EventJson::PullRequestChecksCompleted(_) => EventName::PullRequestChecksCompleted,
             EventJson::PullRequestAssigned { .. } => EventName::PullRequestAssigned,
             EventJson::PullRequestCommented { .. } => EventName::PullRequestCommented,
             EventJson::PullRequestMentioned { .. } => EventName::PullRequestMentioned,
@@ -464,7 +480,10 @@ pub enum KeyMatcher {
     Paths(Matcher<PathGlob>),
     PrNumbers(Matcher<Number>),
     Workflows(Matcher<String>),
+    /// `conclusions` on any event but `pull_request_checks_completed`.
     Conclusions(Matcher<String>),
+    /// `conclusions` on `pull_request_checks_completed`.
+    ChecksConclusions(Matcher<ChecksConclusion>),
     /// `states` on any event but `commit_status`.
     States(Matcher<ItemState>),
     /// `states` on `commit_status`.
@@ -489,7 +508,7 @@ impl KeyMatcher {
             KeyMatcher::Paths(_) => FilterKey::Paths,
             KeyMatcher::PrNumbers(_) => FilterKey::PrNumbers,
             KeyMatcher::Workflows(_) => FilterKey::Workflows,
-            KeyMatcher::Conclusions(_) => FilterKey::Conclusions,
+            KeyMatcher::Conclusions(_) | KeyMatcher::ChecksConclusions(_) => FilterKey::Conclusions,
             KeyMatcher::States(_) | KeyMatcher::StatusStates(_) => FilterKey::States,
             KeyMatcher::Contexts(_) => FilterKey::Contexts,
             KeyMatcher::SkipBots(_) => FilterKey::SkipBots,
@@ -570,6 +589,10 @@ impl KeyMatcher {
                 });
                 matcher.matches_some(conclusion, |conclusion, given| conclusion == given)
             }
+            KeyMatcher::ChecksConclusions(matcher) => {
+                let conclusion = checks_completed(facts.json).map(ChecksCompletedJson::conclusion);
+                matcher.matches_some(conclusion, |conclusion, given| conclusion == given)
+            }
             KeyMatcher::States(matcher) => {
                 matcher.matches_some(event.state, |state, given| state == given)
             }
@@ -617,6 +640,15 @@ fn conclusion(event: &EventJson) -> Option<&AttemptConclusion> {
         Some(&suite.conclusion)
     } else {
         workflow_run(event).map(|run| &run.conclusion)
+    }
+}
+
+/// The settled checks of `event`, where it is theirs.
+fn checks_completed(event: &EventJson) -> Option<&ChecksCompletedJson> {
+    if let EventJson::PullRequestChecksCompleted(checks) = event {
+        Some(checks)
+    } else {
+        None
     }
 }
 
@@ -683,20 +715,25 @@ impl Filter {
     ///
     /// [`FilterError::CronFired`] for `cron_fired`, which a schedule starts
     /// and no filter fits, or else the keys given that `event` does not
-    /// take, in the order given, `states` among them where its values are of
-    /// another event's: statuses on any event but `commit_status`, and items'
-    /// states on it.
+    /// take, in the order given, `states` and `conclusions` among them where
+    /// their values are of another event's: statuses on any event but
+    /// `commit_status`, and items' states on it; checks' conclusions on any
+    /// event but `pull_request_checks_completed`, and conclusion strings on
+    /// it.
     pub fn new(event: EventName, keys: Vec<KeyMatcher>) -> Result<Filter, FilterError> {
         if event == EventName::CronFired {
             return Err(FilterError::CronFired);
         }
         let of_statuses = event == EventName::CommitStatus;
+        let of_settled_checks = event == EventName::PullRequestChecksCompleted;
         let refused: Vec<FilterKey> = keys
             .iter()
             .filter(|matcher| {
                 !event.keys().contains(&matcher.key())
                     || matches!(matcher, KeyMatcher::States(_)) && of_statuses
                     || matches!(matcher, KeyMatcher::StatusStates(_)) && !of_statuses
+                    || matches!(matcher, KeyMatcher::Conclusions(_)) && of_settled_checks
+                    || matches!(matcher, KeyMatcher::ChecksConclusions(_)) && !of_settled_checks
             })
             .map(KeyMatcher::key)
             .collect();
@@ -758,7 +795,10 @@ mod tests {
     use super::FilterKey as K;
     use super::*;
     use crate::store::events::Actor;
-    use crate::store::json::{CheckSuiteJson, CommitStatusJson, PushJson, WorkflowRunJson};
+    use crate::store::json::{
+        CheckSuiteJson, ChecksCompletedJson, CommitStatusJson, FailedCheckJson, PushJson,
+        WorkflowRunJson,
+    };
     use crate::workflow_run::Conclusion;
 
     const LINEWRIGHT: &str = "linewright";
@@ -851,6 +891,7 @@ mod tests {
                 "pull_request_enqueued",
                 "pull_request_dequeued",
                 "pull_request_conflicted",
+                "pull_request_checks_completed",
                 "pull_request_assigned",
                 "pull_request_commented",
                 "pull_request_mentioned",
@@ -1576,6 +1617,62 @@ mod tests {
                 "{event}"
             );
         }
+    }
+
+    #[test_log::test]
+    fn conclusions_takes_checks_conclusions_on_settled_checks_and_conclusion_strings_elsewhere() {
+        let settled = || {
+            KeyMatcher::ChecksConclusions(
+                Matcher::new(vec![ChecksConclusion::Failure], vec![]).unwrap(),
+            )
+        };
+        let strings = || KeyMatcher::Conclusions(matcher(&["failure"], &[]));
+
+        assert!(Filter::new(EventName::PullRequestChecksCompleted, vec![settled()]).is_ok());
+        assert!(Filter::new(EventName::CheckSuiteCompleted, vec![strings()]).is_ok());
+        for (event, conclusions) in [
+            (EventName::PullRequestChecksCompleted, strings()),
+            (EventName::CheckSuiteCompleted, settled()),
+        ] {
+            assert_eq!(
+                Filter::new(event, vec![conclusions]),
+                Err(FilterError::Refused(NonEmpty::new(
+                    FilterKey::Conclusions,
+                    vec![]
+                ))),
+                "{event}"
+            );
+        }
+    }
+
+    #[test_log::test]
+    fn settled_checks_fit_their_conclusion_and_their_pull_requests_facts() {
+        let failed = filter(
+            EventName::PullRequestChecksCompleted,
+            vec![
+                KeyMatcher::ChecksConclusions(
+                    Matcher::new(vec![ChecksConclusion::Failure], vec![]).unwrap(),
+                ),
+                KeyMatcher::Labels(matcher(&["agent"], &[])),
+            ],
+        );
+        let commit = || crate::git::CommitId::from(COMMIT);
+        let failure = EventJson::PullRequestChecksCompleted(ChecksCompletedJson::failure(
+            commit(),
+            NonEmpty::new(
+                FailedCheckJson::new(
+                    &crate::testing::status_check("build", crate::checks::CheckState::Failed),
+                    None,
+                ),
+                vec![],
+            ),
+        ));
+        let success = EventJson::PullRequestChecksCompleted(ChecksCompletedJson::success(commit()));
+        let no_one = EventFacts::default();
+
+        assert!(fits(&failed, &failure, &no_one, Some(&item(&["agent"]))));
+        assert!(!fits(&failed, &success, &no_one, Some(&item(&["agent"]))));
+        assert!(!fits(&failed, &failure, &no_one, Some(&item(&[]))));
     }
 
     #[test_log::test]

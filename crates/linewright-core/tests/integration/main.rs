@@ -10,6 +10,7 @@ mod benchmark_run_plan;
 mod benchmark_run_runs;
 mod board;
 mod capture;
+mod checks_completed;
 mod comment_check;
 mod config;
 mod domain;

@@ -254,7 +254,7 @@ impl Store for Journal {
         self.inner.changes(since, watched).await
     }
 
-    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+    async fn open_heads(&self) -> Result<BTreeMap<Number, String>> {
         self.inner.open_heads().await
     }
 

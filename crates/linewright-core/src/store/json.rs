@@ -49,6 +49,13 @@ impl<T> NonEmpty<T> {
         std::iter::once(&self.first).chain(&self.rest)
     }
 
+    /// Its values, in order.
+    pub fn into_vec(self) -> Vec<T> {
+        let mut values = vec![self.first];
+        values.extend(self.rest);
+        values
+    }
+
     /// What `f` makes of each value, in the same order.
     pub fn map<U>(&self, f: impl Fn(&T) -> U) -> NonEmpty<U> {
         NonEmpty::new(f(&self.first), self.rest.iter().map(f).collect())
@@ -338,6 +345,7 @@ pub enum EventJson {
         actor: Login,
     },
     PullRequestConflicted,
+    PullRequestChecksCompleted(ChecksCompletedJson),
     Push(PushJson),
     CheckSuiteCompleted(CheckSuiteJson),
     WorkflowRunCompleted(WorkflowRunJson),
@@ -351,7 +359,8 @@ pub enum EventJson {
 }
 
 impl EventJson {
-    /// Who caused it: `None` for a conflict and a time of a schedule.
+    /// Who caused it: `None` for a conflict, settled checks and a time of a
+    /// schedule.
     pub fn actor(&self) -> Option<&Login> {
         match self {
             EventJson::IssueCreated { actor }
@@ -378,7 +387,9 @@ impl EventJson {
             | EventJson::CheckSuiteCompleted(CheckSuiteJson { actor, .. })
             | EventJson::WorkflowRunCompleted(WorkflowRunJson { actor, .. })
             | EventJson::CommitStatus(CommitStatusJson { actor, .. }) => Some(actor),
-            EventJson::PullRequestConflicted | EventJson::CronFired { .. } => None,
+            EventJson::PullRequestConflicted
+            | EventJson::PullRequestChecksCompleted(_)
+            | EventJson::CronFired { .. } => None,
         }
     }
 
@@ -390,6 +401,100 @@ impl EventJson {
             Some(label)
         } else {
             None
+        }
+    }
+}
+
+/// The checks on a pull request's head commit, settled: the commit, how
+/// they concluded and the checks that failed, sorted by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecksCompletedJson {
+    commit: CommitId,
+    conclusion: ChecksConclusion,
+    failed_checks: Vec<FailedCheckJson>,
+}
+
+impl ChecksCompletedJson {
+    /// The checks on `commit`, none of which failed.
+    pub fn success(commit: CommitId) -> ChecksCompletedJson {
+        ChecksCompletedJson {
+            commit,
+            conclusion: ChecksConclusion::Success,
+            failed_checks: vec![],
+        }
+    }
+
+    /// The checks on `commit`, of which `failed` failed, in that order.
+    pub fn failure(commit: CommitId, failed: NonEmpty<FailedCheckJson>) -> ChecksCompletedJson {
+        ChecksCompletedJson {
+            commit,
+            conclusion: ChecksConclusion::Failure,
+            failed_checks: failed.into_vec(),
+        }
+    }
+
+    pub fn commit(&self) -> &CommitId {
+        &self.commit
+    }
+
+    pub fn conclusion(&self) -> ChecksConclusion {
+        self.conclusion
+    }
+}
+
+/// How the settled checks on a commit concluded: `failure` where one
+/// failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksConclusion {
+    Success,
+    Failure,
+}
+
+impl ChecksConclusion {
+    pub const ALL: [ChecksConclusion; 2] = [ChecksConclusion::Success, ChecksConclusion::Failure];
+
+    /// The conclusion named `name`, such as `failure`.
+    pub fn from_name(name: &str) -> Option<ChecksConclusion> {
+        ChecksConclusion::ALL
+            .into_iter()
+            .find(|conclusion| conclusion.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ChecksConclusion::Success => "success",
+            ChecksConclusion::Failure => "failure",
+        }
+    }
+}
+
+/// A failed check on a pull request's head commit, with the excerpt of its
+/// job's log where there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedCheckJson {
+    name: NonBlank,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<NonBlank>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<Url>,
+    /// The GitHub Actions job that reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<JobId>,
+    /// The excerpt of its job's log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    log: Option<String>,
+}
+
+impl FailedCheckJson {
+    /// `check`, which failed, with `log`, the excerpt of its job's log.
+    pub fn new(check: &Check, log: Option<String>) -> FailedCheckJson {
+        FailedCheckJson {
+            name: check.name.clone(),
+            description: check.description.clone(),
+            url: check.url.clone(),
+            job: check.job(),
+            log,
         }
     }
 }
@@ -1001,6 +1106,31 @@ mod tests {
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
                 actor: Login::new("circleci[bot]"),
             }),
+            EventJson::PullRequestChecksCompleted(ChecksCompletedJson::success(CommitId::from(
+                "0123456789abcdef0123456789abcdef01234567",
+            ))),
+            EventJson::PullRequestChecksCompleted(ChecksCompletedJson::failure(
+                CommitId::from("0123456789abcdef0123456789abcdef01234567"),
+                NonEmpty::new(
+                    FailedCheckJson::new(
+                        &Check {
+                            description: NonBlank::new("Failed in 2m"),
+                            url: Some(
+                                Url::parse(
+                                    "https://github.com/owner/widgets/actions/runs/7/job/41",
+                                )
+                                .unwrap(),
+                            ),
+                            ..crate::testing::job_check("build", 41, CheckState::Failed)
+                        },
+                        Some("error: it does not build".into()),
+                    ),
+                    vec![FailedCheckJson::new(
+                        &crate::testing::status_check("ci/lint", CheckState::Failed),
+                        None,
+                    )],
+                ),
+            )),
         ]
     }
 
@@ -1065,6 +1195,30 @@ mod tests {
         assert_eq!(
             rendered[26],
             "{\n  \"event\": \"commit_status\",\n  \"state\": \"error\",\n  \"context\": \"ci/build\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"actor\": \"circleci[bot]\"\n}"
+        );
+        assert_eq!(
+            rendered[27],
+            "{\n  \"event\": \"pull_request_checks_completed\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"conclusion\": \"success\",\n  \"failed_checks\": []\n}"
+        );
+        assert_eq!(
+            rendered[28],
+            r#"{
+  "event": "pull_request_checks_completed",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "conclusion": "failure",
+  "failed_checks": [
+    {
+      "name": "build",
+      "description": "Failed in 2m",
+      "url": "https://github.com/owner/widgets/actions/runs/7/job/41",
+      "job": 41,
+      "log": "error: it does not build"
+    },
+    {
+      "name": "ci/lint"
+    }
+  ]
+}"#
         );
         assert_eq!(
             rendered[8],

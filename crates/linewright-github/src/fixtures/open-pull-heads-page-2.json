@@ -4,23 +4,20 @@
             "pullRequests": {
                 "pageInfo": {
                     "hasNextPage": false,
-                    "endCursor": null
+                    "endCursor": "Y3Vyc29yOnYyOpHPAAAAAUfuK3A="
                 },
                 "nodes": [
                     {
-                        "headRefOid": "dfef036ff9dbfcbcf04b6a4f05ce5a3318a882f9"
+                        "number": 457,
+                        "headRefOid": "8be6f229d3b6e7e0dbe4b62df66bc610d18f092b"
                     },
                     {
-                        "headRefOid": "afd5c714767e551b09fabc8d7bc6638bcf75a41a"
+                        "number": 460,
+                        "headRefOid": "fd691d94824897fb47821c1818eef9ad05e288a9"
                     },
                     {
-                        "headRefOid": "887a69d5f789038a2ff18af755c304eb67ec3b57"
-                    },
-                    {
-                        "headRefOid": "e7a8e4559c3cb60f2cd7e6208f01ea80df3d9e4f"
-                    },
-                    {
-                        "headRefOid": "68d56144aa3d45e0263931407ee02bb7fb5c1853"
+                        "number": 463,
+                        "headRefOid": "ac8094f3758ffb986857bafabb6d474e1942b4e8"
                     }
                 ]
             }

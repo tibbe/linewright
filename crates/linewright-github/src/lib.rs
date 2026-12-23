@@ -3867,7 +3867,7 @@ impl Store for GitHub {
         self.read_changes(since, watched).await
     }
 
-    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+    async fn open_heads(&self) -> Result<BTreeMap<Number, String>> {
         self.read_open_heads().await
     }
 

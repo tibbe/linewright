@@ -19,6 +19,7 @@ use crate::benchmark_runs::runner::{BenchmarkRunsRunner, RepositoryFiles};
 use crate::benchmarks::BenchmarkRuns;
 use crate::board::{self, BoardItems, Held, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
+use crate::checks::JobId;
 use crate::ci_schedule::CiSchedule;
 use crate::clock::Clock;
 use crate::clones::Clones;
@@ -52,7 +53,7 @@ use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
-use crate::store::changes::{BranchPush, Changes, CommitCi, PushId, Watched};
+use crate::store::changes::{BranchPush, Changes, CommitCi, HeadChecks, PushId, Watched};
 use crate::store::events::{self, Event, Observed, Observing, Read, Used};
 use crate::store::filters::EventName;
 use crate::store::json::EventJson;
@@ -598,16 +599,24 @@ impl Factory {
     }
 
     /// Reads what changed in the store since the last read, and what
-    /// [`Factory::watched`] gives beside it. Once Linewright has seen the
-    /// store, and while an `on` entry uses a CI event, it reads with it the
-    /// CI of the commits whose CI is due: of the heads of the open pull
-    /// requests, of the commits pushed that Linewright remembers and of the
-    /// commits of the pushes that it reads. Returns how many items it read.
+    /// [`Factory::watched`] gives beside it. With it, it reads the CI of
+    /// the commits whose CI is due: of the heads of the open pull requests,
+    /// of the commits pushed that Linewright remembers and of the commits of
+    /// the pushes that it reads. It reads their check suites and statuses
+    /// once Linewright has seen the store, while an `on` entry uses
+    /// `check_suite_completed` or `commit_status`, and the checks on the
+    /// heads, from the first read on, while one uses
+    /// `pull_request_checks_completed` ([`Factory::read_head_checks`]): on
+    /// every open pull request's head, due or not, where
+    /// [`Observed::reads_every_head`] says. A head whose checks fail to read
+    /// stays due. Returns how many items it read.
     async fn read_changes(&mut self) -> Result<Items> {
         let watched = self.watched();
         let now = self.clock.now();
         let cursor = self.observed.cursor();
-        let reads_ci = cursor.is_some() && self.used().ci();
+        let used = self.used();
+        let reads_commits_ci = cursor.is_some() && used.commits_ci();
+        let reads_ci = reads_commits_ci || used.checks_completed();
         let changes = async {
             self.store
                 .changes(cursor, &watched)
@@ -616,7 +625,7 @@ impl Factory {
         };
         let open_heads = async {
             if !reads_ci {
-                return Ok(BTreeSet::new());
+                return Ok(BTreeMap::new());
             }
             self.store
                 .open_heads()
@@ -625,33 +634,53 @@ impl Factory {
         };
         let (mut read, open_heads) = tokio::try_join!(changes, open_heads)?;
         let ci_read = if reads_ci {
-            let (asked, ci) = self.read_due_ci(&read, open_heads, now).await?;
-            for commit in &ci {
-                read.suites.extend(commit.suites.iter().cloned());
-                read.statuses.extend(commit.statuses.iter().cloned());
+            let mut asked = self.due_ci(&read, &open_heads, now);
+            if self.observed.reads_every_head(&used) {
+                asked.extend(open_heads.values().cloned());
             }
-            Some((asked, ci))
+            let mut running = BTreeMap::new();
+            if reads_commits_ci {
+                for commit in self.commits_ci(&asked).await? {
+                    read.suites.extend(commit.suites.iter().cloned());
+                    read.statuses.extend(commit.statuses.iter().cloned());
+                    running.insert(commit.commit, commit.running);
+                }
+            }
+            if used.checks_completed() {
+                let due_heads: Vec<(Number, String)> = open_heads
+                    .into_iter()
+                    .filter(|(_, head)| asked.contains(head))
+                    .collect();
+                let mut unread: BTreeSet<String> =
+                    due_heads.iter().map(|(_, head)| head.clone()).collect();
+                for (head, head_running) in self.read_head_checks(&mut read, due_heads).await {
+                    unread.remove(&head);
+                    *running.entry(head).or_default() |= head_running;
+                }
+                running.retain(|commit, _| !unread.contains(commit));
+            }
+            Some((asked, running))
         } else {
             None
         };
         let items = Items(read.items.len());
         self.observe(read, Read::SinceCursor, now).await?;
-        if let Some((asked, ci)) = ci_read {
-            self.ci_schedule.read(&asked, &ci, now);
+        if let Some((asked, running)) = ci_read {
+            self.ci_schedule.read(&asked, &running, now);
         }
         Ok(items)
     }
 
-    /// The commits whose CI a read of what changed, `read`, reads at `now`,
-    /// with their CI: those that the CI schedule finds due among the sets,
+    /// The commits whose CI a read of what changed, `read`, reads at `now`:
+    /// those that the CI schedule finds due among the sets, the heads of
     /// `open_heads`, the commits pushed that Linewright remembers and those
     /// of `read`'s pushes that join them ([`Observed::watches_push`]).
-    async fn read_due_ci(
+    fn due_ci(
         &mut self,
         read: &Changes,
-        open_heads: BTreeSet<String>,
+        open_heads: &BTreeMap<Number, String>,
         now: Timestamp,
-    ) -> Result<(BTreeSet<String>, Vec<CommitCi>)> {
+    ) -> BTreeSet<String> {
         let attempted = read
             .attempts
             .iter()
@@ -669,13 +698,84 @@ impl Factory {
             .iter()
             .filter(|push| self.observed.watches_push(push.at, &used, now))
             .flat_map(|push| push.commits().map(|commit| (commit.clone(), Some(push.at))));
-        let heads = open_heads.into_iter().map(|head| (head, None));
-        let due = self
-            .ci_schedule
-            .due(pushed.chain(read_pushed).chain(heads), now);
-        let asked: BTreeSet<String> = due.into_iter().collect();
-        let ci = self.commits_ci(&asked).await?;
-        Ok((asked, ci))
+        let heads = open_heads.values().map(|head| (head.clone(), None));
+        self.ci_schedule
+            .due(pushed.chain(read_pushed).chain(heads), now)
+    }
+
+    /// Reads into `read` the checks on the head of each pull request of
+    /// `due`, given with the head whose CI is due, and returns each head
+    /// read with whether a check on it was running. Where the checks are
+    /// ones that Linewright has not reported ([`Observed::unreported_checks`]),
+    /// it also reads the excerpt of the log of each failed check's job, once,
+    /// and the pull request where `read` lacks it. A pull request whose
+    /// checks, or whose own read, fail is left out, so that its head is due
+    /// again; a log that fails to read gives no excerpt.
+    async fn read_head_checks(
+        &self,
+        read: &mut Changes,
+        due: Vec<(Number, String)>,
+    ) -> Vec<(String, bool)> {
+        let reads = join_all(due.iter().map(|(pull, _)| self.store.head_checks(*pull))).await;
+        let mut heads = vec![];
+        for ((pull, head), checks) in due.into_iter().zip(reads) {
+            let checks = match checks {
+                Ok(checks) => checks,
+                Err(error) => {
+                    warn!(
+                        %pull,
+                        error = format!("{error:#}"),
+                        "reading the checks on a pull request's head: the next poll reads them"
+                    );
+                    continue;
+                }
+            };
+            let mut logs = BTreeMap::new();
+            if let Some(jobs) = self.observed.unreported_checks(pull, &checks) {
+                if read.pull(pull).is_none() {
+                    match self.store.item(pull).await {
+                        Ok(item) => read.items.extend(item),
+                        Err(error) => {
+                            warn!(
+                                %pull,
+                                error = format!("{error:#}"),
+                                "reading the pull request of settled checks: the next poll reads it"
+                            );
+                            continue;
+                        }
+                    }
+                }
+                for job in jobs {
+                    if let Some(log) = self.job_log_excerpt(pull, job).await {
+                        logs.insert(job, log);
+                    }
+                }
+            }
+            heads.push((head, checks.running()));
+            read.head_checks.push(HeadChecks {
+                pull,
+                read: checks,
+                logs,
+            });
+        }
+        heads
+    }
+
+    /// The excerpt of the log of `job`, whose check failed on `pull`'s
+    /// head: `None` where the store gives none or fails to read it.
+    async fn job_log_excerpt(&self, pull: Number, job: JobId) -> Option<String> {
+        match self.store.job_log_excerpt(job).await {
+            Ok(log) => log,
+            Err(error) => {
+                warn!(
+                    %pull,
+                    job = job.0,
+                    error = format!("{error:#}"),
+                    "reading a failed job's log: the event has no excerpt of it"
+                );
+                None
+            }
+        }
     }
 
     /// The CI of `commits`, with no request for none.

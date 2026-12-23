@@ -1084,6 +1084,13 @@ impl ChecksRead {
     pub fn head(&self) -> &CommitId {
         self.checks.commit()
     }
+
+    /// Whether a check on the head is still running.
+    pub fn running(&self) -> bool {
+        self.checks
+            .iter()
+            .any(|check| check.state == CheckState::Running)
+    }
 }
 
 /// The checks that a pull request's base branch requires, as far as the

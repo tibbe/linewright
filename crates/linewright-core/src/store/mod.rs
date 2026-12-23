@@ -776,8 +776,8 @@ pub trait Store: Send + Sync {
     /// and those of `watched`. With no `since`, only the latter. It reads no
     /// CI: [`Store::commits_ci`] does.
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes>;
-    /// The heads of the open pull requests, those from forks among them.
-    async fn open_heads(&self) -> Result<BTreeSet<String>>;
+    /// Each open pull request, those from forks among them, with its head.
+    async fn open_heads(&self) -> Result<BTreeMap<Number, String>>;
     /// Every open pull request, each as [`Store::item`] reads it.
     async fn open_pulls(&self) -> Result<Vec<ItemRead>>;
     /// What a push to a branch from `before` to `after` changes, as

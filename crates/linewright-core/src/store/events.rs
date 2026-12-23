@@ -5,15 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 
-use crate::domain::{Item, Login, Number, Timestamp};
+use crate::checks::{Check, JobId, Settled, Settlement};
+use crate::domain::{ChecksRead, Item, Login, Number, Timestamp};
 use crate::git::CommitId;
 use crate::store::changes::{
-    BranchPush, Changes, Compared, Cursor, Happened, ItemRead, PushId, PushReads, Reviewer,
-    StoreIssue, StorePull, StoreReads,
+    BranchPush, Changes, Compared, Cursor, Happened, HeadChecks, ItemRead, PushId, PushReads,
+    Reviewer, StoreIssue, StorePull, StoreReads,
 };
 use crate::store::filters::{self, EventName};
 use crate::store::json::{
-    CheckSuiteJson, CommitStatusJson, EventJson, PullState, PushJson, ReviewState, WorkflowRunJson,
+    CheckSuiteJson, ChecksCompletedJson, ChecksConclusion, CommitStatusJson, EventJson,
+    FailedCheckJson, PullState, PushJson, ReviewState, WorkflowRunJson,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -46,6 +48,10 @@ pub struct Observed {
     /// Each optional event that an `on` entry uses, by when one started
     /// using it: a change at or before it is no such event.
     pub heeded: BTreeMap<OptionalEvent, Timestamp>,
+    /// For each pull request, each of its head commits whose checks
+    /// Linewright saw settled while it was open, with how they last
+    /// concluded.
+    pub settled: BTreeMap<Number, BTreeMap<CommitId, ChecksConclusion>>,
 }
 
 impl Observed {
@@ -108,6 +114,55 @@ impl Observed {
             && !self.marks.contains_key(&Mark::Push(push.id.clone()))
     }
 
+    /// Whether a read of what changed reads the checks on the head of every
+    /// open pull request, due or not, while `used` are the optional events
+    /// that `on` entries use: on the read where Linewright starts heeding
+    /// `pull_request_checks_completed`, so that checks that had settled by
+    /// then are none of the event.
+    pub fn reads_every_head(&self, used: &Used) -> bool {
+        used.checks_completed()
+            && !self
+                .heeded
+                .contains_key(&OptionalEvent::PullRequestChecksCompleted)
+    }
+
+    /// What a read of what changed reads beside `read`, the checks on the
+    /// head of the open pull request `pull`, for them to be
+    /// `pull_request_checks_completed`: `None` where they are not, and else
+    /// the GitHub Actions jobs of the failed checks, in the order of the
+    /// checks' names, for the excerpts of their logs. They are where they
+    /// have settled with a conclusion that Linewright has not last seen
+    /// them settle with on that commit, once it has seen the repository and
+    /// an `on` entry used the event.
+    pub fn unreported_checks(&self, pull: Number, read: &ChecksRead) -> Option<Vec<JobId>> {
+        let Settlement::Settled(settled) = crate::checks::settle(read) else {
+            return None;
+        };
+        if !self.reports_checks(pull, &settled) {
+            return None;
+        }
+        Some(match settled {
+            Settled::Success { .. } => vec![],
+            Settled::Failure { failed, .. } => failed.iter().filter_map(Check::job).collect(),
+        })
+    }
+
+    /// Whether `settled`, the settled checks on the head of the open pull
+    /// request `pull`, are `pull_request_checks_completed`, as
+    /// [`Observed::unreported_checks`] says.
+    fn reports_checks(&self, pull: Number, settled: &Settled) -> bool {
+        let (commit, conclusion) = concluded(settled);
+        self.sight.is_some()
+            && self
+                .heeded
+                .contains_key(&OptionalEvent::PullRequestChecksCompleted)
+            && self
+                .settled
+                .get(&pull)
+                .and_then(|commits| commits.get(commit))
+                != Some(&conclusion)
+    }
+
     /// The pushes that Linewright remembers.
     pub fn pushes(&self) -> BTreeSet<PushId> {
         self.marks
@@ -148,15 +203,17 @@ pub enum OptionalEvent {
     CheckSuiteCompleted,
     CommitStatus,
     WorkflowRunCompleted,
+    PullRequestChecksCompleted,
 }
 
 impl OptionalEvent {
-    pub const ALL: [OptionalEvent; 5] = [
+    pub const ALL: [OptionalEvent; 6] = [
         OptionalEvent::Push,
         OptionalEvent::PullRequestSynchronized,
         OptionalEvent::CheckSuiteCompleted,
         OptionalEvent::CommitStatus,
         OptionalEvent::WorkflowRunCompleted,
+        OptionalEvent::PullRequestChecksCompleted,
     ];
 
     /// The optional event named `name`: `None` for an event that
@@ -174,6 +231,7 @@ impl OptionalEvent {
             OptionalEvent::CheckSuiteCompleted => EventName::CheckSuiteCompleted,
             OptionalEvent::CommitStatus => EventName::CommitStatus,
             OptionalEvent::WorkflowRunCompleted => EventName::WorkflowRunCompleted,
+            OptionalEvent::PullRequestChecksCompleted => EventName::PullRequestChecksCompleted,
         }
     }
 
@@ -198,19 +256,32 @@ impl Used {
         self.0.contains(&event)
     }
 
-    /// Whether a CI event is used: `check_suite_completed` or
-    /// `commit_status`.
+    /// Whether an event that a read of CI gives is used:
+    /// `check_suite_completed`, `commit_status` or
+    /// `pull_request_checks_completed`.
     pub fn ci(&self) -> bool {
+        self.commits_ci() || self.checks_completed()
+    }
+
+    /// Whether an event of the check suites and statuses of commits is
+    /// used: `check_suite_completed` or `commit_status`.
+    pub fn commits_ci(&self) -> bool {
         self.contains(OptionalEvent::CheckSuiteCompleted)
             || self.contains(OptionalEvent::CommitStatus)
     }
 
+    /// Whether `pull_request_checks_completed` is used.
+    pub fn checks_completed(&self) -> bool {
+        self.contains(OptionalEvent::PullRequestChecksCompleted)
+    }
+
     /// What a read of what changed reads of the pushes and the workflow
-    /// runs: the pushes where `push` or a CI event is used, and listed alone
-    /// where only `pull_request_synchronized` is; the workflow runs where
+    /// runs: the pushes where `push`, `check_suite_completed` or
+    /// `commit_status` is used, and listed alone where only
+    /// `pull_request_synchronized` is; the workflow runs where
     /// `workflow_run_completed` or a CI event is used.
     pub fn store_reads(&self) -> StoreReads {
-        let pushes = if self.contains(OptionalEvent::Push) || self.ci() {
+        let pushes = if self.contains(OptionalEvent::Push) || self.commits_ci() {
             PushReads::Compared
         } else if self.contains(OptionalEvent::PullRequestSynchronized) {
             PushReads::Listed
@@ -422,8 +493,31 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         attempts: seen.attempts.clone(),
         marks: seen.marks.clone(),
         heeded,
+        settled: seen.settled.clone(),
     };
     let mut events = vec![];
+    for checks in &read.head_checks {
+        let Settlement::Settled(settled) = crate::checks::settle(&checks.read) else {
+            continue;
+        };
+        let pull = read.pull(checks.pull);
+        if pull.is_some_and(|pull| {
+            pull.json.state != PullState::Open || pull.head_commit != checks.read.head().as_str()
+        }) {
+            continue;
+        }
+        if let Some(pull) = pull
+            && seen.reports_checks(checks.pull, &settled)
+        {
+            events.push(checks_completed(pull, &settled, checks, observing.now));
+        }
+        let (commit, conclusion) = concluded(&settled);
+        observed
+            .settled
+            .entry(checks.pull)
+            .or_default()
+            .insert(commit.clone(), conclusion);
+    }
     for item in read.items {
         let before = seen.items.get(&item.number());
         let since = SeenItem {
@@ -621,6 +715,47 @@ fn heeded(
         .iter()
         .map(|event| (*event, seen.heeded.get(event).copied().unwrap_or(started)))
         .collect()
+}
+
+/// The commit that `settled` checks are on, and how they concluded.
+fn concluded(settled: &Settled) -> (&CommitId, ChecksConclusion) {
+    match settled {
+        Settled::Success { commit } => (commit, ChecksConclusion::Success),
+        Settled::Failure { commit, .. } => (commit, ChecksConclusion::Failure),
+    }
+}
+
+/// The `pull_request_checks_completed` of `pull`, the open pull request
+/// whose head `checks` are on, which have `settled`, seen at `now`: each
+/// failed check with the excerpt of its job's log, where it was read.
+fn checks_completed(
+    pull: &StorePull,
+    settled: &Settled,
+    checks: &HeadChecks,
+    now: Timestamp,
+) -> Event {
+    let json = match settled {
+        Settled::Success { commit } => ChecksCompletedJson::success(commit.clone()),
+        Settled::Failure { commit, failed } => {
+            let with_log = |check: &Check| {
+                let log = check.job().and_then(|job| checks.logs.get(&job)).cloned();
+                FailedCheckJson::new(check, log)
+            };
+            ChecksCompletedJson::failure(commit.clone(), failed.map(with_log))
+        }
+    };
+    let head = json.commit().clone();
+    pull_event(
+        pull,
+        ItemState::Open,
+        now,
+        None,
+        EventJson::PullRequestChecksCompleted(json),
+        EventFacts {
+            head: Some(head),
+            ..EventFacts::default()
+        },
+    )
 }
 
 /// The pair of `pull`'s head and its base's commit, where the store shows
@@ -1181,13 +1316,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::checks::{Check, JobId};
     use crate::domain::Openness;
+    use crate::domain::{CheckState, ChecksRead, Required};
     use crate::store::changes::{MergeState, Mergeable, Merged, PushRead, StatusRead, SuiteRead};
     use crate::store::json::{
         CommentJson, IssueJson, IssueState, NonEmpty, PullFieldsJson, ReviewJson, StatusState,
         ThreadJson,
     };
     use crate::store::schemas;
+    use crate::testing::job_check;
     use crate::workflow_run::{AttemptConclusion, Conclusion, WorkflowRunId};
 
     const LINEWRIGHT: &str = "linewright";
@@ -1886,6 +2024,305 @@ mod tests {
             [Some("1111111111111111111111111111111111111111"); 2],
             "each reports on the head commit"
         );
+    }
+
+    /// #50's head checks, `checks` on [`HEAD`], with `required` required,
+    /// and the excerpts of the jobs' logs `logs`.
+    fn head_checks(checks: Vec<Check>, required: &[&str], logs: &[(u64, &str)]) -> HeadChecks {
+        HeadChecks {
+            pull: Number(50),
+            read: ChecksRead {
+                checks: crate::testing::checks_on(HEAD, checks),
+                required: Required::Read(required.iter().map(ToString::to_string).collect()),
+                unfinished: vec![],
+            },
+            logs: logs
+                .iter()
+                .map(|(job, log)| {
+                    (
+                        JobId(std::num::NonZeroU64::new(*job).unwrap()),
+                        (*log).to_string(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// A read of #50, `pull`, with its head checks `checks`.
+    fn with_checks(pull: StorePull, checks: HeadChecks) -> Changes {
+        Changes {
+            items: vec![pull_read(pull)],
+            head_checks: vec![checks],
+            ..Changes::default()
+        }
+    }
+
+    fn failed() -> HeadChecks {
+        head_checks(
+            vec![
+                job_check("test", 8, CheckState::Failed),
+                job_check("build", 7, CheckState::Passed),
+                job_check("lint", 9, CheckState::Failed),
+            ],
+            &[],
+            &[(8, "error: 2 tests failed"), (9, "error: unused import")],
+        )
+    }
+
+    fn passed() -> HeadChecks {
+        head_checks(
+            vec![
+                job_check("test", 10, CheckState::Passed),
+                job_check("build", 7, CheckState::Passed),
+                job_check("lint", 11, CheckState::Passed),
+            ],
+            &[],
+            &[],
+        )
+    }
+
+    #[test_log::test]
+    fn settled_checks_on_a_head_are_pull_request_checks_completed_once_with_the_failed_checks() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+
+        let events = linewright.poll(at(10, 5), with_checks(pull(), failed()));
+        let again = linewright.poll(at(10, 6), with_checks(pull(), failed()));
+
+        assert_eq!(
+            jsons(&events),
+            [json!({
+                "event": "pull_request_checks_completed",
+                "commit": HEAD,
+                "conclusion": "failure",
+                "failed_checks": [
+                    {"name": "lint", "job": 9, "log": "error: unused import"},
+                    {"name": "test", "job": 8, "log": "error: 2 tests failed"},
+                ],
+            })]
+        );
+        assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
+        assert_eq!(
+            events[0].facts.head.as_deref(),
+            Some(HEAD),
+            "it reports on the head"
+        );
+        assert_eq!(events[0].facts.actor, None, "no one caused it");
+        assert_eq!(
+            again,
+            [],
+            "the same commit settled the same way is no event again"
+        );
+    }
+
+    #[test_log::test]
+    fn a_failed_check_whose_log_was_not_read_has_no_excerpt() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let unread = head_checks(vec![job_check("test", 8, CheckState::Failed)], &[], &[]);
+
+        let events = linewright.poll(at(10, 5), with_checks(pull(), unread));
+
+        assert_eq!(
+            jsons(&events)[0]["failed_checks"],
+            json!([{"name": "test", "job": 8}])
+        );
+    }
+
+    #[test_log::test]
+    fn the_same_commit_settling_another_way_after_a_re_run_is_pull_request_checks_completed_again()
+    {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        linewright.poll(at(10, 5), with_checks(pull(), failed()));
+
+        let re_run = linewright.poll(at(10, 20), with_checks(pull(), passed()));
+        let failed_again = linewright.poll(at(10, 40), with_checks(pull(), failed()));
+
+        assert_eq!(
+            jsons(&re_run),
+            [json!({
+                "event": "pull_request_checks_completed",
+                "commit": HEAD,
+                "conclusion": "success",
+                "failed_checks": [],
+            })]
+        );
+        assert_eq!(
+            jsons(&failed_again)[0]["conclusion"],
+            json!("failure"),
+            "it changed its conclusion again"
+        );
+    }
+
+    #[test_log::test]
+    fn a_new_head_whose_checks_settle_is_pull_request_checks_completed_for_it() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        linewright.poll(at(10, 5), with_checks(pull(), passed()));
+        let new_head = "1111111111111111111111111111111111111111";
+        let mut pushed = pull();
+        pushed.head_commit = new_head.into();
+        let mut checks = passed();
+        checks.read.checks =
+            crate::testing::checks_on(new_head, checks.read.checks.iter().cloned());
+
+        let events = linewright.poll(at(10, 20), with_checks(pushed, checks));
+
+        assert_eq!(jsons(&events)[0]["commit"], json!(new_head));
+    }
+
+    #[test_log::test]
+    fn settled_checks_on_a_closed_pull_request_are_no_event() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let mut closed = pull();
+        closed.json.state = PullState::Closed;
+        closed.openness = Openness::Closed { at: at(10, 4) };
+
+        let events = linewright.poll(at(10, 5), with_checks(closed, failed()));
+
+        assert_eq!(events, []);
+    }
+
+    #[test_log::test]
+    fn checks_are_no_event_until_every_required_check_has_reported() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let build = || job_check("build", 7, CheckState::Passed);
+        let deploy = || job_check("deploy", 12, CheckState::Passed);
+
+        let before = linewright.poll(
+            at(10, 5),
+            with_checks(
+                pull(),
+                head_checks(vec![build()], &["build", "deploy"], &[]),
+            ),
+        );
+        let after = linewright.poll(
+            at(10, 6),
+            with_checks(
+                pull(),
+                head_checks(vec![build(), deploy()], &["build", "deploy"], &[]),
+            ),
+        );
+
+        assert_eq!(before, []);
+        assert_eq!(jsons(&after)[0]["conclusion"], json!("success"));
+    }
+
+    #[test_log::test]
+    fn checks_settled_when_an_entry_starts_using_the_event_are_no_event_then_or_later() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        linewright.used = Used::default();
+        linewright.poll(at(10, 2), items(vec![]));
+        linewright.used = used(&[EventName::PullRequestChecksCompleted]);
+
+        let first = linewright.poll(at(10, 5), with_checks(pull(), failed()));
+        let later = linewright.poll(at(10, 6), with_checks(pull(), failed()));
+
+        assert_eq!((first, later), (vec![], vec![]));
+    }
+
+    #[test_log::test]
+    fn checks_settled_at_first_sight_are_no_event_then_or_later() {
+        let mut linewright = Linewright::new();
+        let first = linewright.poll(at(10, 0), with_checks(pull(), failed()));
+
+        let later = linewright.poll(at(10, 5), with_checks(pull(), failed()));
+
+        assert_eq!((first, later), (vec![], vec![]));
+    }
+
+    #[test_log::test]
+    fn unreported_settled_checks_are_read_with_the_jobs_of_their_failed_checks() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let job = |job: u64| JobId(std::num::NonZeroU64::new(job).unwrap());
+
+        let before = linewright
+            .seen
+            .unreported_checks(Number(50), &failed().read);
+        linewright.poll(at(10, 5), with_checks(pull(), failed()));
+
+        assert_eq!(
+            before,
+            Some(vec![job(9), job(8)]),
+            "lint's job, then test's"
+        );
+        assert_eq!(
+            linewright
+                .seen
+                .unreported_checks(Number(50), &failed().read),
+            None,
+            "reported"
+        );
+        assert_eq!(
+            linewright
+                .seen
+                .unreported_checks(Number(50), &passed().read),
+            Some(vec![]),
+            "settled another way"
+        );
+        let running = head_checks(vec![job_check("test", 8, CheckState::Running)], &[], &[]);
+        assert_eq!(
+            linewright.seen.unreported_checks(Number(50), &running.read),
+            None,
+            "not settled"
+        );
+        assert_eq!(
+            Observed::default().unreported_checks(Number(50), &failed().read),
+            None,
+            "before Linewright first sees the repository"
+        );
+    }
+
+    #[test_log::test]
+    fn every_head_is_read_on_the_read_that_starts_heeding_settled_checks_and_not_after() {
+        let checks = used(&[EventName::PullRequestChecksCompleted]);
+        let mut linewright = Linewright::new();
+        linewright.used = used(&[EventName::Push]);
+        linewright.poll(at(10, 0), items(vec![]));
+
+        let before = linewright.seen.reads_every_head(&checks);
+        linewright.used = checks.clone();
+        linewright.poll(at(10, 5), items(vec![]));
+
+        assert!(before);
+        assert!(!linewright.seen.reads_every_head(&checks));
+        assert!(!linewright.seen.reads_every_head(&used(&[EventName::Push])));
+        assert!(
+            Observed::default().reads_every_head(&checks),
+            "at first sight"
+        );
+    }
+
+    #[test_log::test]
+    fn checks_read_of_a_head_that_the_pull_request_no_longer_has_are_no_event() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let mut pushed = pull();
+        pushed.head_commit = "1111111111111111111111111111111111111111".into();
+
+        let events = linewright.poll(at(10, 5), with_checks(pushed, failed()));
+
+        assert_eq!(events, []);
+        assert_eq!(
+            linewright
+                .seen
+                .unreported_checks(Number(50), &failed().read),
+            Some(vec![
+                JobId(std::num::NonZeroU64::new(9).unwrap()),
+                JobId(std::num::NonZeroU64::new(8).unwrap())
+            ]),
+            "nothing was reported"
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_request_reopened_on_a_head_whose_checks_were_reported_is_not_reported_again() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        linewright.poll(at(10, 5), with_checks(pull(), failed()));
+        let mut closed = pull();
+        closed.json.state = PullState::Closed;
+        closed.openness = Openness::Closed { at: at(10, 6) };
+        linewright.poll(at(10, 7), items(vec![pull_read(closed)]));
+
+        let reopened = linewright.poll(at(10, 9), with_checks(pull(), failed()));
+
+        assert_eq!(reopened, []);
     }
 
     #[test_log::test]
@@ -2990,11 +3427,16 @@ mod tests {
     }
 
     #[test_log::test]
-    fn the_reads_of_pushes_and_workflow_runs_follow_the_events_that_entries_use() {
+    fn the_reads_of_pushes_workflow_runs_and_ci_follow_the_events_that_entries_use() {
         let reads = |events: &[EventName]| {
             let used = used(events);
             let reads = used.store_reads();
-            (reads.pushes, reads.attempts, used.ci())
+            (
+                reads.pushes,
+                reads.attempts,
+                used.commits_ci(),
+                used.checks_completed(),
+            )
         };
 
         assert_eq!(
@@ -3005,14 +3447,16 @@ mod tests {
                 reads(&[EventName::WorkflowRunCompleted]),
                 reads(&[EventName::CheckSuiteCompleted]),
                 reads(&[EventName::CommitStatus]),
+                reads(&[EventName::PullRequestChecksCompleted]),
             ],
             [
-                (PushReads::Skipped, false, false),
-                (PushReads::Compared, false, false),
-                (PushReads::Listed, false, false),
-                (PushReads::Skipped, true, false),
-                (PushReads::Compared, true, true),
-                (PushReads::Compared, true, true),
+                (PushReads::Skipped, false, false, false),
+                (PushReads::Compared, false, false, false),
+                (PushReads::Listed, false, false, false),
+                (PushReads::Skipped, true, false, false),
+                (PushReads::Compared, true, true, false),
+                (PushReads::Compared, true, true, false),
+                (PushReads::Skipped, true, false, true),
             ]
         );
     }
