@@ -1612,6 +1612,11 @@ impl Run<'_> {
                 return Ok(Prepared::Held(pull));
             }
             Ok(Planned::Skip(why)) => return Ok(Prepared::Ended(End::Skipped { why })),
+            Ok(Planned::Unmergeable(unmergeable)) => {
+                return Ok(Prepared::Ended(End::Skipped {
+                    why: unmergeable.why(),
+                }));
+            }
             Err(error) => return failed(error),
         };
         if unchecked {

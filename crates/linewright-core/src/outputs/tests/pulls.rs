@@ -138,160 +138,362 @@ fn a_merged_pull_request_is_done_and_a_closed_one_fails() {
     );
 }
 
+/// The unmet conditions of a `merge_pull_request` from `can` where the store
+/// shows `shown`.
+fn unmergeable_where(can: &str, shown: &Shown) -> Unmergeable {
+    match merging_where(can, &json!({}), shown) {
+        Ok(Planned::Unmergeable(unmergeable)) => unmergeable,
+        other => panic!("not unmergeable: {other:?}"),
+    }
+}
+
+/// The unmet conditions of a `merge_pull_request` from `can` where the store
+/// shows #8 as `pull`, its merge permitted.
+fn unmergeable(can: &str, pull: PullShown) -> Unmergeable {
+    unmergeable_where(can, &showing(pull))
+}
+
+/// The unmet conditions of a `merge_pull_request` of [`mergeable`] where
+/// the store shows `merge` of it.
+fn unmergeable_by(merge: MergeShown) -> Unmergeable {
+    unmergeable_where(
+        MERGE,
+        &Shown {
+            merges: BTreeMap::from([(Number(8), merge)]),
+            ..showing(mergeable())
+        },
+    )
+}
+
+/// The store showing `mergeability` of `c0ffee`, the head of [`mergeable`].
+fn of_head(mergeability: Mergeability) -> MergeShown {
+    MergeShown {
+        mergeability,
+        ..permitted()
+    }
+}
+
+/// A review thread that is not resolved.
+fn unresolved() -> ThreadIds {
+    ThreadIds {
+        id: "T1".into(),
+        resolved: false,
+        comments: vec!["C1".into()],
+    }
+}
+
+/// A kind of condition that an [`Unmergeable`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    Draft,
+    Conflicting,
+    ChangesRequested,
+    UnresolvedThread,
+    Setting,
+    Permission,
+}
+
+/// The kinds of condition that `unmergeable` holds, in [`Held`]'s order.
+fn held(unmergeable: &Unmergeable) -> Vec<Held> {
+    [
+        (Held::Draft, unmergeable.draft()),
+        (Held::Conflicting, unmergeable.conflicting()),
+        (
+            Held::ChangesRequested,
+            unmergeable.changes_requested_by().is_some(),
+        ),
+        (Held::UnresolvedThread, unmergeable.unresolved_thread()),
+        (Held::Setting, unmergeable.setting().is_some()),
+        (Held::Permission, unmergeable.permission().is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(kind, is_held)| is_held.then_some(kind))
+    .collect()
+}
+
 #[test_log::test]
 fn each_condition_of_the_merge_skips_it_and_says_why() {
-    let skipped = |can: &str, pull: PullShown| match merging(can, &json!({}), pull) {
-        Ok(Planned::Skip(why)) => why,
-        other => panic!("not skipped: {other:?}"),
-    };
     let approved = |by: &str, commit: &str| Approval {
         by: Login::new(by),
         commit: commit.into(),
     };
 
-    assert_eq!(
-        skipped(
-            MERGE,
-            PullShown {
-                draft: true,
-                ..mergeable()
-            }
-        ),
-        "#8 is a draft"
+    let draft = unmergeable(
+        MERGE,
+        PullShown {
+            draft: true,
+            ..mergeable()
+        },
     );
-    assert_eq!(
-        skipped(
-            MERGE,
-            PullShown {
-                conflicting: Some(true),
-                ..mergeable()
-            }
-        ),
-        "#8 conflicts with its base branch"
+    assert_eq!(held(&draft), [Held::Draft]);
+    assert_eq!(draft.head(), "c0ffee");
+    assert_eq!(draft.why(), "#8 is a draft");
+
+    let conflicting = unmergeable(
+        MERGE,
+        PullShown {
+            conflicting: Some(true),
+            ..mergeable()
+        },
     );
-    assert_eq!(
-        skipped(
-            MERGE,
-            PullShown {
-                reviews: vec![
-                    (Login::new("alice"), ReviewState::Approved),
-                    (Login::new("bob"), ReviewState::ChangesRequested),
-                    (Login::new("bob"), ReviewState::Commented),
-                ],
-                ..mergeable()
-            }
-        ),
-        "a review of `bob` asks for changes to #8"
+    assert_eq!(held(&conflicting), [Held::Conflicting]);
+    assert_eq!(conflicting.why(), "#8 conflicts with its base branch");
+
+    let changes = unmergeable(
+        MERGE,
+        PullShown {
+            reviews: vec![
+                (Login::new("alice"), ReviewState::Approved),
+                (Login::new("bob"), ReviewState::ChangesRequested),
+                (Login::new("bob"), ReviewState::Commented),
+            ],
+            ..mergeable()
+        },
     );
-    assert_eq!(
-        skipped(
-            MERGE,
-            PullShown {
-                threads: vec![ThreadIds {
-                    id: "T1".into(),
-                    resolved: false,
-                    comments: vec!["C1".into()],
-                }],
-                ..mergeable()
-            }
-        ),
-        "#8 has a review thread that is not resolved"
+    assert_eq!(held(&changes), [Held::ChangesRequested]);
+    assert_eq!(changes.changes_requested_by(), Some(&Login::new("bob")));
+    assert_eq!(changes.why(), "a review of `bob` asks for changes to #8");
+
+    let threads = unmergeable(
+        MERGE,
+        PullShown {
+            threads: vec![unresolved()],
+            ..mergeable()
+        },
     );
-    assert_eq!(
-        skipped(
+    assert_eq!(held(&threads), [Held::UnresolvedThread]);
+    assert_eq!(threads.why(), "#8 has a review thread that is not resolved");
+
+    let settings = [
+        (
             "merge_pull_request: { allowed-base-branches: [\"release/*\"] }\n",
-            mergeable()
+            mergeable(),
+            UnmetSetting::AllowedBaseBranches {
+                base: "main".into(),
+            },
+            "`allowed-base-branches` does not allow the base branch `main` of #8",
         ),
-        "`allowed-base-branches` does not allow the base branch `main` of #8"
-    );
-    assert_eq!(
-        skipped(
+        (
             "merge_pull_request: { allowed-base-branches: [main], allowed-branches: [\"dependabot/*\"] }\n",
-            mergeable()
+            mergeable(),
+            UnmetSetting::AllowedBranches {
+                branch: "linewright/7-fix".into(),
+            },
+            "`allowed-branches` does not allow the branch `linewright/7-fix` of #8",
         ),
-        "`allowed-branches` does not allow the branch `linewright/7-fix` of #8"
-    );
-    assert_eq!(
-        skipped(
+        (
             "merge_pull_request: { allowed-base-branches: [main], required-checks: [build, test] }\n",
             PullShown {
                 checks: statuses_on(
                     "c0ffee",
-                    &[("build", CheckState::Passed), ("test", CheckState::Failed)]
+                    &[("build", CheckState::Passed), ("test", CheckState::Failed)],
                 ),
                 ..mergeable()
-            }
+            },
+            UnmetSetting::RequiredChecks {
+                check: "test".into(),
+            },
+            "the check `test` has not succeeded on the head of #8",
         ),
-        "the check `test` has not succeeded on the head of #8"
-    );
-    assert_eq!(
-        skipped(
+        (
             "merge_pull_request: { allowed-base-branches: [main], required-approvers: [carol, dan] }\n",
             PullShown {
                 approvals: vec![approved("carol", "0ld"), approved("erin", "c0ffee")],
                 ..mergeable()
-            }
+            },
+            UnmetSetting::RequiredApprovers {
+                approvers: vec![Login::new("carol"), Login::new("dan")],
+            },
+            "none of `carol`, `dan` has approved the head of #8",
         ),
-        "none of `carol`, `dan` has approved the head of #8"
-    );
+    ];
+    for (can, pull, setting, why) in settings {
+        let unmet = unmergeable(can, pull);
+        assert_eq!(held(&unmet), [Held::Setting]);
+        assert_eq!(unmet.setting(), Some(&setting));
+        assert_eq!(unmet.why(), why);
+    }
 }
 
 #[test_log::test]
 fn a_merge_that_the_store_does_not_permit_is_skipped_and_says_why() {
-    let skipped = |merge: MergeShown| {
-        let shown = Shown {
-            merges: BTreeMap::from([(Number(8), merge)]),
-            ..showing(mergeable())
-        };
-        match merging_where(MERGE, &json!({}), &shown) {
-            Ok(Planned::Skip(why)) => why,
-            other => panic!("not skipped: {other:?}"),
-        }
-    };
-    let of_head = |mergeability: Mergeability| MergeShown {
-        mergeability,
-        ..permitted()
-    };
+    let conflicting = unmergeable_by(of_head(Mergeability::Conflicting));
+    assert_eq!(held(&conflicting), [Held::Conflicting]);
+    assert_eq!(conflicting.why(), "#8 conflicts with its base branch");
+
+    let not_permitted = [
+        (
+            of_head(Mergeability::Behind),
+            NotPermitted::Behind,
+            "#8 is behind its base branch, which requires it up to date",
+        ),
+        (
+            of_head(Mergeability::Blocked {
+                requires: vec![
+                    Requirement::Approval,
+                    Requirement::Check { name: "ci".into() },
+                ],
+            }),
+            NotPermitted::Blocked {
+                requires: vec![
+                    Requirement::Approval,
+                    Requirement::Check { name: "ci".into() },
+                ],
+            },
+            "GitHub requires an approving review and the required check `ci` passing to merge #8",
+        ),
+        (
+            of_head(Mergeability::Blocked { requires: vec![] }),
+            NotPermitted::Blocked { requires: vec![] },
+            "GitHub does not permit merging #8 under its base branch's rules",
+        ),
+        (
+            of_head(Mergeability::Unknown),
+            NotPermitted::Undetermined,
+            "GitHub has not said whether #8 can merge",
+        ),
+        (
+            of_head(Mergeability::Draft),
+            NotPermitted::Draft,
+            "GitHub has not said whether #8 can merge",
+        ),
+        (
+            MergeShown {
+                head: "0ld".into(),
+                mergeability: Mergeability::Conflicting,
+            },
+            NotPermitted::HeadMoved,
+            "GitHub has not said whether the head `c0ffee` of #8 can merge",
+        ),
+    ];
+    for (merge, permission, why) in not_permitted {
+        let unmet = unmergeable_by(merge);
+        assert_eq!(held(&unmet), [Held::Permission]);
+        assert_eq!(unmet.permission(), Some(&permission));
+        assert_eq!(unmet.why(), why);
+    }
+}
+
+#[test_log::test]
+fn a_skipped_merge_holds_every_unmet_condition_and_says_the_first_as_why() {
+    let every = unmergeable_where(
+        "merge_pull_request: { allowed-base-branches: [\"release/*\"], required-checks: [test] }\n",
+        &Shown {
+            merges: BTreeMap::from([(Number(8), of_head(Mergeability::Behind))]),
+            ..showing(PullShown {
+                draft: true,
+                conflicting: Some(true),
+                reviews: vec![
+                    (Login::new("carol"), ReviewState::ChangesRequested),
+                    (Login::new("bob"), ReviewState::ChangesRequested),
+                ],
+                threads: vec![unresolved()],
+                ..mergeable()
+            })
+        },
+    );
 
     assert_eq!(
-        skipped(of_head(Mergeability::Conflicting)),
-        "#8 conflicts with its base branch"
+        held(&every),
+        [
+            Held::Draft,
+            Held::Conflicting,
+            Held::ChangesRequested,
+            Held::UnresolvedThread,
+            Held::Setting,
+            Held::Permission
+        ]
+    );
+    assert_eq!(every.changes_requested_by(), Some(&Login::new("carol")));
+    assert_eq!(
+        every.setting(),
+        Some(&UnmetSetting::AllowedBaseBranches {
+            base: "main".into()
+        })
+    );
+    assert_eq!(every.permission(), Some(&NotPermitted::Behind));
+    assert_eq!(every.why(), "#8 is a draft");
+}
+
+#[test_log::test]
+fn a_skipped_merge_says_why_by_the_first_unmet_condition_in_order() {
+    let thread_and_conflict = unmergeable_where(
+        MERGE,
+        &Shown {
+            merges: BTreeMap::from([(Number(8), of_head(Mergeability::Conflicting))]),
+            ..showing(PullShown {
+                threads: vec![unresolved()],
+                ..mergeable()
+            })
+        },
     );
     assert_eq!(
-        skipped(of_head(Mergeability::Behind)),
-        "#8 is behind its base branch, which requires it up to date"
+        held(&thread_and_conflict),
+        [Held::Conflicting, Held::UnresolvedThread]
     );
     assert_eq!(
-        skipped(of_head(Mergeability::Blocked {
-            requires: vec![
-                Requirement::Approval,
-                Requirement::Check { name: "ci".into() },
-            ],
-        })),
-        "GitHub requires an approving review and the required check `ci` passing to merge #8"
+        thread_and_conflict.why(),
+        "#8 has a review thread that is not resolved",
+        "a conflict the store's merge shows comes after the review threads"
+    );
+
+    let setting_and_conflict = unmergeable_where(
+        "merge_pull_request: { allowed-base-branches: [\"release/*\"] }\n",
+        &Shown {
+            merges: BTreeMap::from([(Number(8), of_head(Mergeability::Conflicting))]),
+            ..showing(mergeable())
+        },
     );
     assert_eq!(
-        skipped(of_head(Mergeability::Blocked { requires: vec![] })),
-        "GitHub does not permit merging #8 under its base branch's rules"
+        held(&setting_and_conflict),
+        [Held::Conflicting, Held::Setting]
     );
     assert_eq!(
-        skipped(of_head(Mergeability::Unknown)),
-        "GitHub has not said whether #8 can merge"
+        setting_and_conflict.why(),
+        "`allowed-base-branches` does not allow the base branch `main` of #8",
+        "a conflict the store's merge shows comes after the settings"
+    );
+
+    let conflict_and_changes = unmergeable(
+        MERGE,
+        PullShown {
+            conflicting: Some(true),
+            reviews: vec![(Login::new("bob"), ReviewState::ChangesRequested)],
+            ..mergeable()
+        },
     );
     assert_eq!(
-        skipped(MergeShown {
-            head: "0ld".into(),
-            mergeability: Mergeability::Clean,
-        }),
-        "GitHub has not said whether the head `c0ffee` of #8 can merge"
+        conflict_and_changes.why(),
+        "#8 conflicts with its base branch",
+        "a conflict the pull request shows comes before the reviews"
+    );
+
+    let approvers_and_blocked = unmergeable_where(
+        "merge_pull_request: { allowed-base-branches: [main], required-approvers: [carol] }\n",
+        &Shown {
+            merges: BTreeMap::from([(
+                Number(8),
+                of_head(Mergeability::Blocked {
+                    requires: vec![Requirement::Approval],
+                }),
+            )]),
+            ..showing(mergeable())
+        },
+    );
+    assert_eq!(
+        held(&approvers_and_blocked),
+        [Held::Setting, Held::Permission]
+    );
+    assert_eq!(
+        approvers_and_blocked.why(),
+        "none of `carol` has approved the head of #8"
     );
 }
 
 #[test_log::test]
 fn a_required_check_with_a_failed_check_of_its_name_skips_the_merge_though_another_passed() {
-    let planned = merging(
+    let unmet = unmergeable(
         "merge_pull_request: { allowed-base-branches: [main], required-checks: [test] }\n",
-        &json!({}),
         PullShown {
             checks: checks_on(
                 "c0ffee",
@@ -305,10 +507,14 @@ fn a_required_check_with_a_failed_check_of_its_name_skips_the_merge_though_anoth
     );
 
     assert_eq!(
-        planned,
-        Ok(Planned::Skip(
-            "the check `test` has not succeeded on the head of #8".into()
-        ))
+        unmet.setting(),
+        Some(&UnmetSetting::RequiredChecks {
+            check: "test".into()
+        })
+    );
+    assert_eq!(
+        unmet.why(),
+        "the check `test` has not succeeded on the head of #8"
     );
 }
 
@@ -324,7 +530,10 @@ fn a_glob_of_branches_is_a_glob_of_paths_where_a_leading_or_trailing_slash_or_ba
             ..mergeable()
         };
         match merging(&can, &json!({}), pull) {
-            Ok(Planned::Skip(why)) => !why.starts_with("`allowed-base-branches` does not allow"),
+            Ok(Planned::Unmergeable(unmet)) => !matches!(
+                unmet.setting(),
+                Some(UnmetSetting::AllowedBaseBranches { .. })
+            ),
             _ => true,
         }
     };

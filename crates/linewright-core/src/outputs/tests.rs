@@ -536,6 +536,7 @@ fn planned(
     match planned_where(can, outputs, run, made, &Shown::default())? {
         Planned::Writes(writes) => Ok(writes),
         Planned::Skip(why) => panic!("skipped: {why}"),
+        Planned::Unmergeable(unmergeable) => panic!("unmergeable: {unmergeable:?}"),
         Planned::Held { .. } => panic!("held"),
     }
 }
@@ -958,6 +959,7 @@ fn a_milestone_is_named_by_its_number_or_its_title() {
                 other => panic!("{other:?}"),
             },
             Planned::Skip(why) => panic!("skipped: {why}"),
+            Planned::Unmergeable(unmergeable) => panic!("unmergeable: {unmergeable:?}"),
             Planned::Held { .. } => panic!("held"),
         })
     };

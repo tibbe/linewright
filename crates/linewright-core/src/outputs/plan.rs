@@ -4,6 +4,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+mod unmergeable;
+
+pub use unmergeable::{NotPermitted, Unmergeable, UnmetSetting};
+
 use super::asked::{
     Accounts, AddReviewer, AssignToUser, BodyOperation, ClosePullRequest, CreateReviewComment,
     FieldRef, FieldValue, IssueField, ItemNumber, ItemRef, MarkReady, MergePullRequest,
@@ -326,120 +330,6 @@ pub struct PullShown {
 }
 
 impl PullShown {
-    /// Why it may not be merged by an output of `settings`, where the store
-    /// shows `merge` of it, if it may not.
-    fn why_unmergeable(
-        &self,
-        number: Number,
-        settings: &Settings,
-        merge: &MergeShown,
-    ) -> Option<String> {
-        if self.draft {
-            return Some(format!("{number} is a draft"));
-        }
-        if self.conflicting == Some(true) {
-            return Some(format!("{number} conflicts with its base branch"));
-        }
-        let mut latest: Vec<(&Login, ReviewState)> = Vec::new();
-        for (by, state) in &self.reviews {
-            if *state == ReviewState::Commented {
-                continue;
-            }
-            match latest
-                .iter_mut()
-                .find(|(known, _)| known.as_str().eq_ignore_ascii_case(by.as_str()))
-            {
-                Some(known) => known.1 = *state,
-                None => latest.push((by, *state)),
-            }
-        }
-        if let Some((by, _)) = latest
-            .iter()
-            .find(|(_, state)| *state == ReviewState::ChangesRequested)
-        {
-            return Some(format!("a review of `{by}` asks for changes to {number}"));
-        }
-        if self.threads.iter().any(|thread| !thread.resolved) {
-            return Some(format!("{number} has a review thread that is not resolved"));
-        }
-        if !globs_fit(
-            settings.branch_globs(SettingName::AllowedBaseBranches),
-            &self.base,
-        ) {
-            return Some(format!(
-                "`allowed-base-branches` does not allow the base branch `{}` of {number}",
-                self.base
-            ));
-        }
-        if settings.has(SettingName::AllowedBranches)
-            && !globs_fit(
-                settings.branch_globs(SettingName::AllowedBranches),
-                &self.head,
-            )
-        {
-            return Some(format!(
-                "`allowed-branches` does not allow the branch `{}` of {number}",
-                self.head
-            ));
-        }
-        if let Some(check) = settings
-            .texts(SettingName::RequiredChecks)
-            .iter()
-            .find(|name| !self.checks.passed(name))
-        {
-            return Some(format!(
-                "the check `{check}` has not succeeded on the head of {number}"
-            ));
-        }
-        let approvers = settings.texts(SettingName::RequiredApprovers);
-        if !approvers.is_empty()
-            && !self.approvals.iter().any(|approval| {
-                approval.commit == self.head_commit
-                    && approvers
-                        .iter()
-                        .any(|login| login.eq_ignore_ascii_case(approval.by.as_str()))
-            })
-        {
-            let named: Vec<String> = approvers.iter().map(|login| format!("`{login}`")).collect();
-            return Some(format!(
-                "none of {} has approved the head of {number}",
-                named.join(", ")
-            ));
-        }
-        self.why_not_permitted(number, merge)
-    }
-
-    /// Why the store does not permit merging it, as it shows `merge` of it,
-    /// if it does not.
-    fn why_not_permitted(&self, number: Number, merge: &MergeShown) -> Option<String> {
-        if merge.head != self.head_commit {
-            return Some(format!(
-                "GitHub has not said whether the head `{}` of {number} can merge",
-                self.head_commit
-            ));
-        }
-        match &merge.mergeability {
-            Mergeability::Clean => None,
-            Mergeability::Conflicting => Some(format!("{number} conflicts with its base branch")),
-            Mergeability::Behind => Some(format!(
-                "{number} is behind its base branch, which requires it up to date"
-            )),
-            Mergeability::Blocked { requires } if requires.is_empty() => Some(format!(
-                "GitHub does not permit merging {number} under its base branch's rules"
-            )),
-            Mergeability::Blocked { requires } => {
-                let names: Vec<String> = requires.iter().map(ToString::to_string).collect();
-                Some(format!(
-                    "GitHub requires {} to merge {number}",
-                    names.join(" and ")
-                ))
-            }
-            Mergeability::Unknown | Mergeability::Draft => {
-                Some(format!("GitHub has not said whether {number} can merge"))
-            }
-        }
-    }
-
     /// The thread that holds the review comment `id`.
     pub(super) fn thread_of(&self, id: &str) -> Option<&ThreadIds> {
         self.threads
@@ -546,6 +436,9 @@ pub enum Planned {
     Writes(Vec<Write>),
     /// No write: the output is skipped, for this reason.
     Skip(String),
+    /// No write: the merge is skipped, as the pull request does not meet
+    /// these conditions.
+    Unmergeable(Unmergeable),
     /// No write: the comment is held for the review of the pull request
     /// `pull`.
     Held {
@@ -833,8 +726,8 @@ pub fn plan(
                 PullState::Open => {}
             }
             let permits = shown_merge(shown, number)?;
-            if let Some(why) = pull.why_unmergeable(number, settings, permits) {
-                return Ok(Planned::Skip(why));
+            if let Some(unmergeable) = pull.unmergeable(number, settings, permits) {
+                return Ok(Planned::Unmergeable(unmergeable));
             }
             let method = merge.merge_method.unwrap_or(MergeMethod::Merge);
             if !repo.merge_methods.contains(method) {
