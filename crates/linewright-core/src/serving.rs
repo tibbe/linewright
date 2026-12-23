@@ -3,18 +3,17 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use axum::Router;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::access::people::People;
 use crate::api::{self, Api, Publish, Sources};
-use crate::child;
+use crate::child::Located;
 use crate::clock::Clock;
 use crate::config::{Config, Ui};
 use crate::database::{Database, UpgradeSettings};
@@ -263,17 +262,17 @@ impl Starting {
     ///
     /// When `git`, `bash` or such a program is not on the path, `token`
     /// fails, or a secret cannot be read.
-    pub async fn new(
+    pub fn new(
         config: &Config,
         programs: Programs,
         commit: &'static str,
         token: impl FnOnce() -> Result<SessionToken>,
     ) -> Result<Starting> {
         let work = config.session_work()?;
-        require_tool("git").await?;
-        let bash = require_bash()?;
+        Located::on_path("git")?;
+        let bash = Located::on_path("bash")?.path().to_path_buf();
         for kind in config.harnesses_named() {
-            require_tool(programs.get(kind).name).await?;
+            Located::on_path(programs.get(kind).name)?;
         }
         let sessions = SessionCredentials::new(token()?, &config.secrets, &programs)?;
         let environments = environments(config, &programs);
@@ -304,7 +303,7 @@ impl Starting {
     }
 
     /// What the harness `kind` runs its sessions with, each turn of its
-    /// program run inside `container`'s wrapper ([`child::contained`]) and
+    /// program run inside `container`'s wrapper ([`crate::child::contained`]) and
     /// told when it started by `clock`.
     pub fn harness(
         &self,
@@ -428,35 +427,4 @@ fn environments(config: &Config, programs: &Programs) -> Environments {
         );
     }
     split.environments
-}
-
-/// Fails when `program --version` does not run and succeed.
-async fn require_tool(program: &str) -> Result<()> {
-    let found = child::command(program)
-        .arg("--version")
-        .output()
-        .await
-        .is_ok_and(|o| o.status.success());
-    if !found {
-        bail!("`{program}` is not on the path");
-    }
-    Ok(())
-}
-
-/// The absolute path of the first `bash` on the `PATH`, failing when there
-/// is none.
-fn require_bash() -> Result<PathBuf> {
-    let found = std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("bash"))
-        .find(|candidate| is_executable(candidate));
-    match found {
-        Some(bash) => std::path::absolute(&bash).context("locating `bash`"),
-        None => bail!("`bash` is not on the path"),
-    }
-}
-
-fn is_executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }

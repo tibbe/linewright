@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use linewright_core::child;
+use linewright_core::child::{self, Located};
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend};
 use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
@@ -621,7 +621,10 @@ impl Antigravity {
         session: Session<'_>,
         prompt: &str,
     ) -> (Result<Turn, SessionError>, TurnSpend) {
-        let (mut command, authentication) = self.command(spec);
+        let (mut command, authentication) = match self.command(spec) {
+            Ok(command) => command,
+            Err(error) => return (Err(error), TurnSpend::OfTurn(Figures::default())),
+        };
         command
             .args([
                 "--output-format",
@@ -762,15 +765,17 @@ impl Antigravity {
     /// # Errors
     ///
     /// [`SessionError::CannotContinue`] with `agy`'s error, or why the
-    /// conversation cannot be forked there, and [`SessionError::TimedOut`]
-    /// when the session's deadline comes first.
+    /// conversation cannot be forked there, [`SessionError::TimedOut`]
+    /// when the session's deadline comes first, and
+    /// [`SessionError::Infrastructure`] when `agy` is not on `serve`'s
+    /// `PATH`.
     async fn fork(
         &self,
         spec: &SessionSpec,
         last: &TurnLine,
         kept: usize,
     ) -> Result<String, SessionError> {
-        let (command, sign_in) = self.command(spec);
+        let (command, sign_in) = self.command(spec)?;
         let forking = async {
             let mut acp = Acp::open(command, sign_in).await?;
             let forked = async {
@@ -795,15 +800,25 @@ impl Antigravity {
 
     /// `agy`'s command in the session's directory and environment, and how
     /// that environment signs it in.
-    fn command(&self, spec: &SessionSpec) -> (child::ContainedCommand, Authentication) {
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Infrastructure`] when `agy` is not on `serve`'s
+    /// `PATH`.
+    fn command(
+        &self,
+        spec: &SessionSpec,
+    ) -> Result<(child::ContainedCommand, Authentication), SessionError> {
+        let program = Located::on_path(&self.0.program)
+            .map_err(|missing| SessionError::from(missing).redacted(&self.0.redaction))?;
         let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
         let authentication = Authentication::of(&environment);
-        let mut command = child::contained(&self.0.container, &self.0.program);
+        let mut command = child::contained(&self.0.container, &program);
         command
             .current_dir(&spec.dir)
             .env_clear()
             .envs(environment.iter().map(|(name, value)| (name, value)));
-        (command, authentication)
+        Ok((command, authentication))
     }
 }
 

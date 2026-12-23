@@ -38,6 +38,7 @@ mod outputs;
 mod phrase;
 mod pipeline_runs;
 mod polling;
+mod program_lookup;
 mod pull_outputs;
 mod redaction;
 mod repository_files;

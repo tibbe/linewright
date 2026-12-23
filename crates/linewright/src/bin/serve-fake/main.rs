@@ -175,8 +175,7 @@ async fn serve() -> Result<()> {
             });
             let starting = Starting::new(config, programs, COMMIT, || {
                 Ok(SessionToken::Separate("serve-fake".into()))
-            })
-            .await?;
+            })?;
             seed::people(&database).await?;
             let harnesses = Harnesses::new(|kind| {
                 let settings = starting.harness(kind, beside.join("lw"), clock.clone());
