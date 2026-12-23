@@ -10,10 +10,13 @@ variable, see [Settings](settings.md).
 
 1. Install `git` (2.45 or later), `bash`, your project's build toolchain, and
    the agent harness your sessions use on `PATH`:
-   [Claude Code](https://code.claude.com) (`claude`) or Google Antigravity
+   [Claude Code](https://code.claude.com) (`claude`), Google Antigravity
    (`agy`; see
-   [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity)).
-   Agent sessions always run commands in `bash`, regardless of your login shell.
+   [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity))
+   or OpenAI Codex (`codex`; see
+   [Run sessions on OpenAI Codex](#run-sessions-on-openai-codex)).
+   Claude Code and Antigravity sessions run commands in `bash`, regardless of
+   your login shell; Codex chooses its own shell.
    `lw serve` looks up each harness executable on its own `PATH` every time a
    session starts. If the executable is missing, the session stops immediately
    without retrying and reports that the harness is not installed. The run fails
@@ -73,9 +76,9 @@ max-runs: 2
 ```
 
 - **Model selection:** `model` is required for `lw serve` and uses the
-  `HARNESS/MODEL` format (such as `claude/opus` or
-  `antigravity/gemini-4-neon`). Supported harnesses are `claude` (Claude Code)
-  and `antigravity` (Google Antigravity's `agy`). Individual workers can
+  `HARNESS/MODEL` format (such as `claude/opus` or `antigravity/gemini-4-neon`).
+  Supported harnesses are `claude` (Claude Code), `antigravity` (Google
+  Antigravity's `agy`) and `codex` (OpenAI Codex). Individual workers can
   override `model`, `effort`, or `session-timeout` under `workers` in
   `.linewright/pipeline.yaml`.
 - **Repository defaults:** A repository can set pipeline-wide session settings,
@@ -131,6 +134,50 @@ earlier turn (such as a captured benchmark task) requires `agy` 1.6.0 or later.
 If a run cannot fork the earlier conversation, it starts a fresh session and
 records the reason.
 
+## Run sessions on OpenAI Codex
+
+Linewright runs a session on OpenAI Codex when its `model` starts with
+`codex/`. Each turn runs `codex app-server`, which Linewright drives over its
+standard input and output, and Linewright never updates Codex.
+
+1. Install [Codex](https://developers.openai.com/codex/cli) so that `codex` is
+   on `PATH` for the user running `lw serve`, for example with
+   `npm install -g @openai/codex`.
+2. Configure one authentication method. Linewright uses the first method
+   available in the session's environment:
+
+   | Method | Configuration where `lw serve` runs |
+   | --- | --- |
+   | Codex API key | Set `CODEX_API_KEY`. |
+   | OpenAI API key | Set `OPENAI_API_KEY`. |
+   | Host Codex login | Leave both keys above unset. Sign in once with `codex login` as the user running `lw serve`. |
+
+   Sessions receive `CODEX_*`, `OPENAI_*` and `DBUS_SESSION_BUS_ADDRESS`
+   automatically without `session-pass-env`. Linewright treats `CODEX_API_KEY`
+   and `OPENAI_API_KEY` as secrets and redacts them. A session signed in with a
+   key keeps the key in memory alone, so the key never replaces the host's Codex
+   login.
+3. Choose a model Codex lists and prefix it with `codex/`. Set it
+   pipeline-wide in `linewright.yaml`, or for a single worker in
+   `.linewright/pipeline.yaml`:
+
+   ```yaml
+   workers:
+     implementer:
+       model: codex/gpt-5.5
+       effort: high
+   ```
+
+   Linewright passes `effort` as the turn's reasoning effort, mapped to the
+   nearest level Codex lists for the model.
+
+Sessions run without approvals or a sandbox: Linewright accepts every approval
+Codex asks for, and declines its questions for a person. Codex runs commands in
+the shell it chooses. Linewright does not yet record a Codex session's tokens
+or cost. When Codex stops a turn for its usage limit, the session fails.
+Linewright cannot yet copy a Codex session: a run that would continue a copy of
+an earlier Codex session starts a fresh session and records the reason.
+
 ## Run it in a container
 
 The published base image, `ghcr.io/tibbe/linewright`, includes `lw`, `git`,
@@ -151,6 +198,8 @@ ENV PATH=/home/linewright/.local/bin:$PATH
 RUN curl -fsSL https://claude.ai/install.sh | bash && claude --version
 # Antigravity CLI, for antigravity/ models
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash && agy --version
+# OpenAI Codex, for codex/ models
+RUN npm install -g --prefix /home/linewright/.local @openai/codex && codex --version
 ```
 
 Keep only the harnesses you use.
@@ -195,9 +244,10 @@ fine-grained token, a session can read a failed check's log with
 
 Sessions automatically receive standard shell variables (`PATH`, `HOME`,
 locale, XDG paths), proxy and TLS certificate variables, and their harness's
-own variables: `ANTHROPIC_*` / `CLAUDE_*` for Claude Code, and `AGY_*`,
+own variables: `ANTHROPIC_*` / `CLAUDE_*` for Claude Code, `AGY_*`,
 `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`,
-`GOOGLE_CLOUD_*` and `DBUS_SESSION_BUS_ADDRESS` for Antigravity. A session
+`GOOGLE_CLOUD_*` and `DBUS_SESSION_BUS_ADDRESS` for Antigravity, and `CODEX_*`,
+`OPENAI_*` and `DBUS_SESSION_BUS_ADDRESS` for Codex. A session
 receives only its own harness's variables. The setup command
 belongs to no harness and receives no harness variables. To expose any other
 host variable to agent sessions:

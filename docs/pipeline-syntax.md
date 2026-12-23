@@ -72,7 +72,7 @@ Maps each worker ID to its session settings.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | `HARNESS/MODEL` | pipeline `model` | Harness and model for this worker's sessions, such as `claude/opus` or `antigravity/gemini-4-neon`. |
+| `model` | `HARNESS/MODEL` | pipeline `model` | Harness and model for this worker's sessions, such as `claude/opus`, `antigravity/gemini-4-neon` or `codex/gpt-5.5`. |
 | `effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | pipeline `effort` | Reasoning effort for this worker's sessions. |
 | `session-timeout` | duration | pipeline `session-timeout` | Maximum active working time across all stages using this worker in one run. |
 | `session-env` | mapping of string to string | `{}` | Literal environment variables set in this worker's sessions. |
