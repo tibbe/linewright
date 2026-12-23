@@ -402,6 +402,30 @@ has succeeded, failed or been skipped.
   If any condition is unmet, Linewright skips the merge and records why.
   Linewright merges the specific head commit it checked. An already-merged pull
   request counts as done.
+- **Undetermined merges.** While the store has not determined whether it
+  permits merging the pull request, Linewright reads the pull request again, up
+  to 3 times, waiting 1, 2 and 4 seconds. If the permission is still
+  undetermined after the last read, the store does not permit the merge.
+- **Skipped merges.** After skipping a merge, Linewright adds the
+  `ready-for-human` label to the pull request and comments on the pull
+  request: "Linewright did not merge this pull request:
+  REASONS." `REASONS` joins the reasons of the unmet conditions with "; ", in
+  the order of the table below.
+
+  | Unmet condition | Reason |
+  | --- | --- |
+  | The pull request is a draft | "it is a draft" |
+  | It has conflicts | "it conflicts with its base branch" |
+  | It has a review requesting changes | "a review requests changes" |
+  | It has unresolved review threads | "it has unresolved review threads" |
+  | The store does not permit merging it | "GitHub does not permit merging it" |
+
+  Linewright adds no label and posts no comment in these cases:
+  - The pull request does not satisfy the output's settings.
+  - The store's permission is the only unmet condition, and the checks on the
+    head commit have not settled ("Settled checks" under [Events](#events)).
+  - Linewright's latest comment on the pull request is this comment with the
+    same reasons, posted for the same head commit.
 - **Merge method.** The agent specifies `merge`, `squash` or `rebase` in
   `merge_method`, defaulting to `merge` when omitted. The output fails if the
   repository disallows that merge method.
@@ -449,6 +473,7 @@ area to its GitHub equivalent.
 | Required base-branch check | A required status check on the base branch, configured in rulesets or branch protection and matched by name |
 | Store CI run | A GitHub Actions workflow run |
 | Merge permitted by the store | GitHub reports that the pull request can be merged under its base branch's rules |
+| Merge permission not yet determined by the store | GitHub reports the pull request's mergeability as unknown |
 | Issue blocking another issue | GitHub issue dependencies |
 | Sub-issue | GitHub sub-issues |
 | Issue type | GitHub issue types |

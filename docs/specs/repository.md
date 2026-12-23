@@ -104,8 +104,9 @@ meaning to Linewright regardless of the pipeline.
 | The required label, set by `require-label` | Linewright may start work on this item | A person, Linewright               |
 
 - **`ready-for-human`.** Linewright removes `ready-for-human` from an item when
-  a run starts or resumes on it. [Ending](runs.md#ending) and
-  [Entry limits](pipeline.md#entry-limits) specify when Linewright adds
+  a run starts or resumes on it. [Ending](runs.md#ending),
+  [Entry limits](pipeline.md#entry-limits) and "Skipped merges" under
+  [Applying outputs](store.md#applying-outputs) specify when Linewright adds
   `ready-for-human`.
 - **Required label.** When `require-label` is set, an event starts a run on an
   item only if the item has that label. A run without an item still starts, and
@@ -145,8 +146,10 @@ behavior, even in comments it wrote itself. Posting a comment can start a run,
 and that run's agent then reads the comment.
 
 - **Linewright's own comments.** Linewright comments in its own words only when
-  a run fails ([Ending](runs.md#ending)) and when an `on` entry reaches its
-  `limit` on an item ([Entry limits](pipeline.md#entry-limits)). Every other
+  a run fails ([Ending](runs.md#ending)), when an `on` entry reaches the
+  entry's `limit` on an item ([Entry limits](pipeline.md#entry-limits)) and
+  when Linewright skips a merge
+  ([Applying outputs](store.md#applying-outputs)). Every other
   comment is an output requested and worded by an agent
   ([Outputs](store.md#outputs)).
 - **Comment contents.** Linewright's own comments mention only repository

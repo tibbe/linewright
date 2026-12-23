@@ -236,7 +236,11 @@ trial output instead of GitHub.
   no further runs. For each worker with a recorded session in the task, that
   worker's stages continue in a copy of that session.
 - **Recorded sessions.** A trial continues a recorded session whatever that
-  session's age ([Session continuation](runs.md#session-continuation)).
+  session's age ([Session continuation](runs.md#session-continuation)). When
+  the harness cannot continue a worker's recorded session, the trial's run fails
+  with the reason "the recorded session of `WORKER` could not be continued:
+  ERROR", where `WORKER` is the worker's name and `ERROR` is the harness's
+  error.
 - **Item updates across stages.** In a group or whole-pipeline trial, Linewright
   sends each subsequent stage the task's items updated with any writes earlier
   stages of the trial made to them. After a push to a pull request's branch, the
@@ -279,6 +283,7 @@ trial output instead of GitHub.
   | Targets the whole pipeline, and its event matches no entry in the trial pipeline's `on` | "its event, `EVENT`, fits no entry of the pipeline's `on`", where `EVENT` is the event name ([Events](store.md#events)) |
   | Has `items` lacking the item referenced by the task's event | "its items lack the task's item N", where `N` is the item number |
   | Has a repository lacking the default branch | "its repository lacks the default branch NAME" |
+  | Has a recorded session of a worker whose sessions in the trial run on a different harness ([Harnesses](sessions.md#harnesses)) | "its session of `WORKER` ran on HARNESS, and the trial runs `WORKER` on OTHER", where `WORKER` is the first such worker in name order, `HARNESS` is the recorded session's harness and `OTHER` is the trial's |
   | Uses a trial pipeline Linewright cannot load ([Linewright's files](repository.md#linewrights-files)) | "Linewright cannot use the trial's pipeline: PROBLEMS", where `PROBLEMS` formats each error as "FILE: PROBLEM" ([Pipeline errors](pipeline.md#pipeline-errors)), joined by "; " |
 
 ## Configurations

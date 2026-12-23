@@ -120,7 +120,9 @@ the change as it did.
 - **Continuing.** When a run starts a session for a worker
   ([Workers](pipeline.md#workers)), the session starts with a copy of the
   earlier session's context and continues from where the earlier session ended.
-  The earlier session's record stays as it ended.
+  The copy carries the whole context: the prompts, the agent's messages, and
+  the tool calls with their results. The earlier session's record stays as it
+  ended.
 - **Fresh sessions.** A session starts fresh, with no earlier context, in the
   cases below. Linewright records the reason from the first matching row on the
   session, with `ID` as the earlier session's run.
@@ -493,8 +495,11 @@ Runs transition between outcomes as follows:
   - **Required run reads** (such as reading the item for a prompt): Linewright
     retries the read once; if the second read also fails, the run fails.
   - **Polls:** Linewright polls again after `poll-interval`, and no run fails.
-  - **Failure comments and labels:** Linewright retries the write once and then
-    leaves the item as it is. The run remains failed either way, and [Run](#run)
+  - **Linewright's own comments and labels:** When Linewright cannot post one
+    of its own comments
+    ([Linewright's own comments](repository.md#comments)) or add
+    `ready-for-human`, Linewright retries the write once and then leaves the
+    item unchanged. A failed run remains failed either way, and [Run](#run)
     still displays the reason.
 - **GitHub's rate limit.** When a response shows that Linewright's account has
   reached GitHub's rate limit, Linewright sends no further requests to GitHub
