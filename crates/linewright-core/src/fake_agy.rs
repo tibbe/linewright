@@ -1,8 +1,11 @@
 //! A stand-in for Google Antigravity's `agy`: it carries out the
 //! [`Scenario`] in `<path>.json`, where `<path>` is the path it was invoked
-//! by, streaming as `agy --output-format stream-json` does:
-//! <https://antigravity.google/docs/cli/headless>.
+//! by, streaming as `agy --output-format stream-json` does
+//! (<https://antigravity.google/docs/cli/headless>), and keeps its
+//! [`Conversations`] in `<path>.conversations.json`. As `agy acp`, it loads
+//! and forks them.
 
+mod acp;
 pub mod scenario;
 
 use std::ffi::OsString;
@@ -10,10 +13,13 @@ use std::io::Write as _;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use scenario::{CONVERSATION, STAGE_VARIABLE, Scenario, Step};
+use scenario::{
+    CONVERSATION, CONVERSATIONS_SUFFIX, ConversationTurn, Conversations, STAGE_VARIABLE, Scenario,
+    Step,
+};
 use serde_json::{Value, json};
 
-use crate::fake_claude::{Invoked, beside, commit, log, say};
+use crate::fake_claude::{Invoked, beside, commit, log, say, suffixed};
 
 /// How long the fake hanging sleeps.
 const HANGS_FOR: Duration = Duration::from_secs(300);
@@ -31,6 +37,13 @@ pub fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let mut scenario: Scenario = beside(&invoked)?;
+    let kept = Kept {
+        path: suffixed(&invoked, CONVERSATIONS_SUFFIX)?,
+        began_turn: std::cell::Cell::new(false),
+    };
+    if args.first().is_some_and(|arg| arg == "acp") {
+        return acp::serve(&scenario, &kept);
+    }
     let mut input = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
     let prompt = prompt_of(&input);
@@ -47,7 +60,7 @@ pub fn main() -> anyhow::Result<()> {
         .and_then(|stage| scenario.stages.remove(&stage))
         .unwrap_or(resumed);
     for step in steps {
-        if let Some(status) = carry_out(step, &turn)? {
+        if let Some(status) = carry_out(step, &turn, &kept)? {
             std::process::exit(status);
         }
     }
@@ -83,17 +96,61 @@ fn conversation(invoked: &Invoked) -> String {
         .to_string()
 }
 
-/// Carries out `step`, the fake having been given `invoked`, returning the
-/// status to exit with if the step ends the fake.
+/// Where the fake keeps its [`Conversations`].
+struct Kept {
+    path: std::path::PathBuf,
+    /// Whether this turn of print mode has kept a turn of its conversation.
+    began_turn: std::cell::Cell<bool>,
+}
+
+impl Kept {
+    fn read(&self) -> anyhow::Result<Conversations> {
+        Conversations::read(&self.path)
+    }
+
+    fn write(&self, conversations: &Conversations) -> anyhow::Result<()> {
+        conversations.write(&self.path)
+    }
+
+    /// Reads the conversations, changes them with `change`, and keeps them.
+    fn change(&self, change: impl FnOnce(&mut Conversations)) -> anyhow::Result<()> {
+        let mut conversations = self.read()?;
+        change(&mut conversations);
+        self.write(&conversations)
+    }
+}
+
+/// The ID of the step `agy` numbers next in `turns`, a conversation's: each
+/// turn's message of the user's takes one, as each of the agent's does.
+fn next_step(turns: &[ConversationTurn]) -> String {
+    let steps: usize = turns.iter().map(|turn| 1 + turn.messages.len()).sum();
+    format!("step-{steps}")
+}
+
+/// Carries out `step`, the fake having been given `invoked` and keeping its
+/// conversations in `kept`, returning the status to exit with if the step
+/// ends the fake.
 #[expect(
     clippy::disallowed_methods,
     reason = "a fake program, which keeps the real time of what it stands for"
 )]
-fn carry_out(step: Step, invoked: &Invoked) -> anyhow::Result<Option<i32>> {
+fn carry_out(step: Step, invoked: &Invoked, kept: &Kept) -> anyhow::Result<Option<i32>> {
     let conversation = conversation(invoked);
     match step {
         Step::Log { dir } => log(&dir, invoked)?,
         Step::Init => {
+            let begun = invoked.after("--conversation").is_none();
+            kept.change(|conversations| {
+                let turns = conversations.0.entry(conversation.clone()).or_default();
+                if begun {
+                    turns.clear();
+                }
+                turns.push(ConversationTurn {
+                    prompt: invoked.prompt.to_string(),
+                    messages: Vec::new(),
+                });
+            })?;
+            kept.began_turn.set(true);
             let mut init = json!({
                 "cwd": std::env::current_dir()?,
                 "tools": ["run_command", "view_file", "write_to_file", "invoke_subagent"],
@@ -118,6 +175,15 @@ fn carry_out(step: Step, invoked: &Invoked) -> anyhow::Result<Option<i32>> {
             stderr.flush()?;
         }
         Step::Answer { result, usage } => {
+            if kept.began_turn.get() {
+                kept.change(|conversations| {
+                    let turns = conversations.0.entry(conversation.clone()).or_default();
+                    let message = next_step(turns);
+                    if let Some(turn) = turns.last_mut() {
+                        turn.messages.push(message);
+                    }
+                })?;
+            }
             let text = result.to_string();
             say(&json!({
                 "event": "step_update",
