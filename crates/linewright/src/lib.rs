@@ -6,3 +6,5 @@ pub mod cli;
 pub mod fake_agy;
 #[cfg(feature = "fake-claude")]
 pub mod fake_claude;
+#[cfg(feature = "fake-claude")]
+pub mod fake_codex;

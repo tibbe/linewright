@@ -1,0 +1,477 @@
+//! A stand-in for OpenAI Codex's `codex app-server`: it carries out the
+//! [`Scenario`] in `<path>.json`, where `<path>` is the path it was invoked
+//! by, speaking JSON-RPC on its standard streams, one message to a line and
+//! without a `jsonrpc` member, as Codex 0.180.0 was seen to
+//! (<https://developers.openai.com/codex/app-server#protocol>). It keeps its
+//! [`Threads`] in `<path>.threads.json`, so that a later invocation resumes
+//! them, and appends each line it reads to `<path>.received.jsonl`.
+
+pub mod scenario;
+
+use std::ffi::OsString;
+use std::io::{BufRead as _, Write as _};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context as _, bail};
+use scenario::{
+    KeptThread, KeptTurn, RECEIVED_SUFFIX, STAGE_VARIABLE, Scenario, Step, THREADS_SUFFIX, Threads,
+    thread_id, turn_id,
+};
+use serde_json::{Value, json};
+
+use crate::fake_claude::{Invoked, OWN_SESSION, beside, commit, log, say, suffixed};
+
+/// How far ahead of the system's clock the times the fake tells are, as
+/// its scenario says.
+static AHEAD_MILLIS: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+/// The time now, in milliseconds since the Unix epoch, as the fake tells it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis() + AHEAD_MILLIS.get().copied().unwrap_or(0)
+}
+
+/// How long the fake hanging sleeps.
+const HANGS_FOR: Duration = Duration::from_secs(300);
+
+/// The code Codex 0.180.0 was seen to refuse a request with that names a
+/// thread it does not keep, JSON-RPC's for an invalid request:
+/// <https://www.jsonrpc.org/specification#error_object>.
+const INVALID_REQUEST: i64 = -32600;
+
+/// JSON-RPC's code for invalid parameters:
+/// <https://www.jsonrpc.org/specification#error_object>.
+const INVALID_PARAMS: i64 = -32602;
+
+/// JSON-RPC's code for a method the server does not have:
+/// <https://www.jsonrpc.org/specification#error_object>.
+const METHOD_NOT_FOUND: i64 = -32601;
+
+pub fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os();
+    let invoked = args.next().context("no argv[0]")?;
+    let args: Vec<OsString> = args.collect();
+    match args.first().and_then(|arg| arg.to_str()) {
+        Some(OWN_SESSION) => {
+            let pid = args.get(1).context("no PID file")?;
+            return crate::fake_claude::in_own_session(std::path::Path::new(pid));
+        }
+        Some("--version") => {
+            say("codex-cli 0.180.0 (fake)")?;
+            return Ok(());
+        }
+        Some("app-server") => {}
+        _ => bail!("the fake codex runs only as `codex app-server`, given {args:?}"),
+    }
+    let scenario: Scenario = beside(&invoked)?;
+    let _ = AHEAD_MILLIS.set(scenario.stamped_ahead_millis.unwrap_or(0));
+    let mut server = Server {
+        scenario,
+        args,
+        threads: suffixed(&invoked, THREADS_SUFFIX)?,
+        received: suffixed(&invoked, RECEIVED_SUFFIX)?,
+        lines: Box::new(std::io::stdin().lock().lines()),
+        opened: None,
+        next_request: 0,
+    };
+    server.serve()
+}
+
+/// A thread the server has opened.
+struct Opened {
+    id: String,
+    resumed: bool,
+}
+
+/// The turn the server is in.
+struct InTurn {
+    thread: String,
+    id: String,
+    prompt: String,
+}
+
+struct Server {
+    scenario: Scenario,
+    args: Vec<OsString>,
+    threads: PathBuf,
+    received: PathBuf,
+    lines: Box<dyn Iterator<Item = std::io::Result<String>>>,
+    opened: Option<Opened>,
+    next_request: u64,
+}
+
+type Answer = Result<Value, (i64, String)>;
+
+impl Server {
+    /// Answers each request until standard input ends.
+    fn serve(&mut self) -> anyhow::Result<()> {
+        while let Some(message) = self.read()? {
+            let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
+                continue;
+            };
+            let id = id.clone();
+            let params = &message["params"];
+            let answer = match method {
+                "initialize" => Ok(json!({
+                    "userAgent": "linewright/0.180.0 (fake)",
+                    "codexHome": std::env::var("HOME").unwrap_or_default() + "/.codex",
+                    "platformFamily": "unix",
+                    "platformOs": "linux",
+                })),
+                "account/login/start" => login(params),
+                "thread/start" => self.start(params),
+                "thread/resume" => self.resume(params),
+                "turn/start" => {
+                    let turn = self.begin_turn(params);
+                    match turn {
+                        Ok((answer, turn)) => {
+                            answered(&id, Ok(answer))?;
+                            if let Some(status) = self.carry_out_turn(&turn)? {
+                                std::process::exit(status);
+                            }
+                            continue;
+                        }
+                        Err(refused) => Err(refused),
+                    }
+                }
+                other => Err((METHOD_NOT_FOUND, format!("Method not found: {other}"))),
+            };
+            let logged_in = method == "account/login/start" && answer.is_ok();
+            answered(&id, answer)?;
+            if logged_in {
+                notify(
+                    "account/login/completed",
+                    &json!({"loginId": null, "success": true, "error": null}),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The next message on standard input, appended to the file of those
+    /// received; `None` once it ends.
+    fn read(&mut self) -> anyhow::Result<Option<Value>> {
+        let Some(line) = self.lines.next() else {
+            return Ok(None);
+        };
+        let line = line?;
+        let mut received = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.received)?;
+        writeln!(received, "{line}")?;
+        Ok(Some(serde_json::from_str(&line).with_context(|| {
+            format!("the fake codex read a line that is not JSON: {line}")
+        })?))
+    }
+
+    fn kept(&self) -> anyhow::Result<Threads> {
+        Threads::read(&self.threads)
+    }
+
+    fn start(&mut self, params: &Value) -> Answer {
+        let mut threads = self.kept().map_err(|e| internal(&e))?;
+        let id = thread_id(threads.0.len() + 1);
+        let model = self
+            .scenario
+            .model
+            .clone()
+            .or_else(|| params["model"].as_str().map(str::to_string))
+            .unwrap_or_else(|| "gpt-5.5".into());
+        threads.0.insert(
+            id.clone(),
+            KeptThread {
+                model: model.clone(),
+                turns: vec![],
+            },
+        );
+        threads.write(&self.threads).map_err(|e| internal(&e))?;
+        self.opened = Some(Opened {
+            id: id.clone(),
+            resumed: false,
+        });
+        Ok(thread_opened(&id, &model, params))
+    }
+
+    fn resume(&mut self, params: &Value) -> Answer {
+        let threads = self.kept().map_err(|e| internal(&e))?;
+        let id = params["threadId"].as_str().unwrap_or_default();
+        let Some(thread) = threads.0.get(id) else {
+            return Err((
+                INVALID_REQUEST,
+                format!("no rollout found for thread id {id}"),
+            ));
+        };
+        let model = self.scenario.model.clone().unwrap_or(thread.model.clone());
+        self.opened = Some(Opened {
+            id: id.to_string(),
+            resumed: true,
+        });
+        Ok(thread_opened(id, &model, params))
+    }
+
+    /// Starts the turn `params` asks for, keeping it in its thread, and
+    /// gives the answer to `turn/start`.
+    fn begin_turn(&mut self, params: &Value) -> Result<(Value, InTurn), (i64, String)> {
+        let thread = params["threadId"].as_str().unwrap_or_default();
+        if self
+            .opened
+            .as_ref()
+            .is_none_or(|opened| opened.id != thread)
+        {
+            return Err((INVALID_REQUEST, format!("thread not found: {thread}")));
+        }
+        let prompt = params["input"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|input| input["type"] == "text")
+            .filter_map(|input| input["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut threads = self.kept().map_err(|e| internal(&e))?;
+        let id = turn_id(threads.turns() + 1);
+        threads
+            .0
+            .get_mut(thread)
+            .ok_or_else(|| (INVALID_REQUEST, format!("thread not found: {thread}")))?
+            .turns
+            .push(KeptTurn {
+                id: id.clone(),
+                prompt: prompt.clone(),
+                messages: vec![],
+            });
+        threads.write(&self.threads).map_err(|e| internal(&e))?;
+        let answer = json!({"turn": turn_json(&id, "inProgress", &Value::Null)});
+        Ok((
+            answer,
+            InTurn {
+                thread: thread.to_string(),
+                id,
+                prompt,
+            },
+        ))
+    }
+
+    /// Carries out the scenario's steps for `turn`, returning the status to
+    /// exit with if a step ends the fake.
+    fn carry_out_turn(&mut self, turn: &InTurn) -> anyhow::Result<Option<i32>> {
+        notify(
+            "turn/started",
+            &json!({"threadId": turn.thread, "turn": turn_json(&turn.id, "inProgress", &Value::Null)}),
+        )?;
+        item(
+            turn,
+            &turn.thread,
+            &json!({
+                "type": "userMessage",
+                "id": format!("{}-prompt", turn.id),
+                "content": [{"type": "text", "text": turn.prompt, "text_elements": []}],
+            }),
+        )?;
+        let resumed = self.opened.as_ref().is_some_and(|opened| opened.resumed);
+        let steps = std::env::var(STAGE_VARIABLE)
+            .ok()
+            .and_then(|stage| self.scenario.stages.get(&stage).cloned())
+            .or_else(|| self.scenario.resumed.clone().filter(|_| resumed))
+            .unwrap_or_else(|| self.scenario.turn.clone());
+        for (index, step) in steps.into_iter().enumerate() {
+            if let Some(status) = self.carry_out(step, index, turn)? {
+                return Ok(Some(status));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Carries out `step`, the `index`th of `turn`'s, returning the status
+    /// to exit with if the step ends the fake.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fake program, which keeps the real time of what it stands for"
+    )]
+    fn carry_out(
+        &mut self,
+        step: Step,
+        index: usize,
+        turn: &InTurn,
+    ) -> anyhow::Result<Option<i32>> {
+        match step {
+            Step::Log { dir } => log(
+                &dir,
+                &Invoked {
+                    args: &self.args,
+                    prompt: &turn.prompt,
+                },
+            )?,
+            Step::AgentMessage { text, thread } => {
+                let thread = thread.unwrap_or_else(|| turn.thread.clone());
+                if thread == turn.thread {
+                    let mut threads = self.kept()?;
+                    if let Some(kept) = threads
+                        .0
+                        .get_mut(&thread)
+                        .and_then(|kept| kept.turns.last_mut())
+                    {
+                        kept.messages.push(text.clone());
+                    }
+                    threads.write(&self.threads)?;
+                }
+                item(
+                    turn,
+                    &thread,
+                    &json!({
+                        "type": "agentMessage",
+                        "id": format!("{}-{index}", turn.id),
+                        "text": text,
+                        "phase": null,
+                    }),
+                )?;
+            }
+            Step::Stream(messages) => {
+                for message in messages {
+                    say(&message.to_string())?;
+                }
+            }
+            Step::Request { method, params } => self.request(&method, &params)?,
+            Step::Complete => completed(turn, "completed", &Value::Null)?,
+            Step::Fail { info, message } => completed(
+                turn,
+                "failed",
+                &json!({"message": message, "codexErrorInfo": info, "additionalDetails": null}),
+            )?,
+            Step::Interrupt => completed(turn, "interrupted", &Value::Null)?,
+            Step::Stderr(text) => {
+                let mut stderr = std::io::stderr();
+                stderr.write_all(text.as_bytes())?;
+                stderr.flush()?;
+            }
+            Step::Commit {
+                path,
+                contents,
+                message,
+            } => commit(&path, &contents, &message)?,
+            Step::Ring(bell) => std::fs::OpenOptions::new()
+                .write(true)
+                .open(&bell)
+                .and_then(|mut bell| bell.write_all(b"\n"))
+                .with_context(|| format!("ringing the bell {}", bell.display()))?,
+            Step::WaitFor(gate) => linewright_core::testing::wait_at_turnstile(&gate)
+                .with_context(|| format!("waiting at the turnstile {}", gate.display()))?,
+            Step::Sleep(millis) => std::thread::sleep(Duration::from_millis(millis)),
+            Step::LeaveInOwnSession { pid } => crate::fake_claude::leave_in_own_session(&pid)?,
+            Step::Hang => std::thread::sleep(HANGS_FOR),
+            Step::Exit(status) => return Ok(Some(status)),
+        }
+        Ok(None)
+    }
+
+    /// Sends a request of `method` with `params` and reads on until it is
+    /// answered.
+    fn request(&mut self, method: &str, params: &Value) -> anyhow::Result<()> {
+        let id = self.next_request;
+        self.next_request += 1;
+        say(&json!({"id": id, "method": method, "params": params}).to_string())?;
+        while let Some(message) = self.read()? {
+            if message["id"] == id && message.get("method").is_none() {
+                return Ok(());
+            }
+        }
+        bail!("standard input ended before the request {id} of {method} was answered")
+    }
+}
+
+fn internal(error: &anyhow::Error) -> (i64, String) {
+    (-32603, format!("{error:#}"))
+}
+
+/// The answer to `account/login/start`, which the fake takes only with an
+/// API key.
+fn login(params: &Value) -> Answer {
+    match (params["type"].as_str(), params["apiKey"].as_str()) {
+        (Some("apiKey"), Some(_)) => Ok(json!({"type": "apiKey"})),
+        _ => Err((
+            INVALID_PARAMS,
+            format!("the fake signs in only with an API key: {params}"),
+        )),
+    }
+}
+
+/// The answer to `thread/start` or `thread/resume` of the thread `id` on
+/// `model`, sent `params`, as Codex 0.180.0 was seen to give it.
+fn thread_opened(id: &str, model: &str, params: &Value) -> Value {
+    let cwd = params["cwd"].clone();
+    json!({
+        "thread": {
+            "id": id,
+            "sessionId": id,
+            "forkedFromId": null,
+            "parentThreadId": null,
+            "preview": "",
+            "ephemeral": false,
+            "modelProvider": "openai",
+            "model": model,
+            "cwd": cwd,
+            "cliVersion": "0.180.0",
+            "status": {"type": "idle"},
+            "turns": [],
+        },
+        "model": model,
+        "modelProvider": "openai",
+        "cwd": cwd,
+        "approvalPolicy": params["approvalPolicy"],
+        "approvalsReviewer": "user",
+        "sandbox": {"type": "dangerFullAccess"},
+        "reasoningEffort": null,
+    })
+}
+
+/// A turn of the ID `id` with `status`, and `error`, if it is not null.
+fn turn_json(id: &str, status: &str, error: &Value) -> Value {
+    json!({
+        "id": id,
+        "items": [],
+        "itemsView": "notLoaded",
+        "status": status,
+        "error": error,
+    })
+}
+
+fn answered(id: &Value, answer: Answer) -> anyhow::Result<()> {
+    let message = match answer {
+        Ok(result) => json!({"id": id, "result": result}),
+        Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
+    };
+    say(&message.to_string())?;
+    Ok(())
+}
+
+fn notify(method: &str, params: &Value) -> anyhow::Result<()> {
+    let at = now_millis();
+    say(&json!({"method": method, "params": params, "emittedAtMs": at}).to_string())?;
+    Ok(())
+}
+
+/// Tells `item` of `turn` started and completed in `thread`.
+fn item(turn: &InTurn, thread: &str, item: &Value) -> anyhow::Result<()> {
+    let at = now_millis();
+    notify(
+        "item/started",
+        &json!({"item": item, "threadId": thread, "turnId": turn.id, "startedAtMs": at}),
+    )?;
+    notify(
+        "item/completed",
+        &json!({"item": item, "threadId": thread, "turnId": turn.id, "completedAtMs": at}),
+    )
+}
+
+/// Tells `turn` completed with `status`, and `error`, if it is not null.
+fn completed(turn: &InTurn, status: &str, error: &Value) -> anyhow::Result<()> {
+    notify(
+        "turn/completed",
+        &json!({"threadId": turn.thread, "turn": turn_json(&turn.id, status, error)}),
+    )
+}
