@@ -81,6 +81,7 @@ pub struct ScriptedTurn {
 pub struct ScriptedHarness {
     scripts: Mutex<HashMap<Purpose, Script>>,
     turns: Mutex<Vec<ScriptedTurn>>,
+    copies: Mutex<Vec<String>>,
     held: Mutex<Option<Holding>>,
     /// The model each turn reports it runs, as the turn starts; `None`
     /// reports none.
@@ -221,6 +222,12 @@ impl ScriptedHarness {
         self.turns.lock().unwrap().clone()
     }
 
+    /// The text of each copy of a session that a turn went on in, as the
+    /// turn found it, in the order the turns ran, though the copy is gone.
+    pub fn copies(&self) -> Vec<String> {
+        self.copies.lock().unwrap().clone()
+    }
+
     /// A turn, its start and its end reported, unless it is dropped first.
     async fn turn(
         &self,
@@ -264,6 +271,11 @@ impl ScriptedHarness {
                 append_output(spec, &output);
                 written.send_modify(|written| written.push_str(&output));
             }
+        }
+        if let Some(SessionRef::Record(copy)) = from {
+            let text = std::fs::read_to_string(copy)
+                .unwrap_or_else(|e| panic!("reading the copy {}: {e}", copy.display()));
+            self.copies.lock().unwrap().push(text);
         }
         self.turns.lock().unwrap().push(ScriptedTurn {
             purpose: spec.purpose.clone(),

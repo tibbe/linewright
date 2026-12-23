@@ -212,6 +212,12 @@ work.
   result. A benchmark holds tasks of one agent stage, of one group, or of the
   whole pipeline. A trial of a group enters it where the run did, and ends
   when the group ends.
+- **A task's sessions** give each worker the context its session had. For a
+  worker of the task's stage or group, a task holds the worker's session as it
+  stood when the run came to that stage or group. For a worker whose session
+  started later in the run, or anywhere in a run captured whole, and continued
+  a session of an earlier run, the task holds that earlier session. A trial
+  goes on in a copy of each, however old it is.
 - **A trial** runs a task again, apart from GitHub: no check runs, and nobody
   reviews. A pull request shows the checks that were on its head when the task
   was saved, until a stage of the trial pushes to its branch.

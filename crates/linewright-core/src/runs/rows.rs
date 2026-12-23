@@ -29,6 +29,7 @@ use crate::engine::{self, Moved};
 use crate::git::CommitId;
 use crate::harness::HarnessKind;
 use crate::input::Input;
+use crate::pipeline::StageName;
 use crate::session::{Earlier, EarlierFrom, FreshReason, SessionOrigin};
 use crate::work_settings::Model;
 
@@ -962,15 +963,7 @@ impl ReasonRow {
 /// Where the session of `row`, as [`with_origins`] reads it, started from.
 fn origin_of(row: &SqliteRow, work_dir: &Path) -> Result<SessionOrigin> {
     if let Some(run) = row.try_get::<Option<i64>, _>("continues_run")? {
-        let continued = earlier_of(
-            RunId::of_row(run)?,
-            SessionNumber(row.try_get("continues_seq")?),
-            row.try_get("continued_dir")?,
-            row.try_get("continued_ran")?,
-            row.try_get("continued_last_worked_at")?,
-            work_dir,
-        )?;
-        return Ok(SessionOrigin::Continues(continued));
+        return Ok(SessionOrigin::Continues(continued(row, run, work_dir)?));
     }
     let reason = row
         .try_get::<Option<&str>, _>("fresh_reason")?
@@ -978,6 +971,19 @@ fn origin_of(row: &SqliteRow, work_dir: &Path) -> Result<SessionOrigin> {
         .transpose()
         .context("reading why a session started fresh")?;
     Ok(SessionOrigin::Fresh(reason.map(ReasonRow::reason)))
+}
+
+/// The session that the session of `row`, as [`with_origins`] reads it,
+/// continues: the session of the run `run` that `continues_run` names.
+fn continued(row: &SqliteRow, run: i64, work_dir: &Path) -> Result<Earlier> {
+    earlier_of(
+        RunId::of_row(run)?,
+        SessionNumber(row.try_get("continues_seq")?),
+        row.try_get("continued_dir")?,
+        row.try_get("continued_ran")?,
+        row.try_get("continued_last_worked_at")?,
+        work_dir,
+    )
 }
 
 /// The session `number` of `run`, kept in `dir` and run with `ran`, which
@@ -1047,6 +1053,71 @@ pub(super) async fn earlier_session(
         work_dir,
     )
     .map(Some)
+}
+
+pub(super) async fn run_files(pool: &SqlitePool, run: RunId) -> Result<Option<Files>> {
+    let id: Option<i64> = sqlx::query_scalar("SELECT files FROM runs WHERE id = ?")
+        .bind(run.row()?)
+        .fetch_optional(pool)
+        .await
+        .with_context(|| format!("reading the files of the run {run}"))?;
+    match id {
+        Some(id) => files(pool, FilesId(id)).await,
+        None => Ok(None),
+    }
+}
+
+pub(super) async fn workers_within(
+    pool: &SqlitePool,
+    run: RunId,
+    stage: &StageName,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE inside (visit) AS (
+            SELECT visit FROM run_stages WHERE run = ?1 AND stage = ?2
+            UNION
+            SELECT run_stages.visit FROM run_stages
+                JOIN inside ON run_stages.parent = inside.visit
+                WHERE run_stages.run = ?1
+        )
+        SELECT DISTINCT sessions.worker FROM run_stages
+            JOIN inside ON inside.visit = run_stages.visit
+            JOIN sessions ON sessions.run = ?1 AND sessions.seq = run_stages.session
+            WHERE run_stages.run = ?1
+            ORDER BY sessions.worker",
+    )
+    .bind(run.row()?)
+    .bind(stage.as_str())
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("reading the workers within {stage} in the run {run}"))
+}
+
+pub(super) async fn continued_sessions(
+    pool: &SqlitePool,
+    work_dir: &Path,
+    run: RunId,
+    from: Visit,
+) -> Result<Vec<(String, Earlier)>> {
+    let rows = sqlx::query(with_origins!(
+        "WHERE sessions.run = ?1 AND sessions.continues_run IS NOT NULL
+            AND sessions.seq = (SELECT MAX(run_stages.session) FROM run_stages
+                JOIN sessions AS worked ON worked.run = ?1 AND worked.seq = run_stages.session
+                WHERE run_stages.run = ?1 AND run_stages.visit >= ?2
+                    AND worked.worker = sessions.worker)
+            ORDER BY sessions.seq"
+    ))
+    .bind(run.row()?)
+    .bind(i64::from(from.get()))
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("reading the sessions that the run {run} continued"))?;
+    rows.iter()
+        .map(|row| {
+            let earlier = continued(row, row.try_get("continues_run")?, work_dir)?;
+            Ok((row.try_get("worker")?, earlier))
+        })
+        .collect()
 }
 
 pub(super) async fn interrupted_origin(
