@@ -447,7 +447,7 @@ Runs transition between outcomes as follows:
 | failed | a person discards the run, or its item closes after the run started | failed | follows the discard rules ([Failed runs](#failed-runs)) |
 
 - **Run failure.** A run fails when any of the following occurs:
-  - A session ends unexpectedly.
+  - A session cannot start or ends unexpectedly.
   - A loop runs out of rounds.
   - An output fails.
   - An output requires a pull request that the run lacks.
@@ -461,6 +461,7 @@ Runs transition between outcomes as follows:
   | --- | --- |
   | a session reached `session-timeout` | "it timed out after DURATION", where `DURATION` is `session-timeout`, such as "30m" |
   | a session's result remained invalid after `result-retries` retries ([Contract](#contract)) | "its result was not accepted: WHY", where `WHY` joins the failure reasons of the session's final result with "; " |
+  | a session's harness program is not on `serve`'s `PATH` ([Harnesses](sessions.md#harnesses)) | "the harness HARNESS is not installed: PROGRAM is not on `PATH`", where `HARNESS` is the harness name and `PROGRAM` is the harness's program |
   | a session failed on its infrastructure, and failed again on retry ("Retries" below) | "it failed on its infrastructure: ERROR", where `ERROR` is the error reported by the failing component, such as the harness API |
   | a required GitHub read failed, and failed again on retry ("GitHub failures" below) | "the request to GitHub failed: ERROR", where `ERROR` is GitHub's error message |
   | the harness ended a session with an error | "the harness ended it with `KIND`", where `KIND` is the harness's error name, such as `error_max_turns` |
@@ -480,8 +481,9 @@ Runs transition between outcomes as follows:
   maintenance command's output:" instead, followed by the last 40 lines of the
   command's output.
 - **Retries.** Linewright retries a failure once, and only when a retry could
-  succeed, such as on an infrastructure failure. For a failure that retrying
-  cannot resolve, the comment explains how a maintainer can fix it:
+  succeed, such as on an infrastructure failure. Unlike an infrastructure
+  failure, a missing harness program is not retried. For the non-retryable store
+  failures below, the comment explains how a maintainer can fix them:
 
   | Non-retryable failure | Guidance text |
   | --- | --- |
@@ -521,9 +523,10 @@ Runs transition between outcomes as follows:
   | Has a `retry-after` header | After that many seconds |
   | Has `x-ratelimit-remaining: 0` and an `x-ratelimit-reset` header | At the time in `x-ratelimit-reset`, or immediately if that time has passed |
   | Any other response | After one minute |
-- **Cancellation.** If Linewright cancels a run while applying a result's
-  outputs, it finishes applying the remaining outputs of that result first.
-  After that, a cancelled run applies no further outputs.
+- **Cancellation.** When a person stops a run
+  ([Stopping a run](repository.md#stopping-a-run)) while Linewright is applying
+  a result's outputs, Linewright finishes applying the remaining outputs of
+  that result before ending the run.
 - **Restarts.** Restarting `serve` ends no runs. A working run restarts its
   current stage in its existing clone: if an earlier stage in the run already
   used the session for that stage's worker, the restarted stage continues in
@@ -597,11 +600,15 @@ once the hold ends.
 | Hold | In force when | Applies to | Ends when |
 | --- | --- | --- | --- |
 | a drain | `serve` is draining or stopping ([Stopping](operation.md#stopping)) | every run | `serve` restarts |
-| a harness's usage limit | a session on that harness is waiting for its usage limit ([Usage limit](#usage-limit)) | runs whose next session uses that harness | no session on that harness is waiting for its usage limit |
+| a harness's usage limit | a session on that harness is waiting for its usage limit ([Usage limit](#usage-limit)) | runs whose next step runs a session on that harness | no session on that harness is waiting for its usage limit |
 | the daily cost limit | the day's cost has reached `max-daily-cost` ([Limits](#limits)) | runs about to start | the next day begins |
 | the environment | a setup command is configured and no environment exists ([Building](sessions.md#building)) | every run | the environment is built |
 | the files | the repository has never had valid `.linewright/` files ([Linewright's files](repository.md#linewrights-files)) | runs about to start | the default branch has valid `.linewright/` files |
 
+- **Next step.** When a resumed run failed while applying outputs, its next step
+  retries those outputs ([Failed runs](#failed-runs)) and runs no session.
+  Otherwise, a starting or resumed run's next step is the agent stage it enters
+  or restarts next.
 - **Rank.** Holds rank in the table's top-to-bottom order, with active
   usage-limit holds ranked alphabetically by harness name. When multiple holds
   are in force, a single-hold summary line displays only the highest-ranked
@@ -611,8 +618,8 @@ once the hold ends.
 ## Usage limit
 
 A session reaches its harness's usage limit when the harness rejects a request
-because of the usage limit. The session then waits for that limit to lift,
-placing a hold on runs whose next session uses that harness ([Holds](#holds)).
+because of the usage limit. The session then waits for that limit to lift
+([Holds](#holds)).
 If the harness can check whether the limit has lifted, the session continues
 once the harness reports it lifted; otherwise, it continues at the reset time
 stated by the harness.

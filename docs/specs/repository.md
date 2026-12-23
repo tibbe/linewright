@@ -157,14 +157,16 @@ and that run's agent then reads the comment.
 
 ## Startup
 
-Linewright validates its access, settings and network listeners at startup and
-exits with an error if any check fails.
+Linewright validates its access, settings, required programs and network
+listeners at startup and exits with an error if any check fails.
 
 - **Startup checks.** Linewright verifies that:
   - its GitHub token can push to the repository;
   - the session GitHub token, when set, can read the repository;
   - every setting has a valid value, and every setting for a disabled feature
     remains at its default ([Configuration](operation.md#configuration));
+  - `git`, `bash` and the program of each harness specified in the operator's
+    settings ([Harnesses](sessions.md#harnesses)) are on `serve`'s `PATH`;
   - `serve` can listen on `webhook-address` when webhooks are enabled;
   - `serve` can listen on `ui-address` when the web UI is enabled
     ([Serving the UI](operation.md#serving-the-ui)).
