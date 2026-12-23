@@ -13,7 +13,11 @@ variable, see [Settings](settings.md).
    `agy`, see
    [Run sessions on Google Antigravity](#run-sessions-on-google-antigravity)),
    and your project's build toolchain on `PATH`. Agent sessions always run
-   commands in `bash`, regardless of your login shell.
+   commands in `bash`, regardless of your login shell. `lw serve` looks each
+   harness's program up on its own `PATH` every time a session runs it. A
+   session whose program is missing ends at once, without a retry, saying that
+   the harness is not installed: its run fails, or its scorer makes no score.
+   Install the program and resume the run.
 2. Create a dedicated GitHub user account for Linewright with write access to
    your repository, and generate a personal access token for that account.
 3. Install `lw` from the

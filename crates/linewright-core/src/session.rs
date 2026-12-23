@@ -592,6 +592,10 @@ pub(crate) async fn take_turn(
         let (limit, session) = match turn {
             Ok(turn) => return Ok(turn),
             Err(SessionError::UsageLimit { limit, session }) => (limit, session),
+            Err(SessionError::NotInstalled(missing)) => {
+                warn!(subject, %missing, "the harness is not installed");
+                return Err(Ended::without_log(UnexpectedEnd::NotInstalled(missing)).into());
+            }
             Err(SessionError::Infrastructure(reason)) => {
                 return Err(infra(anyhow::anyhow!(reason)));
             }

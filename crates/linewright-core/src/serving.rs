@@ -19,7 +19,7 @@ use crate::config::{Config, Ui};
 use crate::database::{Database, UpgradeSettings};
 use crate::ending::{Ends, Event, Signals, Step};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
-use crate::harness::{ByHarness, HarnessKind, HarnessSettings, Programs};
+use crate::harness::{ByHarness, HarnessKind, HarnessProgram, HarnessSettings, Programs};
 use crate::listening::Listening;
 use crate::run::LinewrightEnv;
 use crate::runs::Runs;
@@ -312,7 +312,10 @@ impl Starting {
         clock: Arc<dyn Clock>,
     ) -> HarnessSettings {
         HarnessSettings {
-            program: self.programs.get(kind).name.into(),
+            program: HarnessProgram {
+                harness: kind,
+                name: self.programs.get(kind).name.into(),
+            },
             bash: self.bash.clone(),
             github_token: self.sessions.token.given().to_string(),
             redaction: self.sessions.secrets.redaction().clone(),

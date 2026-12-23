@@ -13,7 +13,7 @@ use chrono::TimeDelta;
 use linewright_core::benchmarks::Benchmarks;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Number, ReviewState};
-use linewright_core::harness::{HarnessKind, Purpose, SessionError, SessionRef};
+use linewright_core::harness::{HarnessKind, NotInstalled, Purpose, SessionError, SessionRef};
 use linewright_core::name::Name;
 use linewright_core::runs::files::RunFiles;
 use linewright_core::runs::{Ending, Outcome, RunId, Runs};
@@ -603,5 +603,45 @@ async fn a_trial_whose_recorded_session_the_harness_cannot_continue_fails_naming
             "the recorded session of `builder` could not be continued: No conversation found \
              with session ID: 0e136eb8"
         )
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trial_going_on_in_its_recorded_session_on_a_harness_not_installed_fails_saying_so() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, implement()).await;
+    let pipeline = repository_files(&world).await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.on_stage("implement", |_| {
+        Err(SessionError::NotInstalled(NotInstalled {
+            harness: HarnessKind::Claude,
+            program: "claude".into(),
+        }))
+    });
+    let under = tempfile::tempdir().unwrap();
+
+    let ran = ran_trial_with(&task, under.path(), &pipeline, None, harness.clone()).await;
+
+    assert_eq!(
+        ran.ended.as_ref().ok(),
+        Some(&Ending::Failed),
+        "{:?}",
+        ran.ended
+    );
+    let turns = harness.turns();
+    let [turn] = &turns[..] else {
+        panic!("one turn, not retried: {turns:?}");
+    };
+    assert!(
+        matches!(&turn.from, Some(SessionRef::Record(_))),
+        "the turn goes on in the recorded session: {turn:?}"
+    );
+    let recorded = RunFiles::new(&ran.out)
+        .read(run(1))
+        .unwrap()
+        .expect("the trial's run, the first of its own record");
+    assert_eq!(
+        recorded.state.reason(),
+        Some("the harness claude is not installed: claude is not on `PATH`")
     );
 }

@@ -359,13 +359,45 @@ pub enum SessionError {
     /// of the new session.
     #[error("{0}")]
     CannotContinue(String),
+    /// The harness ran no turn, its program not being on `serve`'s `PATH`.
+    #[error("{0}")]
+    NotInstalled(NotInstalled),
 }
 
-/// A harness program that a lookup did not find fails the turn on its
-/// infrastructure, saying so.
-impl From<crate::child::NotOnPath> for SessionError {
-    fn from(missing: crate::child::NotOnPath) -> SessionError {
-        SessionError::Infrastructure(missing.to_string())
+/// A harness whose program is not on `serve`'s `PATH`.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the harness {harness} is not installed: {program} is not on `PATH`")]
+pub struct NotInstalled {
+    pub harness: HarnessKind,
+    pub program: String,
+}
+
+impl From<NotInstalled> for SessionError {
+    fn from(missing: NotInstalled) -> SessionError {
+        SessionError::NotInstalled(missing)
+    }
+}
+
+/// The program a harness runs, which each spawn looks up anew.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessProgram {
+    pub harness: HarnessKind,
+    /// Its name, or a path where it holds `/`.
+    pub name: String,
+}
+
+impl HarnessProgram {
+    /// The program, as [`Located::on_path`](crate::child::Located::on_path)
+    /// finds it on `serve`'s `PATH` now.
+    ///
+    /// # Errors
+    ///
+    /// [`NotInstalled`] when the lookup finds nothing.
+    pub fn locate(&self) -> Result<crate::child::Located, NotInstalled> {
+        crate::child::Located::on_path(&self.name).map_err(|_| NotInstalled {
+            harness: self.harness,
+            program: self.name.clone(),
+        })
     }
 }
 
@@ -395,7 +427,7 @@ impl SessionError {
             SessionError::CannotContinue(reason) => {
                 SessionError::CannotContinue(redaction.apply(&reason))
             }
-            error @ SessionError::UsageLimit { .. } => error,
+            error @ (SessionError::UsageLimit { .. } | SessionError::NotInstalled(_)) => error,
         }
     }
 }
@@ -437,7 +469,7 @@ pub struct Program {
 /// What a harness runs its sessions with.
 pub struct HarnessSettings {
     /// The harness's program.
-    pub program: String,
+    pub program: HarnessProgram,
     /// The `bash` sessions run their commands with.
     pub bash: PathBuf,
     /// The GitHub token sessions are given.

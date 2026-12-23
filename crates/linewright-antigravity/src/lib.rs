@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use linewright_core::child::{self, Located};
+use linewright_core::child;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend};
 use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
@@ -601,15 +601,17 @@ impl Antigravity {
     /// A turn of `session`, sent `prompt`, with all it keeps and answers
     /// redacted, keeping a line among the session's turns once its
     /// conversation is known. Its start and its end, with its spend, are
-    /// reported as they come.
+    /// reported as they come; a turn whose `agy` is not found reports
+    /// neither.
     async fn turn(
         &self,
         spec: &SessionSpec,
         session: Session<'_>,
         prompt: &str,
     ) -> Result<Turn, SessionError> {
+        let command = self.command(spec)?;
         spec.report.report(Reported::TurnStarted);
-        let (turn, spend) = self.unredacted_turn(spec, session, prompt).await;
+        let (turn, spend) = self.unredacted_turn(spec, command, session, prompt).await;
         spec.report.report(Reported::TurnEnded(spend));
         turn.map(|turn| turn.redacted(&self.0.redaction))
             .map_err(|error| error.redacted(&self.0.redaction))
@@ -618,13 +620,10 @@ impl Antigravity {
     async fn unredacted_turn(
         &self,
         spec: &SessionSpec,
+        (mut command, authentication): (child::ContainedCommand, Authentication),
         session: Session<'_>,
         prompt: &str,
     ) -> (Result<Turn, SessionError>, TurnSpend) {
-        let (mut command, authentication) = match self.command(spec) {
-            Ok(command) => command,
-            Err(error) => return (Err(error), TurnSpend::OfTurn(Figures::default())),
-        };
         command
             .args([
                 "--output-format",
@@ -649,7 +648,7 @@ impl Antigravity {
             Ok(child) => child,
             Err(e) => {
                 let error =
-                    SessionError::Infrastructure(format!("starting {}: {e}", self.0.program));
+                    SessionError::Infrastructure(format!("starting {}: {e}", self.0.program.name));
                 return (Err(error), TurnSpend::OfTurn(Figures::default()));
             }
         };
@@ -767,7 +766,7 @@ impl Antigravity {
     /// [`SessionError::CannotContinue`] with `agy`'s error, or why the
     /// conversation cannot be forked there, [`SessionError::TimedOut`]
     /// when the session's deadline comes first, and
-    /// [`SessionError::Infrastructure`] when `agy` is not on `serve`'s
+    /// [`SessionError::NotInstalled`] when `agy` is not on `serve`'s
     /// `PATH`.
     async fn fork(
         &self,
@@ -803,14 +802,17 @@ impl Antigravity {
     ///
     /// # Errors
     ///
-    /// [`SessionError::Infrastructure`] when `agy` is not on `serve`'s
+    /// [`SessionError::NotInstalled`] when `agy` is not on `serve`'s
     /// `PATH`.
     fn command(
         &self,
         spec: &SessionSpec,
     ) -> Result<(child::ContainedCommand, Authentication), SessionError> {
-        let program = Located::on_path(&self.0.program)
-            .map_err(|missing| SessionError::from(missing).redacted(&self.0.redaction))?;
+        let program = self
+            .0
+            .program
+            .locate()
+            .map_err(SessionError::NotInstalled)?;
         let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
         let authentication = Authentication::of(&environment);
         let mut command = child::contained(&self.0.container, &program);

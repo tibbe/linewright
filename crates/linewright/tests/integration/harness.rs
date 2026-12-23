@@ -27,7 +27,10 @@ use crate::programs::*;
 /// and nothing to redact.
 fn claude_code(program: &Path) -> ClaudeCode {
     ClaudeCode(HarnessSettings {
-        program: program.to_str().unwrap().into(),
+        program: linewright_core::harness::HarnessProgram {
+            harness: linewright_core::harness::HarnessKind::Claude,
+            name: program.to_str().unwrap().into(),
+        },
         bash: "/bin/bash".into(),
         github_token: "linewright-token".into(),
         redaction: Redaction::default(),
@@ -1188,7 +1191,8 @@ fn recorded_startup_failure() -> Value {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_missing_program_fails_the_turn_on_its_infrastructure_and_once_installed_runs_the_next() {
+async fn a_missing_program_runs_no_turn_saying_it_is_not_installed_and_once_installed_runs_the_next()
+ {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let program = bin.path().join("claude");
@@ -1197,9 +1201,15 @@ async fn a_missing_program_fails_the_turn_on_its_infrastructure_and_once_install
 
     let missing = harness.start(&session).await.unwrap_err();
 
+    let SessionError::NotInstalled(missing) = missing else {
+        panic!("expected the harness not installed, got {missing:?}");
+    };
     assert_eq!(
-        infrastructure_failure(missing),
-        format!("`{}` is not on the path", program.display())
+        missing.to_string(),
+        format!(
+            "the harness claude is not installed: {} is not on `PATH`",
+            program.display()
+        )
     );
     fake_claude_streaming(bin.path(), &[saying("Done."), done()]);
     let turn = harness.start(&session).await.unwrap();

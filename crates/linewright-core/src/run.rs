@@ -893,7 +893,12 @@ impl Run<'_> {
                     || (!records.turned()
                         && matches!(
                             went,
-                            Err(Failure::Infrastructure(_)) | Ok(Conversed::Failed(_))
+                            Err(Failure::Infrastructure(_)
+                                | Failure::Ended(Ended {
+                                    end: UnexpectedEnd::NotInstalled(_),
+                                    ..
+                                }))
+                                | Ok(Conversed::Failed(_))
                         )));
             let stopped_new = records.earlier.is_none() && matches!(went, Err(Failure::Cancelled));
             if let Some(kept) = records.kept() {

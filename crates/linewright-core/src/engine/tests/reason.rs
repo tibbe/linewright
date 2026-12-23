@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::harness::{HarnessKind, NotInstalled};
 use crate::outputs::{OutputError, OutputName};
 use crate::pipeline::WorkerName;
 use crate::runs::UnexpectedEnd;
@@ -42,6 +43,13 @@ fn a_sessions_unexpected_end_is_worded_as_its_row() {
     reads(
         &FailReason::Session(UnexpectedEnd::NoResult),
         "the harness stopped without a result",
+    );
+    reads(
+        &FailReason::Session(UnexpectedEnd::NotInstalled(NotInstalled {
+            harness: HarnessKind::Antigravity,
+            program: "agy".into(),
+        })),
+        "the harness antigravity is not installed: agy is not on `PATH`",
     );
 }
 

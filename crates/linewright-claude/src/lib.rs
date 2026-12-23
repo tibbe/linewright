@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use linewright_core::child::{self, Located};
+use linewright_core::child;
 use linewright_core::clock::Clock;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
@@ -901,7 +901,7 @@ impl ClaudeCode {
     ) -> (Result<Turn, SessionError>, TurnSpend) {
         let clone = std::fs::canonicalize(&spec.dir).unwrap_or_else(|_| spec.dir.clone());
         let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
-        let program = match Located::on_path(&self.0.program) {
+        let program = match self.0.program.locate() {
             Ok(program) => program,
             Err(missing) => return (Err(missing.into()), TurnSpend::OfTurn(Figures::default())),
         };
@@ -940,7 +940,7 @@ impl ClaudeCode {
             Ok(child) => child,
             Err(e) => {
                 let error =
-                    SessionError::Infrastructure(format!("starting {}: {e}", self.0.program));
+                    SessionError::Infrastructure(format!("starting {}: {e}", self.0.program.name));
                 return (Err(error), TurnSpend::OfTurn(Figures::default()));
             }
         };
