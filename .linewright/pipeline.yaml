@@ -3,11 +3,8 @@ workers:
   design:
     effort: high
   implement: {}
-  land:
-    model: claude-sonnet-5-5
-    effort: low
   close-parents:
-    model: claude-sonnet-5-5
+    model: claude/claude-sonnet-5-5
     effort: low
   dependencies:
     session-timeout: 30m
@@ -89,25 +86,29 @@ on:
       labels: [ready-for-agent]
       states: [open]
     then: implement
+  - event: pull_request_checks_completed
+    filter:
+      authors: [tibbe-bot]
+      states: [open]
+    limit: 5
+    then: shepherd
   - event: pull_request_review_submitted
     filter:
       authors: [tibbe-bot]
-      review_states: [changes_requested, commented]
       states: [open]
       skip_bots: self
-    then: rework
+    then: shepherd
   - event: pull_request_commented
     filter:
       authors: [tibbe-bot]
       states: [open]
       skip_bots: self
-    then: rework
+    then: shepherd
   - event: pull_request_conflicted
     filter:
       authors: [tibbe-bot]
       states: [open]
-    overlap: queue
-    then: update
+    then: shepherd
 
 stages:
   triage:
@@ -138,7 +139,7 @@ stages:
       remove_labels: { allowed: [ready-for-agent] }
     next:
       designed:
-        then: build
+        then: implement
       cut: {}
       nothing-to-build: {}
       blocked: {}
@@ -159,157 +160,38 @@ stages:
       blocked: {}
       gave-up: {}
 
-  build:
-    start: implement
-    stages:
-      implement:
-        worker: implement
-        prompt: prompts/implement.md
-        result: results/implement.schema.json
-        can:
-          create_pull_request: { draft: true, if-no-changes: error }
-          create_issue: { max: 10 }
-          add_comment: {}
-          add_labels: { allowed: [ready-for-human] }
-          remove_labels: { allowed: [ready-for-agent] }
-        next:
-          done:
-            then: checks
-          blocked: {}
-          gave-up: {}
-
-      rework:
-        worker: implement
-        prompt: prompts/rework.md
-        result: results/pull-request.schema.json
-        can:
-          push_to_pull_request_branch: {}
-          reply_to_pull_request_review_comment: { max: 50 }
-          resolve_pull_request_review_thread: { max: 50 }
-          update_pull_request: {}
-          add_reviewer: {}
-          add_comment: {}
-          create_issue: { max: 10 }
-          add_labels: { allowed: [ready-for-human] }
-        next:
-          done:
-            then: checks
-          blocked: {}
-          gave-up: {}
-
-      update:
-        worker: implement
-        prompt: prompts/update.md
-        result: results/pull-request.schema.json
-        can:
-          push_to_pull_request_branch: {}
-          update_pull_request: {}
-          add_comment: {}
-          create_issue: { max: 10 }
-          add_labels: { allowed: [ready-for-human] }
-        next:
-          done:
-            then: checks
-          blocked: {}
-          gave-up: {}
-
-      checks:
-        wait: checks
-        deadline: 6h
-        next:
-          passed: {}
-          failed:
-            then: fix-checks
-
-      fix-checks:
-        loop: 2
-        start: fix-ci
-        stages:
-          fix-ci:
-            worker: implement
-            prompt: prompts/fix-ci.md
-            result: results/pull-request.schema.json
-            can:
-              push_to_pull_request_branch: {}
-              update_pull_request: {}
-              create_issue: { max: 10 }
-              add_comment: {}
-              add_labels: { allowed: [ready-for-human] }
-            next:
-              done:
-                then: checks-again
-              blocked:
-                then: end
-              gave-up:
-                then: end
-          checks-again:
-            wait: checks
-            deadline: 6h
-            next:
-              passed:
-                then: end
-              failed:
-                then: fix-ci
-        next:
-          passed: {}
-          blocked: {}
-          gave-up: {}
+  implement:
+    worker: implement
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: false, if-no-changes: error }
+      create_issue: { max: 10 }
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human] }
+      remove_labels: { allowed: [ready-for-agent] }
     next:
-      passed:
-        then: ready
+      done: {}
       blocked: {}
       gave-up: {}
 
-  ready:
-    worker: land
-    prompt: prompts/ready.md
-    result: results/ready.schema.json
+  shepherd:
+    worker: implement
+    prompt: prompts/shepherd.md
+    result: results/shepherd.schema.json
     can:
-      mark_pull_request_as_ready_for_review: {}
+      push_to_pull_request_branch: {}
+      update_pull_request: {}
+      reply_to_pull_request_review_comment: { max: 50 }
+      resolve_pull_request_review_thread: { max: 50 }
+      add_reviewer: {}
+      merge_pull_request: { allowed-base-branches: [main] }
       add_comment: {}
+      create_issue: { max: 10 }
       add_labels: { allowed: [ready-for-human] }
     next:
-      ready:
-        then: merge
-      needs-a-person: {}
-
-  merge:
-    loop: 5
-    start: merge-allowed
-    stages:
-      merge-allowed:
-        wait: merge-allowed
-        deadline: 7d
-        next:
-          allowed:
-            then: land
-          behind:
-            then: land
-      land:
-        worker: land
-        prompt: prompts/land.md
-        result: results/land.schema.json
-        can:
-          merge_pull_request: { allowed-base-branches: [main] }
-          push_to_pull_request_branch: {}
-          add_comment: {}
-          add_labels: { allowed: [ready-for-human] }
-        next:
-          merged:
-            then: end
-          updated:
-            then: checks-after-update
-          needs-a-person:
-            then: end
-      checks-after-update:
-        wait: checks
-        deadline: 6h
-        next:
-          passed:
-            then: merge-allowed
-          failed:
-            then: land
-    next:
+      pushed: {}
+      answered: {}
       merged: {}
       needs-a-person: {}
 
