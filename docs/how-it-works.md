@@ -151,7 +151,8 @@ A session starts fresh instead, with none of that context, when the worker has
 no earlier session on the item, when the earlier session ran on another
 harness, when it last worked more than 14 days ago, or when the harness cannot
 continue it. Linewright records which run's session each session continues, or
-why it started fresh.
+why it started fresh, and the session's transcript begins with it: "Continued
+from run ID" or "Started fresh: REASON", in `lw logs` and on the **Run** page.
 
 A session works in its own clone of the repository, with the run's branch
 checked out. On Claude Code, it ignores the Claude Code setup of the user that

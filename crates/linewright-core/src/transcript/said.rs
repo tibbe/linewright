@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Account, CloneEnded, Course, INTERRUPTED, Lasted, MaintenanceEnded, SessionLasted, Working,
-    shown_command, whole_seconds,
+    Account, CloneEnded, Course, INTERRUPTED, Lasted, MaintenanceEnded, SessionLasted, StartedFrom,
+    Working, shown_command, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
@@ -34,6 +34,8 @@ pub enum Written<'a> {
     Waited {
         seconds: Option<u64>,
     },
+    /// Where a session started from.
+    SessionStart(&'a StartedFrom),
     /// The making of a session's clone.
     Clone(Course<&'a CloneEnded>),
     Maintenance {
@@ -64,6 +66,7 @@ impl Written<'_> {
             Written::Thought(span) => Said::words(lasted("Thought", *span)),
             Written::WorkedFor(span) => Said::words(lasted("Worked", *span)),
             Written::Waited { seconds } => Said::words(waited(*seconds)),
+            Written::SessionStart(from) => Said::words(started_from(from)),
             Written::Clone(course) => Said {
                 head: Head::Words("Clone".into()),
                 account: Some(course.map(|ended| clone_accounted(ended, reader))),
@@ -285,6 +288,15 @@ fn lasted(what: &str, span: Span) -> Phrase {
         said.text(format!(", {INTERRUPTED}"))
     } else {
         said
+    }
+}
+
+fn started_from(from: &StartedFrom) -> Phrase {
+    match from {
+        StartedFrom::Continued { continued_from_run } => {
+            format!("Continued from run {continued_from_run}").into()
+        }
+        StartedFrom::Fresh { fresh_reason } => format!("Started fresh: {fresh_reason}").into(),
     }
 }
 

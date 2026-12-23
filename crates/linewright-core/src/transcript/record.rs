@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Held, MaintenanceStatus, StartedBy};
+use super::{Held, MaintenanceStatus, StartedBy, StartedFrom};
 use crate::domain::Timestamp;
 
 /// A line of a session's output. A line that does not read as one is
@@ -16,6 +16,14 @@ use crate::domain::Timestamp;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Record {
+    /// The session started from `from`: written first, and again where
+    /// the session starts fresh after all.
+    #[serde(rename = "linewright-session-start")]
+    SessionStarted {
+        at: Timestamp,
+        #[serde(flatten)]
+        from: StartedFrom,
+    },
     /// A turn started, by what started it.
     #[serde(rename = "linewright-turn")]
     Turn {
@@ -171,7 +179,8 @@ impl Record {
             | Record::BackgroundEnded { at, .. }
             | Record::Event { at, .. }
             | Record::Other { at, .. } => *at,
-            Record::Turn { .. }
+            Record::SessionStarted { .. }
+            | Record::Turn { .. }
             | Record::TurnEnded { .. }
             | Record::CloneStarted { .. }
             | Record::CloneEnded { .. }
@@ -192,7 +201,8 @@ impl Record {
             | Record::Thought { thread, .. }
             | Record::Call { thread, .. }
             | Record::Other { thread, .. } => Some(thread),
-            Record::Turn { .. }
+            Record::SessionStarted { .. }
+            | Record::Turn { .. }
             | Record::TurnEnded { .. }
             | Record::CloneStarted { .. }
             | Record::CloneEnded { .. }

@@ -29,7 +29,7 @@ use linewright_core::transcript::said::{self, Accounted, Head, Said, Span, Writt
 use linewright_core::transcript::{
     self, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted, Layout,
     Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session, SessionRecord,
-    Thought, Upto, WaitPlace, WaitsShown, What, Working, whole_seconds,
+    StartedFrom, Thought, Upto, WaitPlace, WaitsShown, What, Working, whole_seconds,
 };
 
 use super::buttons::{ScreenButton, Verb};
@@ -99,6 +99,8 @@ struct SessionView {
     entries: Vec<EntryView>,
     /// The session's own entries, as against its sub-agents'.
     own: Vec<usize>,
+    /// Its entry of where it started from, once it has been added.
+    start: Option<usize>,
     /// Its clone's entry, once it has been added.
     clone: Option<usize>,
     /// Its maintenance command's entry, once it has been added.
@@ -121,6 +123,8 @@ struct EntryView {
 
 /// What of a session's transcript an entry shows.
 enum Of {
+    /// Where the session started from.
+    Start,
     Clone,
     Maintenance,
     /// The prompt or follow-up that started its `n`th turn.
@@ -138,7 +142,7 @@ impl Of {
         match self {
             Of::Clone => Some(Place::Clone),
             Of::Maintenance => Some(Place::Maintenance),
-            Of::Prompt(_) | Of::WorkedFor(_) | Of::Wait(_) => None,
+            Of::Start | Of::Prompt(_) | Of::WorkedFor(_) | Of::Wait(_) => None,
             Of::Entry(at) => Some(Place::Entry(at.clone())),
         }
     }
@@ -148,6 +152,7 @@ impl Of {
 /// now: what the agent's own views show, and never what it was told
 /// besides its prompts, events or blocks Linewright does not know.
 enum Kind<'a> {
+    Start(&'a StartedFrom),
     Clone(Course<&'a CloneEnded>),
     Maintenance(&'a Maintenance),
     /// A stage's prompt, `stage` `None` for one that no stage sent.
@@ -205,6 +210,7 @@ impl RunView {
                     ran: record.and_then(|record| record.ran.clone()),
                     entries: vec![],
                     own: vec![],
+                    start: None,
                     clone: None,
                     maintenance: None,
                     at: HashMap::new(),
@@ -335,6 +341,11 @@ impl SessionView {
                 self.add(Of::Prompt(turn), None, model)
             }
             Change::TurnEnded(turn) => self.add(Of::WorkedFor(turn), None, model),
+            Change::Started => {
+                self.start = Some(self.entries.len());
+                self.add(Of::Start, None, model)
+            }
+            Change::StartRestated(_) => self.again(self.start, model),
             Change::Added(Place::Clone) => {
                 self.clone = Some(self.entries.len());
                 self.add(Of::Clone, None, model)
@@ -440,6 +451,7 @@ impl SessionView {
                     self.again(Some(i), model).pop()
                 }
                 Kind::Tool(_)
+                | Kind::Start(_)
                 | Kind::Clone(_)
                 | Kind::Maintenance(_)
                 | Kind::Prompt { .. }
@@ -806,6 +818,14 @@ impl Drawn<'_> {
     /// view does, or with `verbose` as its verbose view does.
     fn kind(&self, i: usize) -> Option<Kind<'_>> {
         let kind = match &self.session.entries[i].of {
+            Of::Start => Kind::Start(
+                &self
+                    .model
+                    .start
+                    .as_ref()
+                    .expect("an added start is there")
+                    .from,
+            ),
             Of::Clone => Kind::Clone(
                 self.model
                     .clone
@@ -844,7 +864,7 @@ impl Drawn<'_> {
             Of::Wait(k) => Some(Lasted::Took {
                 seconds: self.model.waits[*k].seconds(),
             }),
-            of @ (Of::Clone | Of::Maintenance | Of::Prompt(_) | Of::Entry(_)) => {
+            of @ (Of::Start | Of::Clone | Of::Maintenance | Of::Prompt(_) | Of::Entry(_)) => {
                 of.place().and_then(|place| self.model.lasted(&place))
             }
         }
@@ -900,6 +920,10 @@ impl Drawn<'_> {
         let says = |written: Written| said_html(&written.said(said::Reader::Run));
         let (kind, body) = match self.kind(i)? {
             Kind::Tool(call) => ("tool", self.call_html(i, call)),
+            Kind::Start(from) => (
+                "session-start",
+                row(says(Written::SessionStart(from)), None),
+            ),
             Kind::Clone(course) => (
                 "clone",
                 row(says(Written::Clone(course)), clone_fold(course)),

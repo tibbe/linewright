@@ -11,8 +11,8 @@ use super::said::{self, Accounted, Head, Label, Reader, Said, Span, Written};
 use super::{
     CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed, Held,
     INTERRUPTED, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceStatus, Numbering, Place,
-    Prompt, RUNNING, ReadTo, START, Session, SessionClone, SessionRecord, Transcript, Turn, Upto,
-    Wait, WaitPlace, WaitsShown, What, whole_seconds,
+    Prompt, RUNNING, ReadTo, START, Session, SessionClone, SessionRecord, SessionStart,
+    StartedFrom, Transcript, Turn, Upto, Wait, WaitPlace, WaitsShown, What, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::runs::RunId;
@@ -162,6 +162,9 @@ pub(crate) enum EntryLine {
         other: Value,
     },
     Tool(ToolLine),
+    /// Where its session started from: the run whose session it continues,
+    /// or why it started fresh.
+    SessionStart(StartedFrom),
     Clone(CloneLine),
     Maintenance(SessionMaintenanceLine),
     /// A wait for the usage limit that has ended, and how long it lasted,
@@ -619,8 +622,10 @@ pub fn shows_session(transcript: &Transcript, n: usize) -> bool {
         .in_flight
         .as_ref()
         .is_some_and(|in_flight| in_flight.working == Some(n));
-    let nothing_read =
-        session.clone.is_none() && session.maintenance.is_none() && session.turns.is_empty();
+    let nothing_read = session.start.is_none()
+        && session.clone.is_none()
+        && session.maintenance.is_none()
+        && session.turns.is_empty();
     !(current && nothing_read)
 }
 
@@ -651,6 +656,9 @@ fn keyed_lines(
         let id = (i + 1).to_string();
         let mut stamper = Stamper::new(i + 1, session.started_at);
         lines.push((id.clone(), stamper.header()));
+        if let Some(start) = &session.start {
+            lines.push((format!("{id}/start"), stamper.start(start, start.at)));
+        }
         if let Some(clone) = &session.clone {
             lines.push((format!("{id}/clone"), stamper.clone_line(clone, clone.at)));
         }
@@ -808,6 +816,13 @@ impl Stamper {
             under,
         };
         Line::Entry(Box::new(Stamped { stamp, what }))
+    }
+
+    /// The line of where its session started from, `start`, as stated
+    /// `at`.
+    fn start(&mut self, start: &SessionStart, at: Timestamp) -> Line {
+        let what = EntryLine::SessionStart(start.from.clone());
+        self.line(Some(at), Under::Session, what)
     }
 
     /// The line of the making of `clone` at `at`.
@@ -1030,6 +1045,20 @@ fn changed_line(
             return Some(stamper.line(Some(turn.started_at), Under::Session, what));
         }
         Change::TurnEnded(turn) => return worked_for_line(session, turn, stamper),
+        Change::Started => {
+            let start = session
+                .start
+                .as_ref()
+                .expect("a started session has a start");
+            return Some(stamper.start(start, start.at));
+        }
+        Change::StartRestated(at) => {
+            let start = session
+                .start
+                .as_ref()
+                .expect("a started session has a start");
+            return Some(stamper.start(start, at));
+        }
         Change::Added(place) => (place, None),
         Change::Ended(place, ended_at) => (place, Some(ended_at)),
         Change::WaitBegan(_)
@@ -1167,6 +1196,7 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
                 .flat_map(|(label, text)| indented(label.text(), &text))
                 .collect(),
         ),
+        EntryLine::SessionStart(from) => (says(Written::SessionStart(from)), vec![]),
         EntryLine::Clone(CloneLine { course }) => (
             says(Written::Clone(course.as_ref())),
             course
@@ -1294,6 +1324,7 @@ pub fn json_line(line: &Line) -> Option<String> {
             | EntryLine::Event { .. }
             | EntryLine::Other { .. }
             | EntryLine::Tool(_)
+            | EntryLine::SessionStart(_)
             | EntryLine::Clone(_)
             | EntryLine::Maintenance(_) => serde_json::to_string(line),
         },
