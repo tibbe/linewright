@@ -20,12 +20,16 @@ use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
 use linewright_core::store::TOKEN_VARIABLES;
 use linewright_core::transcript::{self, Record, StartedBy, Translator as _};
 use linewright_core::work_settings::{Effort, ModelName};
+
+use crate::acp::{Acp, AcpError};
+use crate::fork::{Unforkable, fork_point};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub mod acp;
 mod effort;
+pub mod fork;
 mod translator;
 
 pub use translator::Translator;
@@ -157,9 +161,6 @@ fn settings(authentication: Authentication) -> String {
 enum Session<'a> {
     /// A new conversation, started by the session's brief.
     Start,
-    /// A new conversation that goes on from a copy of a session, started by
-    /// a follow-up.
-    Copy,
     /// The conversation of the ID, which the CLI keeps.
     Resume(&'a str),
 }
@@ -168,7 +169,7 @@ impl<'a> Session<'a> {
     fn started_by(self) -> StartedBy {
         match self {
             Session::Start => StartedBy::Brief,
-            Session::Copy | Session::Resume(_) => StartedBy::FollowUp,
+            Session::Resume(_) => StartedBy::FollowUp,
         }
     }
 
@@ -176,49 +177,44 @@ impl<'a> Session<'a> {
     /// <https://antigravity.google/docs/cli/headless#continue-a-conversation>.
     fn args(self) -> Vec<&'a str> {
         match self {
-            Session::Start | Session::Copy => vec![],
+            Session::Start => vec![],
             Session::Resume(id) => vec!["--conversation", id],
         }
     }
 }
 
-/// A turn of a session, as the session's record keeps it in
-/// [`KEPT_TURNS`]: a copy of a session is made from these.
+/// A turn of a session whose conversation is known, as the session's record
+/// keeps it in [`TURN_LINES`]: a copy of a session forks from these. It
+/// reads from a line holding other fields too, such as a prompt and a
+/// response.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct KeptTurn {
+struct TurnLine {
     conversation_id: String,
-    prompt: String,
-    response: String,
 }
 
-/// The file, in a session's record, of its turns, one [`KeptTurn`] to a
-/// line. Antigravity CLI keeps a conversation as a database of its own and
-/// cannot fork one headless
-/// (<https://antigravity.google/docs/fork#antigravity-cli>), so a copy of a
-/// session goes on in a new conversation told these.
-const KEPT_TURNS: &str = "transcript.jsonl";
-
-/// The prompt that starts a copy of the session that took `turns`, sent
-/// `prompt`.
-fn replayed(turns: &[KeptTurn], prompt: &str) -> String {
-    let mut text = String::from(
-        "This conversation continues an earlier one. Its turns follow, each with \
-         the prompt it was sent and the response it gave.\n",
-    );
-    for (n, turn) in turns.iter().enumerate() {
-        let n = n + 1;
-        text.push_str(&format!(
-            "\n## Turn {n}: prompt\n\n{}\n\n## Turn {n}: response\n\n{}\n",
-            turn.prompt.trim_end(),
-            turn.response.trim_end()
-        ));
+impl TurnLine {
+    /// The line, ended, that the record keeps.
+    fn line(&self) -> String {
+        let line = serde_json::to_string(self).expect("a turn's line serializes");
+        format!("{line}\n")
     }
-    text.push_str(&format!("\n## The next prompt\n\n{prompt}"));
-    text
 }
+
+/// Why a copy of a session could not be forked.
+#[derive(Debug, thiserror::Error)]
+enum ForkError {
+    #[error(transparent)]
+    Acp(#[from] AcpError),
+    #[error(transparent)]
+    Unforkable(#[from] Unforkable),
+}
+
+/// The file, in a session's record, of its turns, one [`TurnLine`] to a
+/// line.
+const TURN_LINES: &str = "transcript.jsonl";
 
 /// The turns the record copy `from` keeps.
-fn kept_turns(from: &str) -> Vec<KeptTurn> {
+fn turn_lines(from: &str) -> Vec<TurnLine> {
     from.lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
@@ -552,6 +548,16 @@ struct Streamed {
 }
 
 impl Streamed {
+    /// The conversation the turn is of, as its `init` or else its `result`
+    /// names it, once one has.
+    fn conversation(&self) -> Option<String> {
+        self.conversation.clone().or_else(|| {
+            self.result
+                .as_ref()
+                .and_then(|result| result.conversation_id.clone())
+        })
+    }
+
     /// Takes in `event`, telling `report` the model the session runs on,
     /// and giving the message it ended, if any.
     fn follow(&mut self, event: &Value, report: &dyn Fn(Reported)) -> Option<String> {
@@ -593,38 +599,20 @@ impl Streamed {
 
 impl Antigravity {
     /// A turn of `session`, sent `prompt`, with all it keeps and answers
-    /// redacted, keeping `recorded` as its prompt among the session's turns.
-    /// Its start and its end, with its spend, are reported as they come.
+    /// redacted, keeping a line among the session's turns once its
+    /// conversation is known. Its start and its end, with its spend, are
+    /// reported as they come.
     async fn turn(
         &self,
         spec: &SessionSpec,
         session: Session<'_>,
         prompt: &str,
-        recorded: &str,
     ) -> Result<Turn, SessionError> {
         spec.report.report(Reported::TurnStarted);
         let (turn, spend) = self.unredacted_turn(spec, session, prompt).await;
         spec.report.report(Reported::TurnEnded(spend));
-        let turn = turn
-            .map(|turn| turn.redacted(&self.0.redaction))
-            .map_err(|error| error.redacted(&self.0.redaction));
-        let kept = match &turn {
-            Ok(turn) => Some((turn.session.clone(), turn.message.clone())),
-            Err(SessionError::UsageLimit {
-                session: refused, ..
-            }) => Some((refused.clone(), String::new())),
-            Err(_) => None,
-        };
-        if let Some((conversation_id, response)) = kept {
-            let line = serde_json::to_string(&KeptTurn {
-                conversation_id,
-                prompt: self.0.redaction.apply(recorded),
-                response,
-            })
-            .expect("a kept turn serializes");
-            append(&spec.record.join(KEPT_TURNS), &format!("{line}\n")).await;
-        }
-        turn
+        turn.map(|turn| turn.redacted(&self.0.redaction))
+            .map_err(|error| error.redacted(&self.0.redaction))
     }
 
     async fn unredacted_turn(
@@ -633,9 +621,7 @@ impl Antigravity {
         session: Session<'_>,
         prompt: &str,
     ) -> (Result<Turn, SessionError>, TurnSpend) {
-        let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
-        let authentication = Authentication::of(&environment);
-        let mut command = child::contained(&self.0.container, &self.0.program);
+        let (mut command, authentication) = self.command(spec);
         command
             .args([
                 "--output-format",
@@ -653,9 +639,6 @@ impl Antigravity {
                     .flat_map(|effort| ["--effort", effort.name()]),
             )
             .args(session.args())
-            .current_dir(&spec.dir)
-            .env_clear()
-            .envs(environment.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -679,6 +662,7 @@ impl Antigravity {
             drop(stdin);
         };
         let output_path = spec.record.join(transcript::OUTPUT);
+        let turn_lines_path = spec.record.join(TURN_LINES);
         let report = |reported| spec.report.report(reported);
         let read_stdout = async {
             let mut output = tokio::fs::OpenOptions::new()
@@ -693,13 +677,21 @@ impl Antigravity {
             }
             let mut lines = BufReader::new(stdout).lines();
             let mut translator = Translator::default();
+            let mut lined = false;
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = self.0.redaction.apply(&line);
                 if let Ok(event) = serde_json::from_str::<Value>(&line) {
-                    let said = streamed
-                        .lock()
-                        .expect("the stream's lock is not poisoned")
-                        .follow(&event, &report);
+                    let (said, conversation) = {
+                        let mut streamed =
+                            streamed.lock().expect("the stream's lock is not poisoned");
+                        let said = streamed.follow(&event, &report);
+                        (said, streamed.conversation())
+                    };
+                    if let Some(conversation_id) = conversation.filter(|_| !lined) {
+                        lined = true;
+                        let kept = TurnLine { conversation_id }.line();
+                        append(&turn_lines_path, &kept).await;
+                    }
                     if let Some(said) = said {
                         log.lock()
                             .expect("the log's lock is not poisoned")
@@ -763,6 +755,56 @@ impl Antigravity {
         };
         (classify(end, self.0.clock.now(), log.tail()), spend)
     }
+
+    /// Forks the conversation of `last`, the last of a copy's `kept` turns,
+    /// after the turn the copy ends at, giving the fork's conversation.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::CannotContinue`] with `agy`'s error, or why the
+    /// conversation cannot be forked there, and [`SessionError::TimedOut`]
+    /// when the session's deadline comes first.
+    async fn fork(
+        &self,
+        spec: &SessionSpec,
+        last: &TurnLine,
+        kept: usize,
+    ) -> Result<String, SessionError> {
+        let (command, sign_in) = self.command(spec);
+        let forking = async {
+            let mut acp = Acp::open(command, sign_in).await?;
+            let forked = async {
+                let replayed = acp.turns(&last.conversation_id, &spec.dir).await?;
+                let point = fork_point(kept, &replayed, acp.version())?;
+                Ok(acp.fork(&last.conversation_id, &spec.dir, point).await?)
+            }
+            .await;
+            acp.close().await;
+            forked
+        };
+        tokio::select! {
+            biased;
+            forked = forking => forked.map_err(|error: ForkError| {
+                SessionError::CannotContinue(self.0.redaction.apply(&error.to_string()))
+            }),
+            () = spec.waits.deadline().reached() => Err(SessionError::TimedOut {
+                log_tail: String::new(),
+            }),
+        }
+    }
+
+    /// `agy`'s command in the session's directory and environment, and how
+    /// that environment signs it in.
+    fn command(&self, spec: &SessionSpec) -> (child::ContainedCommand, Authentication) {
+        let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
+        let authentication = Authentication::of(&environment);
+        let mut command = child::contained(&self.0.container, &self.0.program);
+        command
+            .current_dir(&spec.dir)
+            .env_clear()
+            .envs(environment.iter().map(|(name, value)| (name, value)));
+        (command, authentication)
+    }
 }
 
 /// Appends `text` to the file `path`, making it where it is missing.
@@ -812,8 +854,7 @@ impl Harness for Antigravity {
     }
 
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {
-        self.turn(spec, Session::Start, &spec.prompt, &spec.prompt)
-            .await
+        self.turn(spec, Session::Start, &spec.prompt).await
     }
 
     async fn resume(
@@ -824,7 +865,7 @@ impl Harness for Antigravity {
     ) -> Result<Turn, SessionError> {
         let copy = match from {
             SessionRef::Id(id) => {
-                return self.turn(spec, Session::Resume(id), prompt, prompt).await;
+                return self.turn(spec, Session::Resume(id), prompt).await;
             }
             SessionRef::Record(copy) => copy,
         };
@@ -834,15 +875,16 @@ impl Harness for Antigravity {
                 copy.display()
             ))
         })?;
-        let turns = kept_turns(&earlier);
-        if turns.is_empty() {
+        let lines = turn_lines(&earlier);
+        let Some(last) = lines.last() else {
             return Err(SessionError::CannotContinue(format!(
                 "the copy of the session {} holds no turn of an Antigravity session",
                 copy.display()
             )));
-        }
-        append(&spec.record.join(KEPT_TURNS), &earlier).await;
-        self.turn(spec, Session::Copy, &replayed(&turns, prompt), prompt)
-            .await
+        };
+        let fork = self.fork(spec, last, lines.len()).await?;
+        let copied: String = lines.iter().map(TurnLine::line).collect();
+        append(&spec.record.join(TURN_LINES), &copied).await;
+        self.turn(spec, Session::Resume(&fork), prompt).await
     }
 }
