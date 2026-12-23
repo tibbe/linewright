@@ -11,8 +11,8 @@ use tokio::sync::Mutex;
 use super::{ATTACHMENTS, WRITES, attachment_link};
 use crate::checks::{CheckAnswers, JobId};
 use crate::domain::{
-    ChecksRead, CloseAs, Login, MergeMethod, MergedPull, Number, Pull, Timestamp, UpdateMethod,
-    Windows, label,
+    ChecksRead, CloseAs, CommentId, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
+    UpdateMethod, Windows, label,
 };
 use crate::git::CommitId;
 use crate::store::changes::{Changes, CommitCi, Compared, Cursor, ItemRead, Watched};
@@ -441,7 +441,7 @@ impl Store for Journal {
         .await
     }
 
-    async fn comment(&self, number: Number, body: &str) -> Result<()> {
+    async fn comment(&self, number: Number, body: &str) -> Result<CommentId> {
         self.kept(
             Entry::with_markdown("comment", json!({"number": number}), body),
             self.inner.comment(number, body),
@@ -711,6 +711,10 @@ impl Store for Journal {
 
     async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>> {
         self.inner.linewright_comments(number, since).await
+    }
+
+    async fn latest_linewright_comment(&self, number: Number) -> Result<Option<CommentId>> {
+        self.inner.latest_linewright_comment(number).await
     }
 
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {

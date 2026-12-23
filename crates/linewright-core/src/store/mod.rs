@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::checks::{CheckAnswers, CheckResource, CommitChecks, JobId};
 use crate::domain::{
-    ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod, MergeMethods,
-    MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
+    ChecksRead, CloseAs, CommentId, Issue, IssueClosing, Item, Login, Marking, MergeMethod,
+    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -892,7 +892,10 @@ pub trait Store: Send + Sync {
     async fn assign_people(&self, issue: Number, people: &[Login]) -> Result<Vec<Login>>;
     /// Unassigns `people` from the issue, as Linewright.
     async fn unassign_people(&self, issue: Number, people: &[Login]) -> Result<()>;
-    async fn comment(&self, number: Number, body: &str) -> Result<()>;
+    /// Posts `body` as a comment on the issue or pull request, as
+    /// Linewright, and returns the posted comment's ID: that of the comment
+    /// already posted, where a retry finds it so.
+    async fn comment(&self, number: Number, body: &str) -> Result<CommentId>;
     /// Puts `body` in place of the text of the comment whose ID is `id`, as
     /// a session is given it.
     async fn edit_comment(&self, id: &str, body: &str) -> Result<()>;
@@ -994,6 +997,10 @@ pub trait Store: Send + Sync {
     /// The bodies of the comments that Linewright posted on the issue or pull
     /// request #`number` at or after `since`, oldest first.
     async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>>;
+    /// The ID of Linewright's latest comment on the issue or pull request
+    /// #`number`, among its latest hundred comments: `None` where it has
+    /// none of them.
+    async fn latest_linewright_comment(&self, number: Number) -> Result<Option<CommentId>>;
     /// The issues titled `title` that Linewright opened at or after `since`,
     /// oldest first.
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>>;

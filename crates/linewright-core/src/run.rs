@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use crate::attachments;
 use crate::checks::CommitChecks;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend, TurnDollars};
-use crate::domain::{Item, Number, Timestamp, label};
+use crate::domain::{CommentId, Item, Number, Timestamp, label};
 use crate::engine::{
     self, Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState,
     advance,
@@ -2030,11 +2030,20 @@ pub(crate) async fn fail(
 }
 
 /// Posts `comment` on `item` and adds `ready-for-human` to it, logging
-/// what fails.
-pub(crate) async fn hand_to_person(store: &dyn Store, item: Number, comment: &str) {
-    if let Err(error) = store.comment(item, comment).await {
-        warn!(item = %item, error = format!("{error:#}"), "commenting on an item for a person");
-    }
+/// what fails, and returns the posted comment's ID: `None` where posting it
+/// failed.
+pub(crate) async fn hand_to_person(
+    store: &dyn Store,
+    item: Number,
+    comment: &str,
+) -> Option<CommentId> {
+    let posted = store
+        .comment(item, comment)
+        .await
+        .inspect_err(|error| {
+            warn!(item = %item, error = format!("{error:#}"), "commenting on an item for a person");
+        })
+        .ok();
     let add = Write::AddLabel {
         on: item,
         label: Label {
@@ -2045,6 +2054,7 @@ pub(crate) async fn hand_to_person(store: &dyn Store, item: Number, comment: &st
     if let Err(error) = operations::execute(store, &add, &RunFacts::default(), Doubt::Fresh).await {
         warn!(item = %item, error = %error, "labeling an item for a person");
     }
+    posted
 }
 
 /// Unassigns Linewright from each item of `let_go`, as the run `run` ends.
@@ -2492,6 +2502,50 @@ fn settings_of<'a>(can: &'a Can, asked: &Asked, index: usize) -> Result<&'a outp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::changes::ItemRead;
+    use crate::testing::{FakeClock, LINEWRIGHT, Repository, local_store};
+
+    #[test_log::test(tokio::test)]
+    async fn an_item_handed_to_a_person_is_labeled_and_gives_the_id_of_its_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = local_store(
+            dir.path(),
+            &Repository::default(),
+            Arc::new(FakeClock::new()),
+        )
+        .await;
+        let issue = store.open_issue(LINEWRIGHT, "An issue", "", &[]);
+
+        let posted = hand_to_person(&store, issue, "Over to you.").await;
+
+        let Some(ItemRead::Issue(read)) = store.item(issue).await.unwrap() else {
+            panic!("{issue} is not an issue");
+        };
+        let ids: Vec<CommentId> = read
+            .json
+            .comments
+            .iter()
+            .map(|comment| CommentId(comment.id.clone()))
+            .collect();
+        assert_eq!(ids, Vec::from_iter(posted));
+        let labels: Vec<&str> = read.json.labels.iter().map(String::as_str).collect();
+        assert_eq!(labels, vec![label::READY_FOR_HUMAN]);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_item_whose_comment_fails_to_post_gives_no_comment_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = local_store(
+            dir.path(),
+            &Repository::default(),
+            Arc::new(FakeClock::new()),
+        )
+        .await;
+
+        let posted = hand_to_person(&store, Number(404), "Over to you.").await;
+
+        assert_eq!(posted, None);
+    }
 
     #[test_log::test]
     fn a_failed_runs_comment_gives_the_reason_and_fences_the_maintenance_output_whatever_it_holds()

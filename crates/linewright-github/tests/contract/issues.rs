@@ -14,8 +14,8 @@
 
 use anyhow::{Result, anyhow, bail, ensure};
 use linewright_core::domain::{
-    Assignment, CloseAs, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked,
-    Login, Number, SubIssue, SubIssueState,
+    Assignment, CloseAs, ClosedKind, CommentId, Issue, IssueCloseReason, IssueClosing, IssueEvent,
+    Linked, Login, Number, SubIssue, SubIssueState,
 };
 use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::changes::ItemRead;
@@ -36,6 +36,9 @@ contracts![
     removing_a_label_the_issue_lacks_changes_nothing,
     a_comment_reads_back_as_linewrights,
     a_comment_edited_by_its_id_reads_back_with_its_new_body,
+    a_posted_comment_is_given_by_the_id_its_item_reads_back_with,
+    an_issue_without_comments_has_no_latest_linewright_comment,
+    linewrights_latest_comment_is_the_one_it_posted_last,
     an_issue_field_that_the_repository_lacks_is_refused,
     a_repository_of_a_person_has_no_issue_fields,
     an_update_changes_what_it_gives_and_reads_back,
@@ -298,6 +301,64 @@ async fn a_comment_edited_by_its_id_reads_back_with_its_new_body(sandbox: Sandbo
             let issue = held(&sandbox, number).await?;
             let bodies: Vec<&str> = issue.comments.iter().map(|c| c.body.as_str()).collect();
             equal("the comments", &bodies, &vec!["Edited."])
+        })
+        .await
+}
+
+/// The IDs of the comments of the issue #`number`, as its JSON gives them.
+async fn comment_ids(sandbox: &Sandbox, number: Number) -> Result<Vec<CommentId>> {
+    match sandbox.store().item(number).await? {
+        Some(ItemRead::Issue(issue)) => Ok(issue
+            .json
+            .comments
+            .iter()
+            .map(|comment| CommentId(comment.id.clone()))
+            .collect()),
+        other => bail!("read {other:?}"),
+    }
+}
+
+async fn a_posted_comment_is_given_by_the_id_its_item_reads_back_with(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "a comment's ID").await?;
+
+    let id = sandbox
+        .store()
+        .comment(number, "A contract's comment.")
+        .await?;
+
+    sandbox
+        .eventually(async || {
+            equal(
+                "the comments",
+                &comment_ids(&sandbox, number).await?,
+                &vec![id.clone()],
+            )
+        })
+        .await
+}
+
+async fn an_issue_without_comments_has_no_latest_linewright_comment(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "no latest comment").await?;
+
+    let latest = sandbox.store().latest_linewright_comment(number).await?;
+
+    equal("the latest comment", &latest, &None)
+}
+
+async fn linewrights_latest_comment_is_the_one_it_posted_last(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "the latest comment").await?;
+    sandbox.store().comment(number, "The first.").await?;
+    sandbox.tick().await;
+    let last = sandbox.store().comment(number, "The second.").await?;
+
+    sandbox
+        .eventually(async || {
+            let latest = sandbox.store().latest_linewright_comment(number).await?;
+            equal("the latest comment", &latest, &Some(last.clone()))
         })
         .await
 }
