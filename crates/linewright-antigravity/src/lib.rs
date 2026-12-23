@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+pub mod acp;
 mod effort;
 mod translator;
 
@@ -98,7 +99,7 @@ fn set_for_session<'a>(
 /// How a session signs in, the first that its environment makes available:
 /// <https://antigravity.google/docs/install#antigravity-cli>.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Authentication {
+pub enum Authentication {
     /// Google Cloud's Application Default Credentials, `AGY_ADC_AUTH` being
     /// set.
     ApplicationDefault,
