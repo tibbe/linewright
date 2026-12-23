@@ -41,9 +41,9 @@ use crate::runs::{
     SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
-    self, Cancellation, CannotContinue, Earlier, Ended, Failure, LogTail, RecordsSessions,
-    SessionCtx, SessionOrigin, Sessions, Staleness, Workspace, infra, lock_set_whole,
-    retries_infrastructure_failure,
+    self, AfterRefusal, Cancellation, CannotContinue, Earlier, Ended, Failure, LogTail,
+    RecordsSessions, SessionCtx, SessionOrigin, Sessions, Staleness, Workspace, infra,
+    lock_set_whole, retries_infrastructure_failure,
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
 use crate::store::changes::{ItemRead, StorePull};
@@ -890,7 +890,11 @@ impl Run<'_> {
             }
             let failed_to_start = records.earlier.is_none()
                 && (!records.opened()
-                    || (!records.turned() && matches!(went, Err(Failure::Infrastructure(_)))));
+                    || (!records.turned()
+                        && matches!(
+                            went,
+                            Err(Failure::Infrastructure(_)) | Ok(Conversed::Failed(_))
+                        )));
             let stopped_new = records.earlier.is_none() && matches!(went, Err(Failure::Cancelled));
             if let Some(kept) = records.kept() {
                 let next = if failed_to_start || stopped_new {
@@ -1078,11 +1082,16 @@ impl Run<'_> {
             let turn = match took {
                 Ok(turn) => turn,
                 Err(failure) => {
-                    let fresh = CannotContinue::of(&failure)
+                    let refused = CannotContinue::of(&failure)
                         .filter(|_| earlier.is_none())
                         .and_then(|error| origin.refused(error));
-                    let Some(fresh) = fresh else {
-                        break Err(failure);
+                    let fresh = match refused {
+                        None => break Err(failure),
+                        Some(AfterRefusal::Fail(reason)) => {
+                            info!(run = %self.id(), %reason, "the session cannot go on");
+                            break Ok(Conversed::Failed(reason));
+                        }
+                        Some(AfterRefusal::Fresh(reason)) => SessionOrigin::Fresh(Some(reason)),
                     };
                     info!(run = %self.id(), origin = ?fresh, "the session starts fresh");
                     origin = fresh;
@@ -2245,17 +2254,32 @@ pub(crate) fn next_session_at(
     configuration: Option<&Partial>,
     stage: Option<&StageName>,
 ) -> engine::Next {
-    let resolved = stage
+    let harness = stage
         .and_then(|stage| agent(files, stage))
-        .and_then(|stage| files.pipeline().workers().get(stage.worker()))
-        .and_then(|worker| {
-            work.for_worker(worker, files.settings(), operator_env, configuration)
-                .ok()
-        });
-    match resolved {
-        Some(resolved) => engine::Next::Session(resolved.model.value.harness()),
+        .and_then(|stage| worker_harness(work, files, operator_env, configuration, stage.worker()));
+    match harness {
+        Some(harness) => engine::Next::Session(harness),
         None => engine::Next::NoSession,
     }
+}
+
+/// The harness that the sessions of `worker` in a run of `files` run on,
+/// its sessions given the operator's `operator_env` and resolved by `work`
+/// under the trial's `configuration` where one is given: that of the model
+/// the worker resolves to. `None` for a worker that the pipeline lacks, or
+/// whose settings do not resolve, so that its sessions fail as they start.
+pub(crate) fn worker_harness(
+    work: &SessionWork,
+    files: &Files,
+    operator_env: &OperatorEnv,
+    configuration: Option<&Partial>,
+    worker: &WorkerName,
+) -> Option<HarnessKind> {
+    let settings = files.pipeline().workers().get(worker)?;
+    let resolved = work
+        .for_worker(settings, files.settings(), operator_env, configuration)
+        .ok()?;
+    Some(resolved.model.value.harness())
 }
 
 /// The agent stage `name` of the pipeline of `files`, at any depth.

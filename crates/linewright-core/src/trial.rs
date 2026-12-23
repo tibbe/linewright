@@ -28,8 +28,8 @@ use crate::engine::{self, After, At, Next, Position, Root, RunState};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
-use crate::harness::{GhReach, Harnesses};
-use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger};
+use crate::harness::{GhReach, HarnessKind, Harnesses};
+use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger, WorkerName};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, EarlierSessions, Shell, Stop, Stopping, Trialled};
 use crate::runs::files::RunFiles;
@@ -609,6 +609,16 @@ pub enum Refused {
     /// no entry of the trial's pipeline's `on`.
     #[error("its event, `{0}`, fits no entry of the pipeline's `on`")]
     NoEntry(&'static str),
+    /// The task holds a recorded session of `worker`, which ran on
+    /// `recorded`, and the trial runs `worker`'s sessions on `trial`.
+    #[error(
+        "its session of `{worker}` ran on {recorded}, and the trial runs `{worker}` on {trial}"
+    )]
+    OtherHarness {
+        worker: WorkerName,
+        recorded: HarnessKind,
+        trial: HarnessKind,
+    },
     /// Linewright cannot use the trial's pipeline, for these problems.
     #[error("Linewright cannot use the trial's pipeline: {}", problems_text(.0))]
     Pipeline(Vec<Problem>),
@@ -694,6 +704,7 @@ async fn run_unfinished(
         crate::pipeline::check(&read, Some(&config.operator_env)).map_err(Refused::Pipeline)?,
     );
     let start = starting(task, files.pipeline())?;
+    refuse_other_harnesses(task, &files, &config, configuration)?;
     out.runs_on(files.pipeline(), task.target());
     let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
     in_own_dir(&work_dir, winding_up, "trial", async |own| {
@@ -729,6 +740,9 @@ pub fn first_session(
     let Ok(starting) = starting(task, files.pipeline()) else {
         return Next::NoSession;
     };
+    if refuse_other_harnesses(task, &files, config, configuration).is_err() {
+        return Next::NoSession;
+    }
     let stage = match starting.start.position() {
         Some(position) => Some(position.stage.clone()),
         None => engine::entry_stage(files.pipeline(), starting.entry),
@@ -740,6 +754,61 @@ pub fn first_session(
         configuration.map(Configuration::settings),
         stage.as_ref(),
     )
+}
+
+/// Refuses `task` where it holds a recorded session of a worker whose
+/// sessions in a trial of `files`, resolved by `config` under
+/// `configuration` where one is given, run on another harness than that
+/// session ran on, as [`other_harness`] decides. A worker with no stage in
+/// the task's target has no sessions in the trial.
+fn refuse_other_harnesses(
+    task: &Task,
+    files: &Files,
+    config: &FactoryConfig,
+    configuration: Option<&Configuration>,
+) -> Result<(), Refused> {
+    let of_target = match task.target() {
+        Target::Pipeline => None,
+        Target::Stage(stage) => Some(files.pipeline().workers_in(stage)),
+    };
+    let trial = |worker: &WorkerName| {
+        if of_target
+            .as_ref()
+            .is_some_and(|workers| !workers.contains(&worker))
+        {
+            return None;
+        }
+        run::worker_harness(
+            &config.work,
+            files,
+            &config.operator_env,
+            configuration.map(Configuration::settings),
+            worker,
+        )
+    };
+    match other_harness(task.sessions(), trial) {
+        Some(refused) => Err(refused),
+        None => Ok(()),
+    }
+}
+
+/// The refusal of a task holding `sessions`, each by its worker, in the
+/// order of the workers' names, with the harness it ran on, where a trial
+/// runs a worker's sessions on another harness, as `trial` gives a
+/// worker's: naming the first such worker. A worker whose sessions the
+/// trial runs on no harness has none to run on another.
+fn other_harness(
+    sessions: &[(WorkerName, HarnessKind, PathBuf)],
+    trial: impl Fn(&WorkerName) -> Option<HarnessKind>,
+) -> Option<Refused> {
+    sessions.iter().find_map(|(worker, recorded, _)| {
+        let trial = trial(worker)?;
+        (trial != *recorded).then(|| Refused::OtherHarness {
+            worker: worker.clone(),
+            recorded: *recorded,
+            trial,
+        })
+    })
 }
 
 /// The outcome of a run that ended as `ending`.
@@ -997,12 +1066,14 @@ async fn run_in(
         .context("opening the record of the trial's run")?;
     let runs = Runs::new(database);
     let mut earlier = BTreeMap::new();
-    for (worker, transcript) in task.sessions() {
+    for (worker, _, transcript) in task.sessions() {
         let copy = own.path.join(format!("session-{worker}.jsonl"));
         std::fs::copy(transcript, &copy)
             .with_context(|| format!("copying the task's session of {worker}"))?;
         let recorded = Earlier {
-            from: EarlierFrom::Task,
+            from: EarlierFrom::Task {
+                worker: worker.clone(),
+            },
             record: copy,
         };
         earlier.insert(worker.clone(), recorded);
@@ -1498,5 +1569,57 @@ stages:
         let spent = cost_by_stage(&through_build(), &pipeline, &Target::Stage(stage("write")));
 
         assert_eq!(costs(&spent), []);
+    }
+
+    fn worker(name: &str) -> WorkerName {
+        WorkerName::new(name).unwrap()
+    }
+
+    fn held(name: &str, harness: HarnessKind) -> (WorkerName, HarnessKind, PathBuf) {
+        (
+            worker(name),
+            harness,
+            PathBuf::from(format!("sessions/{name}/transcript.jsonl")),
+        )
+    }
+
+    #[test_log::test]
+    fn a_task_is_refused_naming_the_first_worker_by_name_that_the_trial_runs_on_another_harness() {
+        let sessions = [
+            held("builder", HarnessKind::Claude),
+            held("designer", HarnessKind::Claude),
+            held("reviewer", HarnessKind::Claude),
+            held("tester", HarnessKind::Antigravity),
+        ];
+        let trial = |of: &WorkerName| match of.as_str() {
+            "builder" => None,
+            "tester" => Some(HarnessKind::Claude),
+            _ => Some(HarnessKind::Antigravity),
+        };
+
+        let refused = other_harness(&sessions, trial);
+
+        assert_eq!(
+            refused.map(|refused| refused.to_string()),
+            Some(
+                "its session of `designer` ran on claude, and the trial runs `designer` on \
+                 antigravity"
+                    .to_owned()
+            ),
+        );
+    }
+
+    #[test_log::test]
+    fn a_task_whose_sessions_the_trial_runs_on_their_harnesses_or_on_none_is_not_refused() {
+        let sessions = [
+            held("builder", HarnessKind::Antigravity),
+            held("reviewer", HarnessKind::Claude),
+        ];
+        let trial = |of: &WorkerName| (of.as_str() == "reviewer").then_some(HarnessKind::Claude);
+
+        assert_eq!(
+            other_harness(&sessions, trial).map(|refused| refused.to_string()),
+            None
+        );
     }
 }

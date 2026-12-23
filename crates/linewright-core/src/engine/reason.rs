@@ -4,7 +4,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 
 use crate::outputs::{OutputError, OutputName};
-use crate::pipeline::StageName;
+use crate::pipeline::{StageName, WorkerName};
 use crate::runs::UnexpectedEnd;
 use crate::store::RequestFailed;
 use crate::store::json::NonEmpty;
@@ -25,6 +25,9 @@ pub enum FailReason {
     /// A read of GitHub that the run needed failed, after the client's
     /// retry where GitHub failed it, with what GitHub gave.
     GitHub { error: String },
+    /// The harness could not continue the recorded session of `worker`
+    /// that a trial's task holds, saying `error`.
+    RecordedSession { worker: WorkerName, error: String },
 }
 
 impl From<&RequestFailed> for FailReason {
@@ -64,6 +67,12 @@ impl fmt::Display for FailReason {
             }
             FailReason::GitHub { error } => {
                 write!(f, "the request to GitHub failed: {error}")
+            }
+            FailReason::RecordedSession { worker, error } => {
+                write!(
+                    f,
+                    "the recorded session of `{worker}` could not be continued: {error}"
+                )
             }
         }
     }

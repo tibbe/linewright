@@ -260,7 +260,7 @@ async fn a_capture_of_a_group_keeps_where_the_run_entered_it_and_the_sessions_of
         opened
             .sessions()
             .iter()
-            .map(|(worker, _)| worker.to_string())
+            .map(|(worker, _, _)| worker.to_string())
             .collect::<Vec<_>>(),
         ["builder"]
     );
