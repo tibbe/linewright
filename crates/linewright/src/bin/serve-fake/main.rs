@@ -28,16 +28,18 @@
 //! in force that keeps a run from going on, such as the environment's of
 //! `SERVE_FAKE_TWO_NOTICES`. With `SERVE_FAKE_ANTIGRAVITY` set, the seed's
 //! splitter runs its sessions on Antigravity, through `fake-agy` playing the
-//! seed's scenario for it. With `SERVE_FAKE_DAILY_COST` set, `max-daily-cost`
-//! is 20 and the seed's runs' turns cost more than that today, so that the
-//! daily cost limit holds runs about to start, such as `SERVE_FAKE_WAITS`'s
-//! ticket's.
+//! seed's scenario for it. With `SERVE_FAKE_CODEX` set, it runs them on
+//! Codex instead, through `fake-codex` playing the seed's scenario for it.
+//! With `SERVE_FAKE_DAILY_COST` set, `max-daily-cost` is 20 and the seed's
+//! runs' turns cost more than that today, so that the daily cost limit holds
+//! runs about to start, such as `SERVE_FAKE_WAITS`'s ticket's.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
 //!
-//! It runs `lw`, `fake-claude` and `fake-agy` from beside itself, as
-//! `cargo build --package linewright --features fake-claude` leaves them.
+//! It runs `lw`, `fake-claude`, `fake-agy` and `fake-codex` from beside
+//! itself, as `cargo build --package linewright --features fake-claude`
+//! leaves them.
 
 mod seed;
 mod tls;
@@ -50,6 +52,7 @@ use anyhow::{Context, Result};
 use linewright::COMMIT;
 use linewright_antigravity::Antigravity;
 use linewright_claude::{ClaudeCode, PROGRAM};
+use linewright_codex::Codex;
 use linewright_core::clock::{Clock, RunningFrom, SystemClock};
 use linewright_core::harness::{Harness, HarnessKind, Harnesses, Program, Programs};
 use linewright_core::variable_names::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
@@ -88,6 +91,7 @@ async fn serve() -> Result<()> {
         Arc::new(RunningFrom::new(Arc::new(SystemClock), seed::started_at()));
     let agent: &'static str = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?.leak();
     let agy: &'static str = fake_agy(dir, &beside.join("fake-agy"))?.leak();
+    let codex: &'static str = fake_codex(dir, &beside.join("fake-codex"), clock.as_ref())?.leak();
     let front = tls::Front::bind().await?;
     let url = front.url()?;
     let google = FakeGoogle::serve(seed::google_accounts(), clock.clone()).await?;
@@ -141,6 +145,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(ANTIGRAVITY).is_some() {
         seed::split_on_antigravity(&store).await?;
     }
+    if std::env::var_os(CODEX).is_some() {
+        seed::split_on_codex(&store).await?;
+    }
     if std::env::var_os(COSTS).is_some() {
         seed::costed_runs(&config.work_dir.join(seed::REPO)).await?;
     }
@@ -173,6 +180,10 @@ async fn serve() -> Result<()> {
                     name: agent,
                     ..PROGRAM
                 },
+                HarnessKind::Codex => Program {
+                    name: codex,
+                    ..linewright_codex::PROGRAM
+                },
             });
             let starting = Starting::new(config, programs, COMMIT, || {
                 Ok(SessionToken::Separate("serve-fake".into()))
@@ -183,6 +194,7 @@ async fn serve() -> Result<()> {
                 match kind {
                     HarnessKind::Antigravity => Arc::new(Antigravity(settings)) as Arc<dyn Harness>,
                     HarnessKind::Claude => Arc::new(ClaudeCode(settings)) as Arc<dyn Harness>,
+                    HarnessKind::Codex => Arc::new(Codex(settings)) as Arc<dyn Harness>,
                 }
             });
             let factory_config = starting.factory_config(
@@ -250,9 +262,29 @@ fn fake_agy(dir: &Path, fake_agy: &Path) -> Result<String> {
         .map_err(|path| anyhow::anyhow!("{} is not UTF-8", PathBuf::from(path).display()))
 }
 
+/// `fake-codex` as `dir/codex`, with the seed's scenario beside it, the
+/// times it tells told by `clock`.
+fn fake_codex(dir: &Path, fake_codex: &Path, clock: &dyn Clock) -> Result<String> {
+    let program = dir.join("codex");
+    std::os::unix::fs::symlink(fake_codex, &program)?;
+    let scenario = linewright::fake_codex::scenario::Scenario {
+        stamped_ahead_millis: Some(ahead_millis(clock)),
+        ..seed::codex_scenario()
+    };
+    std::fs::write(dir.join("codex.json"), serde_json::to_string(&scenario)?)?;
+    program
+        .into_os_string()
+        .into_string()
+        .map_err(|path| anyhow::anyhow!("{} is not UTF-8", PathBuf::from(path).display()))
+}
+
 /// The variable that, set, has the seed's splitter run its sessions on
 /// Antigravity, through `fake-agy`.
 const ANTIGRAVITY: &str = "SERVE_FAKE_ANTIGRAVITY";
+
+/// The variable that, set, has the seed's splitter run its sessions on
+/// Codex, through `fake-codex`.
+const CODEX: &str = "SERVE_FAKE_CODEX";
 
 /// The variable that names the work directory to keep.
 const WORK_DIR: &str = "SERVE_FAKE_WORK_DIR";

@@ -1,0 +1,946 @@
+//! Sessions on OpenAI Codex, through the fake `codex app-server`: what each
+//! turn sends and is given, how it signs in, what it answers the server's
+//! requests with, how its end is told and that nothing it started outlives
+//! it.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use linewright::fake_codex::scenario::{
+    KeptTurn, SUB_AGENT_THREAD, Scenario, Step, Threads, received, thread_id, turn_id,
+};
+use linewright_codex::Codex;
+use linewright_core::harness::{
+    GhReach, Harness, HarnessKind, HarnessProgram, HarnessSettings, NotInstalled, Purpose,
+    Reported, Reporter, SessionError, SessionRef, SessionSpec,
+};
+use linewright_core::redaction::Redaction;
+use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
+use linewright_core::testing::{Bell, FakeClock, LoggedTurn, model};
+use linewright_core::transcript::{self, Record};
+use linewright_core::usage_limit::UsageLimitWaits;
+use linewright_core::work_settings::Effort;
+use serde_json::{Value, json};
+
+use crate::programs::fake_codex_running;
+
+/// Codex as `program`, with Linewright's token `linewright-token` and
+/// nothing to redact.
+fn codex(program: &Path) -> Codex {
+    codex_on(program, Arc::new(FakeClock::new()))
+}
+
+/// Codex as `program`, as [`codex`] is, telling the time on `clock`.
+fn codex_on(program: &Path, clock: Arc<FakeClock>) -> Codex {
+    Codex(HarnessSettings {
+        program: HarnessProgram {
+            harness: HarnessKind::Codex,
+            name: program.to_str().unwrap().into(),
+        },
+        bash: "/bin/bash".into(),
+        github_token: "linewright-token".into(),
+        redaction: Redaction::default(),
+        container: env!("CARGO_BIN_EXE_lw").into(),
+        clock,
+    })
+}
+
+/// The fake `codex` in `dir`, carrying out `scenario`.
+fn running(dir: &Path, scenario: &Scenario) -> Codex {
+    codex(&fake_codex_running(dir, scenario))
+}
+
+/// The fake `codex` in `dir`, logging each turn to `dir` and then carrying
+/// out `turn`.
+fn turning(dir: &Path, turn: Vec<Step>) -> Codex {
+    let mut steps = vec![Step::Log { dir: dir.into() }];
+    steps.extend(turn);
+    running(
+        dir,
+        &Scenario {
+            turn: steps,
+            ..Scenario::default()
+        },
+    )
+}
+
+fn said(text: &str) -> Step {
+    Step::AgentMessage {
+        text: text.into(),
+        thread: None,
+    }
+}
+
+/// An answer of `result`, which completes the turn.
+fn answering(result: &Value) -> Vec<Step> {
+    vec![said(&result.to_string()), Step::Complete]
+}
+
+/// A session in `dir` on `codex/gpt-5.5`, at the effort `high`, given
+/// nothing of Linewright's environment, that times out on `clock` after an
+/// hour.
+fn session_on(dir: &Path, clock: Arc<FakeClock>) -> SessionSpec {
+    for sub in ["repo", "tmp"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    SessionSpec {
+        purpose: Purpose::Scorer,
+        session: "5a1e7c3d-0b2f-4e6a-9c8d-7f1e2d3c4b5a".into(),
+        dir: dir.join("repo"),
+        scratch: dir.join("tmp"),
+        record: dir.to_path_buf(),
+        attachments: dir.join("attachments"),
+        prompt: "Triage #1.".into(),
+        model: model("codex/gpt-5.5"),
+        effort: Some(Effort::High),
+        environment: Arc::new(Given::default()),
+        gh: GhReach::Direct,
+        waits: UsageLimitWaits::default().session(
+            clock,
+            Duration::from_hours(1),
+            HarnessKind::Codex,
+        ),
+        report: Reporter::new(|_| {}),
+    }
+}
+
+fn session(dir: &Path) -> SessionSpec {
+    session_on(dir, Arc::new(FakeClock::new()))
+}
+
+/// What the harness reports of `session`, as it reports it.
+fn reports_of(session: &mut SessionSpec) -> Arc<Mutex<Vec<Reported>>> {
+    let reports = Arc::new(Mutex::new(vec![]));
+    let kept = reports.clone();
+    session.report = Reporter::new(move |reported| kept.lock().unwrap().push(reported));
+    reports
+}
+
+/// The arguments of each turn the fake in `dir` logged.
+fn turn_args(dir: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(dir.join("args.log"))
+        .unwrap()
+        .split_terminator("\n\n")
+        .map(|turn| turn.lines().map(str::to_string).collect())
+        .collect()
+}
+
+/// Each turn the fake in `dir` logged.
+fn turns(dir: &Path) -> Vec<LoggedTurn> {
+    std::fs::read_to_string(dir.join("turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The `NAME=value` lines of the environment the fake in `dir` last ran
+/// with.
+fn environment(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("env.log")).unwrap()
+}
+
+/// The params of each request of `method` the fake in `dir` read.
+fn requests(dir: &Path, method: &str) -> Vec<Value> {
+    received(&dir.join("codex"))
+        .into_iter()
+        .filter(|message| message["method"] == method && message.get("id").is_some())
+        .map(|message| message["params"].clone())
+        .collect()
+}
+
+/// The lines of the session's record of its turns.
+fn record_lines(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("transcript.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The records of the session's output.
+fn records(dir: &Path) -> Vec<Record> {
+    std::fs::read_to_string(dir.join(transcript::OUTPUT))
+        .unwrap()
+        .lines()
+        .filter_map(Record::read)
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_first_turn_answers_the_last_message_of_the_thread_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(
+        dir.path(),
+        vec![
+            said("Reading the issue."),
+            said(r#"{"outcome":"triaged"}"#),
+            Step::AgentMessage {
+                text: "A sub-agent's last word.".into(),
+                thread: Some(SUB_AGENT_THREAD.into()),
+            },
+            Step::Complete,
+        ],
+    );
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    let turn = harness.start(&session).await.unwrap();
+
+    assert_eq!(turn.message, r#"{"outcome":"triaged"}"#);
+    assert_eq!(turn.session, thread_id(1));
+    let [args] = turn_args(dir.path()).try_into().unwrap();
+    assert_eq!(
+        args,
+        ["app-server", "-c", "check_for_update_on_startup=false"]
+    );
+    let [initialized] = requests(dir.path(), "initialize").try_into().unwrap();
+    assert_eq!(initialized["clientInfo"]["name"], "linewright");
+    let [started] = requests(dir.path(), "thread/start").try_into().unwrap();
+    assert_eq!(
+        started,
+        json!({
+            "cwd": dir.path().join("repo"),
+            "model": "gpt-5.5",
+            "approvalPolicy": "never",
+            "sandbox": "danger-full-access",
+        })
+    );
+    let [turn_started] = requests(dir.path(), "turn/start").try_into().unwrap();
+    assert_eq!(
+        turn_started,
+        json!({
+            "threadId": thread_id(1),
+            "input": [{"type": "text", "text": "Triage #1."}],
+            "effort": "high",
+        })
+    );
+    assert_eq!(turns(dir.path())[0].prompt, "Triage #1.");
+    assert_eq!(turns(dir.path())[0].dir, dir.path().join("repo"));
+    assert_eq!(
+        record_lines(dir.path()),
+        [json!({"thread_id": thread_id(1), "turn_id": turn_id(1)})]
+    );
+    assert_eq!(
+        *reports.lock().unwrap(),
+        [
+            Reported::TurnStarted,
+            Reported::Model("gpt-5.5".into()),
+            Reported::TurnEnded(linewright_core::cost::TurnSpend::None),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_reports_the_model_its_thread_runs_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = running(
+        dir.path(),
+        &Scenario {
+            turn: answering(&json!({})),
+            model: Some("gpt-5.5-2026-11-30".into()),
+            ..Scenario::default()
+        },
+    );
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    harness.start(&session).await.unwrap();
+
+    assert!(
+        reports
+            .lock()
+            .unwrap()
+            .contains(&Reported::Model("gpt-5.5-2026-11-30".into())),
+        "{reports:?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_keeps_its_prompt_and_its_threads_messages_in_the_sessions_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(
+        dir.path(),
+        vec![
+            said("Reading the issue."),
+            Step::AgentMessage {
+                text: "A sub-agent's word.".into(),
+                thread: Some(SUB_AGENT_THREAD.into()),
+            },
+            said("Done."),
+            Step::Complete,
+        ],
+    );
+
+    harness.start(&session(dir.path())).await.unwrap();
+
+    let kept: Vec<(&str, String)> = records(dir.path())
+        .into_iter()
+        .filter_map(|record| {
+            if let Record::Context { text, .. } = record {
+                Some(("told", text))
+            } else if let Record::Message { text, .. } = record {
+                Some(("said", text))
+            } else if let Record::Turn { .. } = record {
+                Some(("turn", String::new()))
+            } else if let Record::TurnEnded { .. } = record {
+                Some(("ended", String::new()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("turn", String::new()),
+            ("told", "Triage #1.".into()),
+            ("said", "Reading the issue.".into()),
+            ("said", "Done.".into()),
+            ("ended", String::new()),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_later_turn_resumes_the_thread_of_the_earlier_by_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = |then: Vec<Step>| {
+        let mut steps = vec![Step::Log {
+            dir: dir.path().into(),
+        }];
+        steps.extend(then);
+        steps
+    };
+    let harness = running(
+        dir.path(),
+        &Scenario {
+            turn: log(answering(&json!({"outcome": "triaged"}))),
+            resumed: Some(log(answering(&json!({"outcome": "implemented"})))),
+            ..Scenario::default()
+        },
+    );
+    let session = session(dir.path());
+    let first = harness.start(&session).await.unwrap();
+
+    let later = harness
+        .resume(
+            &session,
+            &SessionRef::Id(first.session.clone()),
+            "Implement #1.",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(later.message, r#"{"outcome":"implemented"}"#);
+    assert_eq!(later.session, thread_id(1));
+    assert_eq!(requests(dir.path(), "thread/start").len(), 1);
+    let [resumed] = requests(dir.path(), "thread/resume").try_into().unwrap();
+    assert_eq!(resumed["threadId"], thread_id(1));
+    assert_eq!(resumed["approvalPolicy"], "never");
+    assert_eq!(resumed["sandbox"], "danger-full-access");
+    assert_eq!(
+        Threads::of(&dir.path().join("codex")).0[&thread_id(1)].turns,
+        [
+            KeptTurn {
+                id: turn_id(1),
+                prompt: "Triage #1.".into(),
+                messages: vec![r#"{"outcome":"triaged"}"#.into()],
+            },
+            KeptTurn {
+                id: turn_id(2),
+                prompt: "Implement #1.".into(),
+                messages: vec![r#"{"outcome":"implemented"}"#.into()],
+            },
+        ]
+    );
+    assert_eq!(
+        record_lines(dir.path()),
+        [
+            json!({"thread_id": thread_id(1), "turn_id": turn_id(1)}),
+            json!({"thread_id": thread_id(1), "turn_id": turn_id(2)}),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_of_a_thread_codex_does_not_keep_ends_with_codexs_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(dir.path(), answering(&json!({})));
+
+    let error = harness
+        .resume(
+            &session(dir.path()),
+            &SessionRef::Id("019b0000-0000-7000-8000-000000000000".into()),
+            "Implement #1.",
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "the session ended with `refused`: thread/resume: no rollout found for thread id \
+         019b0000-0000-7000-8000-000000000000 (-32600)"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_session_cannot_be_continued_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(dir.path(), answering(&json!({})));
+
+    let error = harness
+        .resume(
+            &session(dir.path()),
+            &SessionRef::Record(dir.path().join("copy")),
+            "Implement #1.",
+        )
+        .await
+        .unwrap_err();
+
+    let SessionError::CannotContinue(why) = error else {
+        panic!("expected the copy not to be continued, got {error:?}");
+    };
+    assert_eq!(why, "Codex cannot continue a copy of a session yet");
+    assert_eq!(received(&dir.path().join("codex")), Vec::<Value>::new());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_with_codex_missing_runs_and_reports_nothing_saying_codex_is_not_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("codex");
+    let harness = codex(&program);
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    let error = harness.start(&session).await.unwrap_err();
+
+    let SessionError::NotInstalled(missing) = error else {
+        panic!("expected the harness not installed, got {error:?}");
+    };
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "the harness codex is not installed: {} is not on `PATH`",
+            program.display()
+        )
+    );
+    assert!(reports.lock().unwrap().is_empty(), "no turn started");
+    let by_its_name = NotInstalled {
+        harness: HarnessKind::Codex,
+        program: linewright_codex::PROGRAM.name.into(),
+    };
+    assert_eq!(
+        by_its_name.to_string(),
+        "the harness codex is not installed: codex is not on `PATH`"
+    );
+}
+
+/// Linewright's environment, holding the variables of every harness and
+/// Linewright's own.
+fn linewrights() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let path = std::env::var("PATH").unwrap();
+    [
+        ("PATH", path.as_str()),
+        ("HOME", "/home/linewright"),
+        ("CODEX_HOME", "/home/linewright/.codex"),
+        ("CODEX_API_KEY", "codex-s3cret"),
+        ("OPENAI_API_KEY", "openai-s3cret"),
+        ("OPENAI_BASE_URL", "https://openai.example.com/v1"),
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
+        ("ANTHROPIC_API_KEY", "sk-ant"),
+        ("GEMINI_API_KEY", "gemini-s3cret"),
+        ("GH_TOKEN", "linewrights-own-token"),
+        ("LINEWRIGHT_WEBHOOK_SECRET", "webhook-s3cret"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.into(), value.into()))
+    .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_codex_session_is_given_its_harnesss_variables_and_none_of_linewrights_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(dir.path(), answering(&json!({})));
+    let mut session = session(dir.path());
+    session.environment = Arc::new(
+        SessionEnv::new(PassEnv::default(), SetEnv::default())
+            .split(linewrights(), &[], &linewright_codex::PROGRAM.variables)
+            .given,
+    );
+
+    harness.start(&session).await.unwrap();
+
+    let environment = environment(dir.path());
+    let mut names: Vec<&str> = environment
+        .lines()
+        .filter_map(|line| Some(line.split_once('=')?.0))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "CODEX_API_KEY",
+            "CODEX_HOME",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "HOME",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "PATH",
+            "TMPDIR",
+        ]
+    );
+    assert!(
+        environment.contains("GH_TOKEN=linewright-token\n"),
+        "{environment}"
+    );
+}
+
+/// The API key a session given `variables` signed in with, if any, and the
+/// arguments its `codex app-server` was given.
+async fn signed_in_with(variables: &[(&str, &str)]) -> (Option<String>, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(dir.path(), answering(&json!({})));
+    let mut session = session(dir.path());
+    session.environment = Arc::new(
+        SessionEnv::new(PassEnv::default(), SetEnv::default())
+            .split(
+                variables
+                    .iter()
+                    .map(|(name, value)| ((*name).into(), (*value).into())),
+                &[],
+                &linewright_codex::PROGRAM.variables,
+            )
+            .given,
+    );
+
+    harness.start(&session).await.unwrap();
+
+    let logins = requests(dir.path(), "account/login/start");
+    let key = match logins.as_slice() {
+        [] => None,
+        [login] => {
+            assert_eq!(login["type"], "apiKey");
+            Some(login["apiKey"].as_str().unwrap().to_string())
+        }
+        more => panic!("expected one sign-in at most, got {more:?}"),
+    };
+    let [args] = turn_args(dir.path()).try_into().unwrap();
+    (key, args)
+}
+
+const EPHEMERAL: [&str; 2] = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
+
+#[test_log::test(tokio::test)]
+async fn a_session_with_a_codex_key_signs_in_with_it_over_an_openai_key() {
+    let (key, args) = signed_in_with(&[
+        ("OPENAI_API_KEY", "openai-s3cret"),
+        ("CODEX_API_KEY", "codex-s3cret"),
+    ])
+    .await;
+
+    assert_eq!(key.as_deref(), Some("codex-s3cret"));
+    assert!(args.ends_with(&EPHEMERAL.map(String::from)), "{args:?}");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_with_only_an_openai_key_signs_in_with_it() {
+    let (key, args) =
+        signed_in_with(&[("CODEX_API_KEY", ""), ("OPENAI_API_KEY", "openai-s3cret")]).await;
+
+    assert_eq!(key.as_deref(), Some("openai-s3cret"));
+    assert!(args.ends_with(&EPHEMERAL.map(String::from)), "{args:?}");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_with_neither_key_signs_in_with_the_hosts_login() {
+    let (key, args) =
+        signed_in_with(&[("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")]).await;
+
+    assert_eq!(key, None);
+    assert_eq!(
+        args,
+        ["app-server", "-c", "check_for_update_on_startup=false"]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn every_request_of_the_servers_is_answered_so_that_no_person_is_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = |method: &str, params: Value| Step::Request {
+        method: method.into(),
+        params,
+    };
+    let about = json!({"threadId": thread_id(1), "turnId": turn_id(1), "itemId": "item-1"});
+    let mut turn = vec![
+        request("item/commandExecution/requestApproval", about.clone()),
+        request("item/fileChange/requestApproval", about.clone()),
+        request(
+            "item/permissions/requestApproval",
+            json!({"threadId": thread_id(1), "turnId": turn_id(1), "itemId": "item-1",
+                   "cwd": "/repo", "startedAtMs": 0,
+                   "permissions": {"network": {"enabled": true}}}),
+        ),
+        request(
+            "execCommandApproval",
+            json!({"conversationId": thread_id(1)}),
+        ),
+        request(
+            "applyPatchApproval",
+            json!({"conversationId": thread_id(1)}),
+        ),
+        request("item/tool/requestUserInput", about.clone()),
+        request(
+            "mcpServer/elicitation/request",
+            json!({"threadId": thread_id(1)}),
+        ),
+        request("account/chatgptAuthTokens/refresh", json!({})),
+        request("item/tool/somethingNew", json!({})),
+    ];
+    turn.extend(answering(&json!({"outcome": "done"})));
+    let harness = turning(dir.path(), turn);
+
+    let done = harness.start(&session(dir.path())).await.unwrap();
+
+    assert_eq!(done.message, r#"{"outcome":"done"}"#);
+    let answers: Vec<Value> = received(&dir.path().join("codex"))
+        .into_iter()
+        .filter(|message| message.get("method").is_none())
+        .collect();
+    let refused = |code: i64, message: &str| json!({"code": code, "message": message});
+    assert_eq!(
+        answers,
+        [
+            json!({"id": 0, "result": {"decision": "acceptForSession"}}),
+            json!({"id": 1, "result": {"decision": "acceptForSession"}}),
+            json!({"id": 2, "result": {"permissions": {"network": {"enabled": true}}, "scope": "session"}}),
+            json!({"id": 3, "result": {"decision": "approved_for_session"}}),
+            json!({"id": 4, "result": {"decision": "approved_for_session"}}),
+            json!({"id": 5, "error": refused(-32000, "no person takes part in this session to answer")}),
+            json!({"id": 6, "result": {"action": "decline"}}),
+            json!({"id": 7, "error": refused(-32601, "Method not found: account/chatgptAuthTokens/refresh")}),
+            json!({"id": 8, "error": refused(-32601, "Method not found: item/tool/somethingNew")}),
+        ]
+    );
+}
+
+/// The error a turn that carries out `turn` ends with.
+async fn ended_with(turn: Vec<Step>) -> SessionError {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(dir.path(), turn);
+    harness.start(&session(dir.path())).await.unwrap_err()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_completed_without_a_message_ends_with_no_result() {
+    let error = ended_with(vec![
+        Step::AgentMessage {
+            text: "Only a sub-agent spoke.".into(),
+            thread: Some(SUB_AGENT_THREAD.into()),
+        },
+        Step::Complete,
+    ])
+    .await;
+
+    let SessionError::NoResult { why, .. } = error else {
+        panic!("expected no result, got {error:?}");
+    };
+    assert_eq!(why, "the harness completed the turn without a message");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_failed_on_the_service_or_its_connection_fails_on_its_infrastructure() {
+    for (info, name) in [
+        (json!("serverOverloaded"), "serverOverloaded"),
+        (json!("internalServerError"), "internalServerError"),
+        (
+            json!({"httpConnectionFailed": {"httpStatusCode": 502}}),
+            "httpConnectionFailed",
+        ),
+        (
+            json!({"responseStreamConnectionFailed": {"httpStatusCode": null}}),
+            "responseStreamConnectionFailed",
+        ),
+        (
+            json!({"responseStreamDisconnected": {"httpStatusCode": 500}}),
+            "responseStreamDisconnected",
+        ),
+        (
+            json!({"responseTooManyFailedAttempts": {"httpStatusCode": 503}}),
+            "responseTooManyFailedAttempts",
+        ),
+        (
+            json!({"httpConnectionFailed": {"httpStatusCode": 429}}),
+            "httpConnectionFailed",
+        ),
+        (
+            json!({"responseStreamDisconnected": {"httpStatusCode": 408}}),
+            "responseStreamDisconnected",
+        ),
+    ] {
+        let error = ended_with(vec![Step::Fail {
+            info,
+            message: "stream disconnected before completion".into(),
+        }])
+        .await;
+
+        let SessionError::Infrastructure(why) = error else {
+            panic!("expected {name} to fail on the infrastructure, got {error:?}");
+        };
+        assert_eq!(
+            why,
+            format!("the harness's service failed ({name}): stream disconnected before completion")
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn any_other_failed_turn_is_the_sessions_error_naming_its_error_info() {
+    for (info, named) in [
+        (json!("contextWindowExceeded"), "contextWindowExceeded"),
+        (
+            json!({"activeTurnNotSteerable": {"turnKind": "review"}}),
+            "activeTurnNotSteerable",
+        ),
+        (json!("aNewKindOfError"), "aNewKindOfError"),
+        (
+            json!({"httpConnectionFailed": {"httpStatusCode": 401}}),
+            "httpConnectionFailed",
+        ),
+        (
+            json!({"responseStreamDisconnected": {"httpStatusCode": 403}}),
+            "responseStreamDisconnected",
+        ),
+    ] {
+        let error = ended_with(vec![Step::Fail {
+            info: info.clone(),
+            message: "it went wrong".into(),
+        }])
+        .await;
+
+        let SessionError::Errored { kind, result, .. } = error else {
+            panic!("expected the session's error for {info}, got {error:?}");
+        };
+        assert_eq!(kind, named);
+        assert_eq!(result.as_deref(), Some("it went wrong"));
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn an_interrupted_turn_is_the_sessions_error() {
+    let error = ended_with(vec![said("Starting."), Step::Interrupt]).await;
+
+    assert_eq!(error.to_string(), "the session ended with `interrupted`");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_harness_that_exits_before_its_turn_completes_ends_with_no_result() {
+    let error = ended_with(vec![said("Starting."), Step::Exit(3)]).await;
+
+    let SessionError::NoResult { why, .. } = error else {
+        panic!("expected no result, got {error:?}");
+    };
+    assert_eq!(
+        why,
+        "the harness exited (exit status: 3) before the turn completed"
+    );
+}
+
+/// A request the harness answers only once it has read all the fake sent
+/// before it, as it reads in order.
+fn answered_once_read() -> Step {
+    Step::Request {
+        method: "item/tool/somethingNew".into(),
+        params: json!({}),
+    }
+}
+
+/// Runs `session` on `harness` and times it out once the fake has rung the
+/// bell `bell`, returning the error it ends with.
+async fn timed_out_once_rung(
+    harness: Codex,
+    session: SessionSpec,
+    clock: Arc<FakeClock>,
+    mut bell: Bell,
+) -> SessionError {
+    let turn = tokio::spawn(async move { harness.start(&session).await });
+    bell.rung().await;
+    clock.advance(chrono::TimeDelta::hours(1));
+    match turn.await.unwrap() {
+        Ok(_) => panic!("expected the session to time out, but it finished"),
+        Err(error) => error,
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_that_runs_past_the_sessions_deadline_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let bell = Bell::new(dir.path().join("bell"));
+    let harness = turning(
+        dir.path(),
+        vec![
+            said("Still reading."),
+            answered_once_read(),
+            Step::Ring(bell.path().into()),
+            Step::Hang,
+        ],
+    );
+    let clock = Arc::new(FakeClock::new());
+
+    let error =
+        timed_out_once_rung(harness, session_on(dir.path(), clock.clone()), clock, bell).await;
+
+    let SessionError::TimedOut { log_tail } = error else {
+        panic!("expected a timeout, got {error:?}");
+    };
+    assert!(log_tail.contains("Still reading."), "{log_tail}");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_completed_before_its_deadline_keeps_its_answer_while_codex_is_given_time_to_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut steps = vec![Step::Log {
+        dir: dir.path().into(),
+    }];
+    steps.extend(answering(&json!({"done": true})));
+    steps.push(Step::Sleep(500));
+    let clock = Arc::new(FakeClock::new());
+    let program = fake_codex_running(
+        dir.path(),
+        &Scenario {
+            turn: steps,
+            ..Scenario::default()
+        },
+    );
+    let harness = codex_on(&program, clock.clone());
+    let mut session = session_on(dir.path(), clock.clone());
+    session.waits = UsageLimitWaits::default().session(
+        clock.clone(),
+        Duration::from_secs(5),
+        HarnessKind::Codex,
+    );
+
+    let turn = tokio::spawn(async move { harness.start(&session).await });
+    while clock.next_wait().await != Duration::from_secs(10) {}
+    clock.advance(chrono::TimeDelta::seconds(5));
+
+    let turn = turn.await.unwrap().unwrap();
+    assert_eq!(turn.message, json!({"done": true}).to_string());
+}
+
+/// Codex in `dir` that, like a command Codex runs, starts a process in a
+/// session of its own and in the background, writing its PID to
+/// `dir/left.pid`, then carries out `then`.
+fn leaving_a_process(dir: &Path, then: Vec<Step>) -> Codex {
+    let mut turn = vec![Step::LeaveInOwnSession {
+        pid: dir.join("left.pid"),
+    }];
+    turn.extend(then);
+    turning(dir, turn)
+}
+
+fn left_process(dir: &Path) -> rustix::process::Pid {
+    let pid = std::fs::read_to_string(dir.join("left.pid")).unwrap();
+    rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap()
+}
+
+fn has_ended(pid: rustix::process::Pid) -> bool {
+    rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+}
+
+/// Without a subreaper, which only Linux has, a process whose parent has
+/// exited is beyond reach
+/// (<https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html>).
+#[cfg(target_os = "linux")]
+#[test_log::test(tokio::test)]
+async fn what_a_session_started_has_ended_once_its_turn_completes() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = leaving_a_process(dir.path(), answering(&json!({})));
+
+    harness.start(&session(dir.path())).await.unwrap();
+
+    assert!(has_ended(left_process(dir.path())));
+}
+
+#[cfg(target_os = "linux")]
+#[test_log::test(tokio::test)]
+async fn what_a_session_started_has_ended_once_codex_crashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = leaving_a_process(dir.path(), vec![Step::Exit(3)]);
+
+    let error = harness.start(&session(dir.path())).await.unwrap_err();
+
+    assert!(matches!(error, SessionError::NoResult { .. }), "{error:?}");
+    assert!(has_ended(left_process(dir.path())));
+}
+
+#[test_log::test(tokio::test)]
+async fn what_a_session_started_has_ended_once_it_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let bell = Bell::new(dir.path().join("bell"));
+    let harness = leaving_a_process(dir.path(), vec![Step::Ring(bell.path().into()), Step::Hang]);
+    let clock = Arc::new(FakeClock::new());
+
+    let error =
+        timed_out_once_rung(harness, session_on(dir.path(), clock.clone()), clock, bell).await;
+
+    assert!(matches!(error, SessionError::TimedOut { .. }), "{error:?}");
+    assert!(has_ended(left_process(dir.path())));
+}
+
+#[test_log::test(tokio::test)]
+async fn what_a_session_started_has_ended_once_its_turn_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = leaving_a_process(
+        dir.path(),
+        vec![Step::Fail {
+            info: json!("contextWindowExceeded"),
+            message: "too long".into(),
+        }],
+    );
+
+    let error = harness.start(&session(dir.path())).await.unwrap_err();
+
+    assert!(matches!(error, SessionError::Errored { .. }), "{error:?}");
+    assert!(has_ended(left_process(dir.path())));
+}
+
+#[test_log::test]
+fn a_codex_models_effort_is_its_nearest_level_codex_lists() {
+    let harness = codex(Path::new("codex"));
+    let effort = |name: &str, resolved| harness.effort(model(name).name(), resolved);
+
+    assert_eq!(effort("codex/gpt-5.5", Effort::Max), Some(Effort::Xhigh));
+    assert_eq!(effort("codex/gpt-5.5", Effort::Low), Some(Effort::Low));
+    assert_eq!(effort("codex/gpt-6-sol", Effort::Max), Some(Effort::Max));
+    assert_eq!(
+        effort("codex/a-model-yet-unknown", Effort::Max),
+        Some(Effort::Max)
+    );
+}
+
+#[test_log::test]
+fn every_credential_of_codexs_is_a_secret() {
+    let programs = linewright_core::harness::Programs::new(|_| linewright_codex::PROGRAM);
+    for name in linewright_codex::PROGRAM.variables.credentials {
+        let secrets = linewright_core::secrets::Secrets::of(
+            &linewright_core::variable_names::VariableNames::default(),
+            [((*name).into(), "harness-s3cr3t".into())],
+            &programs,
+        )
+        .unwrap();
+
+        assert_eq!(
+            secrets.redaction().apply("key: harness-s3cr3t"),
+            "key: [redacted]",
+            "{name}"
+        );
+    }
+    assert_eq!(
+        linewright_codex::PROGRAM.variables.credentials,
+        ["CODEX_API_KEY", "OPENAI_API_KEY"]
+    );
+}

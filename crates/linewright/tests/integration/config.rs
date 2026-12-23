@@ -289,16 +289,34 @@ fn an_antigravity_model_names_its_harness_and_its_model_wherever_it_is_set() {
 }
 
 #[test_log::test]
+fn a_codex_model_names_its_harness_and_its_model_wherever_it_is_set() {
+    let flagged = session(&resolve(&["--model", "codex/gpt-5.5"], &[], None).unwrap())
+        .model
+        .value;
+    let variable = session(&resolve(&[], &[("LINEWRIGHT_MODEL", "codex/gpt-5.5")], None).unwrap())
+        .model
+        .value;
+    let in_repo = RepoSettings::parse("model: codex/gpt-6-sol\n");
+
+    for model in [flagged, variable] {
+        assert_eq!(model.harness(), HarnessKind::Codex);
+        assert_eq!(model.name().as_str(), "gpt-5.5");
+        assert_eq!(model.to_string(), "codex/gpt-5.5");
+    }
+    assert!(in_repo.is_ok(), "{in_repo:?}");
+}
+
+#[test_log::test]
 fn a_model_of_an_unknown_harness_is_an_error_listing_the_harnesses() {
-    let expected = "the setting `model` specifies the harness `codex`, which is not a harness: \
-                    the harnesses are `antigravity` and `claude`";
-    let in_repo = RepoSettings::parse("model: codex/gpt\n")
+    let expected = "the setting `model` specifies the harness `cursor`, which is not a harness: \
+                    the harnesses are `antigravity`, `claude` and `codex`";
+    let in_repo = RepoSettings::parse("model: cursor/composer\n")
         .unwrap_err()
         .join("; ");
 
     for error in [
-        resolve(&["--model", "codex/gpt"], &[], None).unwrap_err(),
-        resolve(&[], &[], Some("model: codex/gpt\n")).unwrap_err(),
+        resolve(&["--model", "cursor/composer"], &[], None).unwrap_err(),
+        resolve(&[], &[], Some("model: cursor/composer\n")).unwrap_err(),
         in_repo,
     ] {
         assert!(error.contains(expected), "{error}");

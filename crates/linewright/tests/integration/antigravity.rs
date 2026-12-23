@@ -698,6 +698,10 @@ async fn scored_on_antigravity(
         match kind {
             HarnessKind::Antigravity => Arc::new(antigravity(&agy, clock.clone())),
             HarnessKind::Claude => Arc::new(ClaudeCode(harness_settings(&claude, clock.clone()))),
+            HarnessKind::Codex => Arc::new(linewright_codex::Codex(harness_settings(
+                &claude,
+                clock.clone(),
+            ))),
         }
     });
 
