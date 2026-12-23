@@ -530,10 +530,14 @@ impl StepContext {
     /// What `at`'s scorer, where `scorer`, or else its trial, does first,
     /// `None` where its task, files or configuration cannot be read now.
     async fn first(&self, at: &StepAt, scorer: bool) -> Option<Next> {
-        let task = self.task(at).await.ok()?;
         if scorer {
-            return scorer::first_session(&task, &self.config).await;
+            let pipeline = self.pipeline(at.trial.benchmark_run).await.ok()?;
+            return Some(match RepoLayer::settings_of(&pipeline) {
+                Ok(repo) => scorer::first_session(&self.config, &repo),
+                Err(_) => Next::NoSession,
+            });
         }
+        let task = self.task(at).await.ok()?;
         let pipeline = self.pipeline(at.trial.benchmark_run).await.ok()?;
         let configuration = if at.configuration == ConfigurationId::AS_IS {
             None
@@ -601,6 +605,22 @@ impl StepContext {
         {
             warn!(error = %e, "removing the scorers' records a stop left failed");
         }
+        let repo = match self.pipeline(at.trial.benchmark_run).await {
+            Ok(pipeline) => match RepoLayer::settings_of(&pipeline) {
+                Ok(repo) => repo,
+                Err(unusable) => {
+                    let problems = unusable
+                        .iter()
+                        .map(|file| format!("{}: {}", file.path, file.error))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    return scorer_makes_none(Unscored::Unexpected(anyhow!(
+                        "the benchmark run's files cannot be used: {problems}"
+                    )));
+                }
+            },
+            Err(e) => return scorer_makes_none(Unscored::Unexpected(e)),
+        };
         let record = match ScorerRecord::make(&scoreable, self.clock.now()) {
             Ok(record) => record,
             Err(e) => return scorer_makes_none(Unscored::Unexpected(e)),
@@ -612,6 +632,7 @@ impl StepContext {
             record,
             self.harnesses.clone(),
             self.config.clone(),
+            &repo,
             under,
         )
         .await

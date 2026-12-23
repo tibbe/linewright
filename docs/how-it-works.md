@@ -263,10 +263,16 @@ work.
   goes on in a copy of each, however old it is.
 - **A trial** runs a task again, apart from GitHub: no check runs, and nobody
   reviews. A pull request shows the checks that were on its head when the task
-  was saved, until a stage of the trial pushes to its branch.
+  was saved, until a stage of the trial pushes to its branch. A trial runs on
+  Linewright's files as they were on the default branch when the benchmark run
+  launched, except where its configuration replaces them, and not on those the
+  task saved. Its environment is built from the head of the task's default
+  branch, with the `setup` of those files and not the task's.
 - **A scorer** is an agent in its own session. It scores what a trial made
   against the task's criteria. It also looks for a leak: a session that learned
-  how the work turned out, such as from the merged pull request.
+  how the work turned out, such as from the merged pull request. Its settings
+  are the operator's `scorer` mapping over the repository's settings from the
+  files the benchmark run launched with.
 - **A configuration** is the change to try. It replaces the repository's
   pipeline file, prompts, result schemas, `model`, `effort` or
   `session-timeout`.

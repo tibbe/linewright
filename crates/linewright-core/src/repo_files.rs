@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::pipeline::{FilesRead, Problem};
+use crate::pipeline::{CONFIG_FILE, FilesRead, Problem};
 use crate::store::{Blob, Store};
 use crate::work_settings::RepoSettings;
 
@@ -101,6 +101,26 @@ impl RepoLayer {
             }
         }
         RepoLayer { settings, unusable }
+    }
+
+    /// The settings of the `config.yaml` of `read`, Linewright's files by
+    /// their paths under `.linewright/`, its bytes read as UTF-8 with any
+    /// that are not replaced; none set where it has none.
+    ///
+    /// # Errors
+    ///
+    /// Each problem of `config.yaml`, where it cannot be used.
+    pub fn settings_of(read: &FilesRead) -> Result<RepoSettings, Vec<FileError>> {
+        let config = read.get(CONFIG_FILE).map(|bytes| {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            (CONFIG.to_string(), Blob::Text(text))
+        });
+        let layer = RepoLayer::parse(config.into_iter().collect());
+        if layer.unusable.is_empty() {
+            Ok(layer.settings)
+        } else {
+            Err(layer.unusable)
+        }
     }
 }
 

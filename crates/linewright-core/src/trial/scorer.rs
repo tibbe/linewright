@@ -22,16 +22,14 @@ use crate::git;
 use crate::harness::{Harnesses, NextTurn, Purpose, Reporter};
 use crate::logs::{Followed, FollowedSession, SessionOf};
 use crate::prompts::{self, Facts};
-use crate::repo_files::{self, RepoLayer};
 use crate::results::{self, Correctness, Leak, ParseError, ScorerResult};
 use crate::runs::{Ending, OutcomeName, Ran, RunId, SessionReports, State, UnexpectedEnd};
 use crate::session::{
     self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
     converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
 };
-use crate::store::Blob;
 use crate::task::Task;
-use crate::work_settings::SessionSettings;
+use crate::work_settings::{RepoSettings, SessionSettings};
 use crate::{COMMAND, version_and_commit};
 
 mod copy;
@@ -583,40 +581,20 @@ impl From<Failure> for Unscored {
     }
 }
 
-/// What a scorer of a trial of `task`, with `config`, does first: a session
-/// on the harness of the model that the `scorer` mapping resolves to, with
-/// the settings of `config.yaml` on the task's default branch; no session
-/// where that file cannot be used, which fails the scorer as it prepares.
-/// `None` where the task's repository cannot be read now.
-pub async fn first_session(task: &Task, config: &FactoryConfig) -> Option<Next> {
-    let default_branch = &task.properties().settings.default_branch;
-    let head = task.heads().get(default_branch)?;
-    let read = git::object(
-        task.repository(),
-        &format!("{}:{}", head.as_str(), repo_files::CONFIG),
-    )
-    .await
-    .ok()?;
-    let files = read
-        .map(|(_, bytes)| {
-            let blob = String::from_utf8(bytes).map_or(Blob::Binary, Blob::Text);
-            (repo_files::CONFIG.to_string(), blob)
-        })
-        .into_iter()
-        .collect();
-    let repo = RepoLayer::parse(files);
-    if !repo.unusable.is_empty() {
-        return Some(Next::NoSession);
-    }
+/// What a scorer, with `config`, does first: a session on the harness of
+/// the model that the `scorer` mapping resolves to over the repository's
+/// settings `repo`.
+pub fn first_session(config: &FactoryConfig, repo: &RepoSettings) -> Next {
     let resolved = config
         .work
-        .for_scorer(&config.scorer, &repo.settings, &config.operator_env);
-    Some(Next::Session(resolved.model.value.harness()))
+        .for_scorer(&config.scorer, repo, &config.operator_env);
+    Next::Session(resolved.model.value.harness())
 }
 
 /// Runs a scorer of `scoreable`, the output of a trial of `task`, with
-/// `config` and `harnesses`, in the setting a trial of `task` has, its
-/// session recorded in `record`. Its clone has the branch the trial
+/// `config` and `harnesses`, its settings those of the `scorer` mapping over
+/// the repository's settings `repo`, in the setting a trial of `task` has
+/// with `repo`, its session recorded in `record`. Its clone has the branch the trial
 /// pushed last checked out, from the output's commits, or the task's
 /// default branch when it pushed none. A session that fails on its
 /// infrastructure is retried once, as a stage's is. `under` cancels the
@@ -633,13 +611,22 @@ pub async fn run(
     record: ScorerRecord,
     harnesses: Harnesses,
     config: FactoryConfig,
+    repo: &RepoSettings,
     under: &Under,
 ) -> Result<Score, Unscored> {
     let redaction = config.secrets.redaction().clone();
     let version = version_and_commit(config.commit);
     let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
     let scored = in_own_dir(&work_dir, winding_up, "scorer", async |own| {
-        scorer_in(task, scoreable, &record, harnesses, &config, under, own).await
+        let scoring = Scoring {
+            task,
+            scoreable,
+            record: &record,
+            config: &config,
+            repo,
+            under,
+        };
+        scorer_in(scoring, harnesses, own).await
     })
     .await
     .map_err(Unscored::Unexpected)
@@ -671,21 +658,38 @@ pub async fn run(
     })
 }
 
-/// [`run`], in the scorer's own directory `own`.
+/// What [`run`] runs a scorer of: the trial's output and its task, the
+/// scorer's record, and what its session runs with.
+struct Scoring<'a> {
+    task: &'a Task,
+    scoreable: &'a ScoreableTrial,
+    record: &'a ScorerRecord,
+    config: &'a FactoryConfig,
+    repo: &'a RepoSettings,
+    under: &'a Under,
+}
+
+/// [`run`] of `scoring` with `harnesses`, in the scorer's own directory
+/// `own`.
 async fn scorer_in(
-    task: &Task,
-    scoreable: &ScoreableTrial,
-    record: &ScorerRecord,
+    scoring: Scoring<'_>,
     harnesses: Harnesses,
-    config: &FactoryConfig,
-    under: &Under,
     own: OwnDir<'_>,
 ) -> Result<(Correctness, Leak), Unscored> {
+    let Scoring {
+        task,
+        scoreable,
+        record,
+        config,
+        repo,
+        under,
+    } = scoring;
     let repository = own.path.join(COMMITS);
     let built = Mutex::new(None);
     let prepared = Setting::prepare(
         task,
         config,
+        repo,
         &under.clock,
         &own.path.join("store"),
         &repository,
@@ -740,10 +744,9 @@ async fn scorer_in(
         own.clones(),
         &under.usage_limit,
     );
-    let resolved =
-        config
-            .work
-            .for_scorer(&config.scorer, &setting.repo.settings, &config.operator_env);
+    let resolved = config
+        .work
+        .for_scorer(&config.scorer, &setting.repo, &config.operator_env);
     let given = config
         .linewright_env
         .given(&resolved.session_env, resolved.model.value.harness());

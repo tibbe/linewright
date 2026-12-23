@@ -1,7 +1,8 @@
 //! Linewright's files in the repository, as each poll reads them from the
 //! default branch.
 
-use linewright_core::repo_files::FileError;
+use linewright_core::pipeline::FilesRead;
+use linewright_core::repo_files::{FileError, RepoLayer};
 use linewright_core::testing::*;
 
 const CONFIG: &str = ".linewright/config.yaml";
@@ -40,4 +41,20 @@ async fn a_file_on_another_branch_is_not_read() {
     commit_on(&world, "elsewhere", &[(CONFIG, "max-runs: 9\n")]).await;
 
     assert_eq!(unusable(world).await, []);
+}
+
+#[test_log::test]
+fn the_settings_of_kept_files_are_those_of_their_config_yaml_or_its_problems() {
+    let kept = |config: &[u8]| FilesRead::new([("config.yaml".to_owned(), config.to_vec())]);
+
+    let none = RepoLayer::settings_of(&FilesRead::new([]));
+    let usable = RepoLayer::settings_of(&kept(b"model: claude/opus\n"));
+    let unusable = RepoLayer::settings_of(&kept(b"model: opus\n"));
+
+    assert!(none.is_ok() && usable.is_ok(), "{none:?} {usable:?}");
+    let problems = unusable.expect_err("`model: opus` names no harness");
+    assert!(
+        !problems.is_empty() && problems.iter().all(|file| file.path == CONFIG),
+        "{problems:?}"
+    );
 }
