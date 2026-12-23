@@ -7,7 +7,9 @@ A pipeline, one file in your repository, lists the steps that its work goes
 through. An event on GitHub, such as a label on an issue or a merged change to
 the spec, starts a run of it. [Claude Code](https://code.claude.com) or
 [Google Antigravity](https://antigravity.google) agents do the work of each
-stage until a pull request is ready for you.
+stage. The pipeline to start from takes a merged spec change or an issue to a
+pull request, then answers each finished check, review, comment and conflict on
+that pull request until it merges.
 
 ## How it works
 
@@ -56,7 +58,8 @@ stage until a pull request is ready for you.
    ```
 
 6. Label an issue `needs-triage`. Linewright triages it, designs it and builds
-   it into a pull request.
+   it into a pull request. It then fixes the pull request's failed checks,
+   answers your reviews and comments, resolves its conflicts and merges it.
 
 To run it in a container, see
 [Running Linewright](docs/running.md#run-it-in-a-container).

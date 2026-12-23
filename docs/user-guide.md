@@ -51,15 +51,25 @@ Review Linewright's pull requests on GitHub just as you would review a
 teammate's:
 
 - **Request changes or leave comments.** In the starter pipeline, a comment or
-  review on Linewright's pull request starts a rework stage. An agent updates
-  the branch, replies in your review threads, resolves addressed threads, and
-  requests another review.
+  review on Linewright's pull request starts a run of the `shepherd` stage. Its
+  agent updates the branch, replies in your review threads, resolves addressed
+  threads, and requests another review.
 - **Push your own commits.** You can push commits directly to the pull request
   branch. Linewright refuses any push from an agent that would overwrite commits
   pushed by someone else.
+- **Leave failed checks and conflicts to Linewright.** In the starter
+  pipeline, when the checks on the pull request's head commit finish or the
+  pull request comes to conflict with its base, a run of `shepherd` fixes the
+  failure or resolves the conflict and pushes. After 5 runs from finished
+  checks without a person acting on the pull request, Linewright stops,
+  comments and adds `ready-for-human`. Comment on the pull request to let it
+  go on.
 - **Merge or close.** Merge the pull request with your preferred merge method,
-  or close it to stop the run. In the starter pipeline, Linewright merges the
-  pull request automatically once checks and required reviews pass.
+  or close it to stop Linewright's work on it. In the starter pipeline,
+  `shepherd` merges the pull request once its checks pass and nothing else
+  blocks the merge, such as a review requesting changes, an unresolved thread
+  or a draft. Where the merge waits for you, your next
+  review or comment starts `shepherd` again, which merges it.
 
 ## Check where work stands
 

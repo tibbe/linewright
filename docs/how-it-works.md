@@ -37,6 +37,29 @@ Linewright refuses a pipeline with a mistake before any run uses it. Every
 repeat has a limit, so no run goes on without end. See
 [Pipeline syntax](pipeline-syntax.md).
 
+## The starter pipeline
+
+The pipeline in [`examples/default/`](../examples/default/) takes a merged
+spec change or an issue to a pull request, and then answers each event on that
+pull request until it merges. A spec change is designed into issues. An issue
+is triaged, designed, and built by `implement`, which opens the pull request
+and ends its run.
+
+From then on, no run waits on the pull request. Each event on it, such as its
+checks finishing, a review, a comment or a conflict with its base, starts a
+short run of the single `shepherd` stage. `shepherd` runs on the `implement`
+worker, so its session continues the session that wrote the change, and it knows
+why the change is as it is. Its agent fixes failed checks, answers feedback and
+resolves conflicts, and pushes, which brings the next event once the new
+commit's checks finish. Once the checks pass and nothing blocks the merge, it
+merges the pull request. Where it can't go on, it hands the pull request to a
+person with the `ready-for-human` label.
+
+A push that fails its checks starts the next run, which can push again. So the
+entry for finished checks has a `limit` of 5: after 5 runs from it without a
+person acting on the pull request, Linewright hands the pull request to a
+person instead of starting another.
+
 ## Runs and items
 
 A run is one pass through the pipeline, from the stage that its `on` entry names

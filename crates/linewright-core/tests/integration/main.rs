@@ -45,6 +45,7 @@ mod scorer;
 mod secrets;
 mod session_continuation;
 mod spec_check;
+mod starter_pipeline;
 mod startup;
 mod status;
 mod store;

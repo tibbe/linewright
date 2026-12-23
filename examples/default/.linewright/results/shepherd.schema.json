@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The result of answering an event on a pull request",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `pushed`: it pushed commits to the pull request's branch, and its checks run again; `answered`: it answered the event without a push, and the pull request waits for its next event; `merged`: it asked for the pull request's merge, as nothing blocks it; `needs-a-person`: the pull request needs a person",
+      "enum": [
+        "pushed",
+        "answered",
+        "merged",
+        "needs-a-person"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}
