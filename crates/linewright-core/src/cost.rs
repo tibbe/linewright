@@ -3,6 +3,7 @@
 //! the pricing catalog's.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,83 @@ impl TryFrom<f64> for Usd {
 
     fn try_from(dollars: f64) -> Result<Usd, String> {
         Usd::new(dollars).ok_or_else(|| format!("{dollars} is not an amount of dollars"))
+    }
+}
+
+/// An amount in whole micro-dollars, so that sums of it are exact in any
+/// order. It shows in dollars to the nearest cent, such as `"$42.18"`, and
+/// serializes as a number of dollars.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    schemars::JsonSchema,
+)]
+#[serde(into = "f64")]
+pub struct Money(u64);
+
+impl Money {
+    pub const ZERO: Money = Money(0);
+
+    const MICROS_PER_DOLLAR: f64 = 1_000_000.0;
+
+    const MICROS_PER_CENT: u64 = 10_000;
+}
+
+impl From<Usd> for Money {
+    /// Rounds to the nearest micro-dollar.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a `Usd` is finite and not negative, and the cast saturates past `u64`"
+    )]
+    fn from(usd: Usd) -> Money {
+        Money((usd.dollars() * Money::MICROS_PER_DOLLAR).round() as u64)
+    }
+}
+
+impl From<Money> for f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "amounts below 2^53 micro-dollars, $9 billion, are exact"
+    )]
+    fn from(money: Money) -> f64 {
+        money.0 as f64 / Money::MICROS_PER_DOLLAR
+    }
+}
+
+impl std::ops::Add for Money {
+    type Output = Money;
+
+    /// Saturates at the most a `u64` of micro-dollars holds.
+    fn add(self, other: Money) -> Money {
+        Money(self.0.saturating_add(other.0))
+    }
+}
+
+impl std::ops::AddAssign for Money {
+    fn add_assign(&mut self, other: Money) {
+        *self = *self + other;
+    }
+}
+
+impl std::iter::Sum for Money {
+    fn sum<I: Iterator<Item = Money>>(iter: I) -> Money {
+        iter.fold(Money::ZERO, |sum, money| sum + money)
+    }
+}
+
+impl fmt::Display for Money {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let cents = self.0.saturating_add(Money::MICROS_PER_CENT / 2) / Money::MICROS_PER_CENT;
+        write!(f, "${}.{:02}", cents / 100, cents % 100)
     }
 }
 
