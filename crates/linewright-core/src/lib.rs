@@ -48,6 +48,7 @@ pub mod host;
 pub mod html;
 pub mod http;
 pub mod input;
+pub mod json_rpc;
 pub mod layer;
 pub mod listening;
 pub mod logs;

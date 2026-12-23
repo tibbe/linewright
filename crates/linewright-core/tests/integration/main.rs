@@ -29,6 +29,7 @@ mod harness;
 mod host;
 mod input;
 mod journal;
+mod json_rpc;
 mod local_store;
 mod logs;
 mod loops_and_schedules;
