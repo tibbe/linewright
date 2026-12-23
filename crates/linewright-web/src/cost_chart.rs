@@ -10,7 +10,8 @@ use std::cmp::Reverse;
 
 use chrono::{Datelike as _, NaiveDate};
 
-use linewright_core::dashboard::{Bucket, CostByStage, Money, SeriesName};
+use linewright_core::cost::Money;
+use linewright_core::dashboard::{Bucket, CostByStage, SeriesName};
 
 /// What the card draws of a window's figures.
 pub(super) enum CostChart {
