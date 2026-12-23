@@ -9,6 +9,8 @@
 //! - `fake_claude_running`: the one fake `claude`, carrying out a `Scenario`
 //!   of `Step`s; `fake_claude_turning`, carrying out `Step`s on each turn.
 //! - `fake_agy_running`: the one fake `agy`, carrying out its own `Scenario`.
+//! - `fake_codex_running`: the one fake `codex`, carrying out its own
+//!   `Scenario`.
 
 use std::path::Path;
 
@@ -131,5 +133,21 @@ pub fn fake_agy_running(
     )
     .unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-agy"), &program).unwrap();
+    program
+}
+
+/// The one fake `codex`, as `dir/codex`, carrying out `scenario`, which it
+/// finds beside it, as `dir/codex.json`.
+pub fn fake_codex_running(
+    dir: &Path,
+    scenario: &linewright::fake_codex::scenario::Scenario,
+) -> std::path::PathBuf {
+    let program = dir.join("codex");
+    std::fs::write(
+        dir.join("codex.json"),
+        serde_json::to_string(scenario).unwrap(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-codex"), &program).unwrap();
     program
 }

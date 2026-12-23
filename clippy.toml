@@ -15,3 +15,5 @@ disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "read `Clock::now`, which a test's fake clock decides" },
     { path = "chrono::Utc::now", reason = "read `Clock::now`, which a test's fake clock decides" },
 ]
+# https://doc.rust-lang.org/clippy/lint_configuration.html#doc-valid-idents
+doc-valid-idents = ["OpenAI", ".."]

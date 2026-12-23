@@ -8,6 +8,7 @@ mod benchmark_run_runs;
 mod benchmark_runs;
 mod benchmarks;
 mod capture;
+mod codex;
 mod config;
 mod continuation;
 mod environment_shown;

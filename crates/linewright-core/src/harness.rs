@@ -22,16 +22,22 @@ use crate::work_settings::{Effort, Model, ModelName};
 pub enum HarnessKind {
     Antigravity,
     Claude,
+    Codex,
 }
 
 impl HarnessKind {
-    pub const ALL: [HarnessKind; 2] = [HarnessKind::Antigravity, HarnessKind::Claude];
+    pub const ALL: [HarnessKind; 3] = [
+        HarnessKind::Antigravity,
+        HarnessKind::Claude,
+        HarnessKind::Codex,
+    ];
 
     /// Its name, as a model's prefix gives it.
     pub const fn name(self) -> &'static str {
         match self {
             HarnessKind::Antigravity => "antigravity",
             HarnessKind::Claude => "claude",
+            HarnessKind::Codex => "codex",
         }
     }
 

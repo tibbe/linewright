@@ -1,0 +1,314 @@
+//! What a turn's conversation with `codex app-server` decides: the answer
+//! to each request of the server's, what the turn's notifications tell, and
+//! the outcome of the turn they end.
+
+use std::collections::HashMap;
+use std::io::Write as _;
+
+use linewright_core::harness::{SessionError, Turn, TurnLog};
+use linewright_core::json_rpc::{self, Handler, Refusal};
+use linewright_core::redaction::Redaction;
+use linewright_core::transcript::{self, Translator as _};
+use serde_json::{Value, json};
+
+use crate::Translator;
+use crate::protocol::{
+    CommandApproval, CommandDecision, Elicitation, ElicitationAction, FileChangeApproval,
+    FileChangeDecision, GrantScope, Item, ItemCompleted, PermissionsGrant, PermissionsRequest,
+    Review, ReviewDecision, TurnCompleted, TurnError, TurnStatus, method,
+};
+
+/// The code of the refusal of a request for a person's input, JSON-RPC's
+/// first code for an error of the server's own:
+/// <https://www.jsonrpc.org/specification#error_object>.
+const NO_PERSON: i64 = -32000;
+
+/// The answer to the server's request of `method` with `params`, so that a
+/// turn never waits for a person: an approval is granted for the session,
+/// a question for the user and an MCP server's elicitation declined, and
+/// any other request refused as one the harness does not handle.
+///
+/// # Errors
+///
+/// The refusal of a question for the user, and of a request of a method the
+/// harness does not handle.
+pub(crate) fn answer(method: &str, params: Value) -> Result<Value, Refusal> {
+    let answer = match method {
+        method::COMMAND_APPROVAL => json!(CommandApproval {
+            decision: CommandDecision::AcceptForSession,
+        }),
+        method::FILE_CHANGE_APPROVAL => json!(FileChangeApproval {
+            decision: FileChangeDecision::AcceptForSession,
+        }),
+        method::PERMISSIONS_APPROVAL => {
+            let asked = serde_json::from_value::<PermissionsRequest>(params)
+                .map_or(Value::Null, |asked| asked.permissions);
+            json!(PermissionsGrant {
+                permissions: if asked.is_null() { json!({}) } else { asked },
+                scope: GrantScope::Session,
+            })
+        }
+        method::EXEC_COMMAND_APPROVAL | method::APPLY_PATCH_APPROVAL => json!(Review {
+            decision: ReviewDecision::ApprovedForSession,
+        }),
+        method::ELICITATION => json!(Elicitation {
+            action: ElicitationAction::Decline,
+        }),
+        method::USER_INPUT => {
+            return Err(Refusal {
+                code: NO_PERSON,
+                message: "no person takes part in this session to answer".into(),
+            });
+        }
+        other => return Err(Refusal::method_not_found(other)),
+    };
+    Ok(answer)
+}
+
+/// How the session's own turn ended, as `turn/completed` told it, and the
+/// text of the last message of the session's own thread it completed.
+pub(crate) struct Completed {
+    pub turn: crate::protocol::Turn,
+    pub message: Option<String>,
+}
+
+/// What a turn's conversation tells, as the connection reads it: it keeps
+/// each line's records in the session's output, and follows the session's
+/// own thread and turn.
+pub(crate) struct Follower<'a> {
+    pub redaction: &'a Redaction,
+    pub clock: &'a dyn linewright_core::clock::Clock,
+    /// Where the turn's records go, if it could be opened.
+    pub output: Option<std::fs::File>,
+    pub translator: Translator,
+    pub log: TurnLog,
+    /// The session's own thread, once it is open.
+    pub thread: Option<String>,
+    /// The session's turn, once it has started.
+    pub turn: Option<String>,
+    /// The text of the last message of the session's own thread in each of
+    /// its turns.
+    messages: HashMap<String, String>,
+    /// Each turn of the session's own thread that has completed.
+    completed: HashMap<String, crate::protocol::Turn>,
+}
+
+impl<'a> Follower<'a> {
+    pub fn new(
+        redaction: &'a Redaction,
+        clock: &'a dyn linewright_core::clock::Clock,
+        output: Option<std::fs::File>,
+    ) -> Follower<'a> {
+        Follower {
+            redaction,
+            clock,
+            output,
+            translator: Translator::default(),
+            log: TurnLog::default(),
+            thread: None,
+            turn: None,
+            messages: HashMap::new(),
+            completed: HashMap::new(),
+        }
+    }
+
+    /// Writes `line`, ended, to the output.
+    pub fn write(&mut self, line: &str) {
+        if let Some(output) = self.output.as_mut() {
+            let _ = output.write_all(format!("{line}\n").as_bytes());
+        }
+    }
+
+    /// Writes the line that ends the turn's records.
+    pub fn end_output(&mut self) {
+        let marker = transcript::turn_ended_marker(self.clock.now());
+        self.write(&marker);
+        if let Some(output) = self.output.as_mut() {
+            let _ = output.flush();
+        }
+    }
+
+    fn own(&self, thread: &str) -> bool {
+        self.thread.as_deref() == Some(thread)
+    }
+}
+
+impl Handler for Follower<'_> {
+    type Output = Completed;
+
+    fn line(&mut self, line: &str) {
+        let line = self.redaction.apply(line);
+        let records: Vec<String> = self
+            .translator
+            .line(&line)
+            .iter()
+            .map(transcript::Record::line)
+            .collect();
+        for record in records {
+            self.write(&record);
+        }
+    }
+
+    fn notification(&mut self, method: &str, params: Value) {
+        match method {
+            method::ITEM_COMPLETED => {
+                let Ok(completed) = serde_json::from_value::<ItemCompleted>(params) else {
+                    return;
+                };
+                if let Item::AgentMessage(said) = Item::of(&completed.item)
+                    && self.own(&completed.thread_id)
+                {
+                    self.log.said(&said.text);
+                    self.messages.insert(completed.turn_id, said.text);
+                }
+            }
+            method::TURN_COMPLETED => {
+                let Ok(completed) = serde_json::from_value::<TurnCompleted>(params) else {
+                    return;
+                };
+                if self.own(&completed.thread_id) {
+                    self.completed
+                        .insert(completed.turn.id.clone(), completed.turn);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, Refusal> {
+        answer(method, params)
+    }
+
+    fn finished(&mut self) -> Option<Completed> {
+        let turn = self.completed.remove(self.turn.as_deref()?)?;
+        let message = self.messages.remove(&turn.id);
+        Some(Completed { turn, message })
+    }
+}
+
+/// The outcome of the turn of the thread `thread` that ended as `completed`
+/// says.
+pub(crate) fn classify(
+    thread: String,
+    completed: Completed,
+    log_tail: String,
+) -> Result<Turn, SessionError> {
+    let Completed { turn, message } = completed;
+    if turn.status == TurnStatus::Completed {
+        return match message.filter(|message| !message.trim().is_empty()) {
+            Some(message) => Ok(Turn {
+                session: thread,
+                message,
+                log_tail,
+            }),
+            None => Err(SessionError::NoResult {
+                why: "the harness completed the turn without a message".into(),
+                log_tail,
+            }),
+        };
+    }
+    let info = turn
+        .error
+        .as_ref()
+        .and_then(|error| error.info())
+        .map(str::to_string);
+    let transient = turn.error.as_ref().is_some_and(TurnError::is_transient);
+    let said = turn.error.map(|error| error.message);
+    if turn.status == TurnStatus::Failed
+        && transient
+        && let Some(info) = info.as_deref()
+    {
+        return Err(SessionError::Infrastructure(match said {
+            Some(said) => format!("the harness's service failed ({info}): {said}"),
+            None => format!("the harness's service failed ({info})"),
+        }));
+    }
+    let status = match turn.status {
+        TurnStatus::Interrupted => "interrupted",
+        TurnStatus::InProgress => "inProgress",
+        TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Unknown => "failed",
+    };
+    Err(SessionError::Errored {
+        kind: info.unwrap_or_else(|| status.to_string()),
+        result: said,
+        log_tail,
+    })
+}
+
+/// The outcome of a turn whose conversation failed with `error` before the
+/// turn completed, the harness having exited as `exited` says, if it did: a
+/// stream broken by the harness's exit is the exit's, not the
+/// infrastructure's.
+pub(crate) fn broken_off(
+    error: &json_rpc::Error,
+    exited: Option<&std::io::Result<std::process::ExitStatus>>,
+    log_tail: String,
+) -> SessionError {
+    match error {
+        json_rpc::Error::Io { .. } if !matches!(exited, Some(Ok(_))) => {
+            SessionError::Infrastructure(error.to_string())
+        }
+        json_rpc::Error::Ended { .. } | json_rpc::Error::Io { .. } => SessionError::NoResult {
+            why: match exited {
+                Some(Ok(status)) => {
+                    format!("the harness exited ({status}) before the turn completed")
+                }
+                Some(Err(e)) => format!("the harness could not be waited for: {e}"),
+                None => "the harness closed its output before the turn completed".into(),
+            },
+            log_tail,
+        },
+        json_rpc::Error::Refused {
+            method,
+            code,
+            message,
+        } => SessionError::Errored {
+            kind: "refused".into(),
+            result: Some(format!("{method}: {message} ({code})")),
+            log_tail,
+        },
+        json_rpc::Error::Malformed { .. } => SessionError::Infrastructure(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    #[test_log::test]
+    fn a_stream_broken_by_codex_exiting_is_no_result_naming_its_exit() {
+        let error = json_rpc::Error::Io {
+            method: Some("turn/start"),
+            error: std::io::ErrorKind::BrokenPipe.into(),
+        };
+        let exited = Ok(std::process::ExitStatus::from_raw(3 << 8));
+
+        let ended = broken_off(&error, Some(&exited), "tail".into());
+
+        let SessionError::NoResult { why, log_tail } = ended else {
+            panic!("expected no result, got {ended:?}");
+        };
+        assert_eq!(
+            why,
+            "the harness exited (exit status: 3) before the turn completed"
+        );
+        assert_eq!(log_tail, "tail");
+    }
+
+    #[test_log::test]
+    fn a_stream_broken_while_codex_runs_fails_on_its_infrastructure() {
+        let error = json_rpc::Error::Io {
+            method: Some("turn/start"),
+            error: std::io::ErrorKind::BrokenPipe.into(),
+        };
+
+        let ended = broken_off(&error, None, "tail".into());
+
+        assert!(
+            matches!(ended, SessionError::Infrastructure(_)),
+            "{ended:?}"
+        );
+    }
+}

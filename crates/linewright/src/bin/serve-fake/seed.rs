@@ -197,6 +197,59 @@ pub async fn split_on_antigravity(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// Has the seed's splitter run its sessions on Codex's `gpt-5.5`.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub async fn split_on_codex(store: &LocalStore) -> Result<()> {
+    let splitter = "    session-env: { FAKE_CLAUDE_STAGE: split }\n";
+    anyhow::ensure!(
+        PIPELINE.contains(splitter),
+        "the seed's pipeline names no splitter"
+    );
+    let pipeline = PIPELINE.replace(splitter, &format!("    model: codex/gpt-5.5\n{splitter}"));
+    store
+        .commit(
+            MAINTAINER,
+            DEFAULT_BRANCH,
+            &[(".linewright/pipeline.yaml", &pipeline)],
+            "Split on Codex",
+        )
+        .await?;
+    Ok(())
+}
+
+/// What the fake `codex` does on the splitter's turns: says how it splits
+/// the work, then answers as `splitting` does.
+pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
+    use linewright::fake_codex::scenario::{Scenario, Step};
+    let said = |text: &str| Step::AgentMessage {
+        text: text.into(),
+        thread: None,
+    };
+    let answer = json!({
+        "outcome": "split",
+        "outputs": [
+            {"type": "create_issue", "temporary_id": "lw_figure", "title": "Work out a session's duration", "body": "From its start to its end."},
+            {"type": "create_issue", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": "lw_figure"},
+        ],
+    });
+    let steps = vec![
+        Step::Sleep(BRISK_MILLIS),
+        said("Two pieces: the figure, then its place."),
+        Step::Sleep(BRISK_MILLIS),
+        said("The pieces do not overlap."),
+        Step::Sleep(BRISK_MILLIS),
+        said(&answer.to_string()),
+        Step::Complete,
+    ];
+    Scenario {
+        stages: std::collections::BTreeMap::from([("split".into(), steps)]),
+        ..Scenario::default()
+    }
+}
+
 /// What the fake `agy` does on the splitter's turns: reads, runs a command
 /// that fails and one that passes, writes a file, has a sub-agent review the
 /// pieces, then answers as `splitting` does.

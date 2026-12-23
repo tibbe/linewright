@@ -48,6 +48,7 @@ clap = { workspace = true }
 hyper = { workspace = true }
 linewright-antigravity = { workspace = true }
 linewright-claude = { workspace = true }
+linewright-codex = { workspace = true }
 linewright-core = { workspace = true }
 linewright-db = { workspace = true }
 linewright-github = { workspace = true }

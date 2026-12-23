@@ -2107,6 +2107,7 @@ dependencies = [
  "linewright",
  "linewright-antigravity",
  "linewright-claude",
+ "linewright-codex",
  "linewright-core",
  "linewright-db",
  "linewright-github",
@@ -2159,6 +2160,18 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "linewright-codex"
+version = "0.31.0"
+dependencies = [
+ "async-trait",
+ "linewright-core",
+ "serde",
+ "serde_json",
+ "test-log",
+ "tokio",
 ]
 
 [[package]]

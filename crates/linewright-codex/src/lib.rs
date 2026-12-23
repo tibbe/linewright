@@ -1,0 +1,432 @@
+//! OpenAI Codex's harness: sessions run through `codex app-server`,
+//! unmodified, which speaks JSON-RPC over its standard streams, one message
+//! to a line: <https://developers.openai.com/codex/app-server>. Each turn
+//! runs one `codex app-server`, which starts or resumes the session's thread
+//! and runs the turn in it.
+
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use linewright_core::child;
+use linewright_core::cost::TurnSpend;
+use linewright_core::harness::{
+    GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionRef, SessionSpec,
+    Turn, Variables,
+};
+use linewright_core::json_rpc::{self, Connection, Envelope};
+use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
+use linewright_core::store::TOKEN_VARIABLES;
+use linewright_core::transcript::{self, StartedBy};
+use linewright_core::work_settings::{Effort, ModelName};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+mod effort;
+pub mod protocol;
+mod translator;
+mod turn;
+
+pub use translator::Translator;
+
+use crate::protocol::{
+    ApiKeyLogin, ApiKeyType, ApprovalPolicy, ClientInfo, InitializeParams, SandboxMode, TextInput,
+    TextType, ThreadOpened, ThreadResumeParams, ThreadStartParams, TurnStartParams, TurnStarted,
+    method,
+};
+use crate::turn::{Completed, Follower, broken_off, classify};
+
+/// OpenAI Codex, running sessions with its settings.
+pub struct Codex(pub HarnessSettings);
+
+/// The key Codex signs in with first:
+/// <https://developers.openai.com/codex/auth>.
+const CODEX_API_KEY: &str = "CODEX_API_KEY";
+
+/// The key Codex signs in with where `CODEX_API_KEY` is not set:
+/// <https://developers.openai.com/codex/auth>.
+const OPENAI_API_KEY: &str = "OPENAI_API_KEY";
+
+/// Codex's variables, and OpenAI's, whose variables every session is given.
+const PASSED: [&str; 3] = ["CODEX_*", "OPENAI_*", "DBUS_SESSION_BUS_ADDRESS"];
+
+/// The variables of `PASSED` that Codex's harness reads a credential from,
+/// in the order it takes them.
+const CREDENTIAL_VARIABLES: [&str; 2] = [CODEX_API_KEY, OPENAI_API_KEY];
+
+/// Codex's program.
+pub const PROGRAM: Program = Program {
+    name: "codex",
+    variables: Variables {
+        pass: &PASSED,
+        credentials: &CREDENTIAL_VARIABLES,
+        headers: &[],
+        settings: &[],
+    },
+    translator: || Box::new(Translator::default()),
+};
+
+/// The settings each turn overrides Codex's with: that it never updates
+/// itself: <https://developers.openai.com/codex/config-reference>.
+const NO_UPDATE: &str = "check_for_update_on_startup=false";
+
+/// The setting that keeps the credentials of a sign-in in memory alone, so
+/// that a key never replaces the host's login:
+/// <https://developers.openai.com/codex/config-reference>.
+const EPHEMERAL_CREDENTIALS: &str = "cli_auth_credentials_store=\"ephemeral\"";
+
+/// How long the harness waits for `codex app-server` to exit once its
+/// standard input has closed, before it ends it, and then for its standard
+/// error to close, before it stops reading it.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
+
+/// What Linewright sets for a session, over any variable of the same name
+/// the session's `environment` gives it. `gh_config` is the configuration
+/// of `gh` a gate serves, if any.
+fn set_for_session<'a>(
+    scratch: &'a Path,
+    github_token: &'a str,
+    gh_config: Option<&'a Path>,
+) -> Vec<(&'static str, &'a OsStr)> {
+    let mut set = vec![
+        (TEMPORARY_DIRECTORY, scratch.as_os_str()),
+        (TOKEN_VARIABLES[0], OsStr::new(github_token)),
+        (TOKEN_VARIABLES[1], OsStr::new(github_token)),
+    ];
+    if let Some(config) = gh_config {
+        set.push((GH_CONFIG_DIR, config.as_os_str()));
+    }
+    set
+}
+
+/// The API key `environment` signs a session in with: the value of the
+/// first of [`CREDENTIAL_VARIABLES`] it sets and leaves not empty, a later
+/// value of a variable winning over an earlier one as in a spawned
+/// command's. `None` signs it in with the host's login.
+fn api_key(environment: &[(OsString, OsString)]) -> Option<String> {
+    CREDENTIAL_VARIABLES.iter().find_map(|name| {
+        environment
+            .iter()
+            .rfind(|(variable, _)| variable == name)
+            .map(|(_, value)| value.to_string_lossy().into_owned())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// The session a turn is of.
+#[derive(Clone, Copy)]
+enum Session<'a> {
+    /// A new thread, started by the session's brief.
+    Start,
+    /// The thread of the ID, which Codex keeps.
+    Resume(&'a str),
+}
+
+impl Session<'_> {
+    fn started_by(self) -> StartedBy {
+        match self {
+            Session::Start => StartedBy::Brief,
+            Session::Resume(_) => StartedBy::FollowUp,
+        }
+    }
+}
+
+/// A turn of a session, as the session's record keeps it in
+/// [`TURN_LINES`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct TurnLine {
+    thread_id: String,
+    turn_id: String,
+}
+
+/// The file, in a session's record, of its turns, one [`TurnLine`] to a
+/// line.
+const TURN_LINES: &str = "transcript.jsonl";
+
+/// Appends `text` to the file `path`, making it where it is missing.
+async fn append(path: &Path, text: &str) {
+    let file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .await;
+    if let Ok(mut file) = file {
+        let _ = file.write_all(text.as_bytes()).await;
+        let _ = file.flush().await;
+    }
+}
+
+/// How a turn's conversation ended: the thread and the end of its turn, or
+/// the error that broke it off.
+type Conversed = Result<(String, Completed), json_rpc::Error>;
+
+impl Codex {
+    /// A turn of `session`, sent `prompt`, with all it keeps and answers
+    /// redacted. Its start and its end are reported as they come; a turn
+    /// whose `codex` is not found reports neither.
+    async fn turn(
+        &self,
+        spec: &SessionSpec,
+        session: Session<'_>,
+        prompt: &str,
+    ) -> Result<Turn, SessionError> {
+        let (command, key) = self.command(spec)?;
+        spec.report.report(Reported::TurnStarted);
+        let turn = self
+            .unredacted_turn(spec, command, key, session, prompt)
+            .await;
+        spec.report.report(Reported::TurnEnded(TurnSpend::None));
+        turn.map(|turn| turn.redacted(&self.0.redaction))
+            .map_err(|error| error.redacted(&self.0.redaction))
+    }
+
+    async fn unredacted_turn(
+        &self,
+        spec: &SessionSpec,
+        mut command: child::ContainedCommand,
+        key: Option<String>,
+        session: Session<'_>,
+        prompt: &str,
+    ) -> Result<Turn, SessionError> {
+        command.args(["app-server", "-c", NO_UPDATE]);
+        if key.is_some() {
+            command.args(["-c", EPHEMERAL_CREDENTIALS]);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().await.map_err(|e| {
+            SessionError::Infrastructure(format!("starting {}: {e}", self.0.program.name))
+        })?;
+        let stdin = child.stdin.take().expect("stdin is piped");
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        let errors = Arc::new(Mutex::new(String::new()));
+        let mut read_errors = tokio::spawn({
+            let errors = errors.clone();
+            async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut errors = errors.lock().expect("the errors' lock is not poisoned");
+                    errors.push_str(&line);
+                    errors.push('\n');
+                }
+            }
+        });
+        let output = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(spec.record.join(transcript::OUTPUT))
+            .ok();
+        let mut follower = Follower::new(&self.0.redaction, self.0.clock.as_ref(), output);
+        follower.write(&transcript::turn_marker(
+            self.0.clock.now(),
+            session.started_by(),
+        ));
+        let mut connection = Connection::new(stdout, stdin, Envelope::Bare);
+        let conversed = tokio::select! {
+            biased;
+            conversed = self.converse(&mut connection, &mut follower, spec, key, session, prompt) => {
+                Some(conversed)
+            }
+            () = spec.waits.deadline().reached() => None,
+        };
+        drop(connection);
+        let exited = match conversed {
+            Some(_) => tokio::select! {
+                status = child.wait() => Some(status),
+                () = self.0.clock.sleep(EXIT_GRACE) => None,
+            },
+            None => None,
+        };
+        child.end().await;
+        tokio::select! {
+            _ = &mut read_errors => {}
+            () = self.0.clock.sleep(EXIT_GRACE) => read_errors.abort(),
+        }
+        let errors = std::mem::take(&mut *errors.lock().expect("the errors' lock is not poisoned"));
+        follower.log.wrote_errors(self.0.redaction.apply(&errors));
+        let _ = tokio::fs::write(spec.record.join("stderr.log"), follower.log.errors()).await;
+        let Some(conversed) = conversed else {
+            return Err(SessionError::TimedOut {
+                log_tail: follower.log.tail(),
+            });
+        };
+        follower.end_output();
+        match conversed {
+            Ok((thread, completed)) => classify(thread, completed, follower.log.tail()),
+            Err(error) => Err(broken_off(&error, exited.as_ref(), follower.log.tail())),
+        }
+    }
+
+    /// Signs in with `key`, if any, opens the thread of `session`, starts a
+    /// turn in it sent `prompt`, keeping a line of it in the session's
+    /// record, and follows it until it completes.
+    async fn converse(
+        &self,
+        connection: &mut Connection,
+        follower: &mut Follower<'_>,
+        spec: &SessionSpec,
+        key: Option<String>,
+        session: Session<'_>,
+        prompt: &str,
+    ) -> Conversed {
+        let client_info = ClientInfo {
+            name: "linewright".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        };
+        connection
+            .call::<Value, _>(
+                method::INITIALIZE,
+                json!(InitializeParams { client_info }),
+                follower,
+            )
+            .await?;
+        connection.notify(method::INITIALIZED, json!({})).await?;
+        if let Some(api_key) = key {
+            let login = ApiKeyLogin {
+                r#type: ApiKeyType::ApiKey,
+                api_key,
+            };
+            connection
+                .call::<Value, _>(method::LOGIN, json!(login), follower)
+                .await?;
+        }
+        let cwd = spec.dir.to_string_lossy().into_owned();
+        let model = spec.model.name().as_str().to_string();
+        let opened: ThreadOpened = match session {
+            Session::Start => {
+                let params = ThreadStartParams {
+                    cwd,
+                    model,
+                    approval_policy: ApprovalPolicy::Never,
+                    sandbox: SandboxMode::DangerFullAccess,
+                };
+                connection
+                    .call(method::THREAD_START, json!(params), follower)
+                    .await?
+            }
+            Session::Resume(thread_id) => {
+                let params = ThreadResumeParams {
+                    thread_id: thread_id.to_string(),
+                    cwd,
+                    model,
+                    approval_policy: ApprovalPolicy::Never,
+                    sandbox: SandboxMode::DangerFullAccess,
+                };
+                connection
+                    .call(method::THREAD_RESUME, json!(params), follower)
+                    .await?
+            }
+        };
+        spec.report.report(Reported::Model(opened.model));
+        let thread = opened.thread.id;
+        follower.thread = Some(thread.clone());
+        let params = TurnStartParams {
+            thread_id: thread.clone(),
+            input: vec![TextInput {
+                r#type: TextType::Text,
+                text: prompt.to_string(),
+            }],
+            effort: spec.effort.map(|effort| effort.name().to_string()),
+        };
+        let started: TurnStarted = connection
+            .call(method::TURN_START, json!(params), follower)
+            .await?;
+        let line = TurnLine {
+            thread_id: thread.clone(),
+            turn_id: started.turn.id.clone(),
+        };
+        let line = serde_json::to_string(&line).expect("a turn's line serializes");
+        append(&spec.record.join(TURN_LINES), &format!("{line}\n")).await;
+        follower.turn = Some(started.turn.id);
+        let completed = connection.listen(follower).await?;
+        Ok((thread, completed))
+    }
+
+    /// `codex`'s command in the session's directory and environment, and
+    /// the API key that environment signs it in with, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::NotInstalled`] when `codex` is not on `serve`'s
+    /// `PATH`.
+    fn command(
+        &self,
+        spec: &SessionSpec,
+    ) -> Result<(child::ContainedCommand, Option<String>), SessionError> {
+        let program = self
+            .0
+            .program
+            .locate()
+            .map_err(SessionError::NotInstalled)?;
+        let environment = self.environment(&spec.environment, &spec.scratch, spec.effort, &spec.gh);
+        let key = api_key(&environment);
+        let mut command = child::contained(&self.0.container, &program);
+        command
+            .current_dir(&spec.dir)
+            .env_clear()
+            .envs(environment.iter().map(|(name, value)| (name, value)));
+        Ok((command, key))
+    }
+}
+
+#[async_trait]
+impl Harness for Codex {
+    fn environment(
+        &self,
+        given: &Given,
+        scratch: &Path,
+        _effort: Option<Effort>,
+        gh: &GhReach,
+    ) -> Vec<(OsString, OsString)> {
+        let set = set_for_session(scratch, &self.0.github_token, gh.config_dir());
+        given
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .chain(
+                set.into_iter()
+                    .map(|(name, value)| (name.into(), value.to_os_string())),
+            )
+            .collect()
+    }
+
+    /// A model not known to take only some levels is given `resolved` as
+    /// it is, for Codex to refuse if its model lacks it.
+    fn effort(&self, model: &ModelName, resolved: Effort) -> Option<Effort> {
+        match effort::levels(model.as_str()) {
+            Some(levels) => resolved.nearest(levels),
+            None => Some(resolved),
+        }
+    }
+
+    fn translator(&self) -> Box<dyn transcript::Translator> {
+        (PROGRAM.translator)()
+    }
+
+    async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {
+        self.turn(spec, Session::Start, &spec.prompt).await
+    }
+
+    /// # Errors
+    ///
+    /// [`SessionError::CannotContinue`] for any copy of a session.
+    async fn resume(
+        &self,
+        spec: &SessionSpec,
+        from: &SessionRef,
+        prompt: &str,
+    ) -> Result<Turn, SessionError> {
+        match from {
+            SessionRef::Id(thread) => self.turn(spec, Session::Resume(thread), prompt).await,
+            SessionRef::Record(_) => Err(SessionError::CannotContinue(
+                "Codex cannot continue a copy of a session yet".into(),
+            )),
+        }
+    }
+}
