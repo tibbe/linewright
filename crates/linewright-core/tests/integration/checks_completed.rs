@@ -268,7 +268,7 @@ async fn push_failing(world: &mut World, pull: Number, attempt: u64) {
 }
 
 /// Linewright's comments on `pull`, in order.
-async fn linewrights_comments(world: &World, pull: Number) -> Vec<String> {
+pub(crate) async fn linewrights_comments(world: &World, pull: Number) -> Vec<String> {
     world
         .store
         .pull_read(pull)

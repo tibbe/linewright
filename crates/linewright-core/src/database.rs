@@ -175,7 +175,17 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(TURN_COSTS),
     no_waits::RECORDS,
     no_waits::TRIAL_OUTPUTS,
+    Migration::Sql(MERGE_NOTICES),
 ];
+
+/// For each pull request, the notice that a skipped merge last posted on
+/// it: of which head, with which reasons, as which comment.
+const MERGE_NOTICES: &str = "CREATE TABLE merge_notices (
+        number INTEGER PRIMARY KEY CHECK (number > 0),
+        head TEXT NOT NULL,
+        reasons TEXT NOT NULL,
+        comment_id TEXT NOT NULL
+    ) STRICT;";
 
 /// The dollar cost of each turn of a session of a run that ended with one,
 /// in whole micro-dollars, with when it ended.

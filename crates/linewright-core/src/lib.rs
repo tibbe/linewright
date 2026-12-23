@@ -51,6 +51,7 @@ pub mod input;
 pub mod layer;
 pub mod listening;
 pub mod logs;
+pub mod merge_notice;
 pub mod name;
 mod open_heads;
 pub mod outputs;

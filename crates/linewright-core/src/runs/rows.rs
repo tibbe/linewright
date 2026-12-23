@@ -23,11 +23,12 @@ use super::{
 };
 use crate::cost::{Figures, Money, SessionCost};
 use crate::database::{parse_time, time_text};
-use crate::domain::{Number, Timestamp};
+use crate::domain::{CommentId, Number, Timestamp};
 use crate::engine::{self, LimitCounts, Limits, Moved};
 use crate::git::CommitId;
 use crate::harness::HarnessKind;
 use crate::input::Input;
+use crate::merge_notice::{MergeNotice, Notice};
 use crate::pipeline::{EntryKey, StageName};
 use crate::session::{Earlier, EarlierFrom, FreshReason, SessionOrigin};
 use crate::work_settings::Model;
@@ -1537,6 +1538,46 @@ pub(super) async fn limit_refused(
     .execute(pool)
     .await
     .context("recording that an entry's limit refused an event")?;
+    Ok(())
+}
+
+pub(super) async fn merge_notice(pool: &SqlitePool, pull: Number) -> Result<Option<MergeNotice>> {
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT head, reasons, comment_id FROM merge_notices WHERE number = ?")
+            .bind(number_row(pull)?)
+            .fetch_optional(pool)
+            .await
+            .context("reading a pull request's merge notice")?;
+    row.map(|(head, reasons, comment)| {
+        Ok(MergeNotice {
+            notice: Notice {
+                head: CommitId::from(head.as_str()),
+                reasons: serde_json::from_str(&reasons)
+                    .context("reading the reasons of a merge notice")?,
+            },
+            comment: CommentId(comment),
+        })
+    })
+    .transpose()
+}
+
+pub(super) async fn merge_noticed(
+    pool: &SqlitePool,
+    pull: Number,
+    notice: &MergeNotice,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO merge_notices (number, head, reasons, comment_id) VALUES (?, ?, ?, ?)
+            ON CONFLICT (number) DO UPDATE SET head = excluded.head,
+                reasons = excluded.reasons, comment_id = excluded.comment_id",
+    )
+    .bind(number_row(pull)?)
+    .bind(notice.notice.head.as_str())
+    .bind(serde_json::to_string(&notice.notice.reasons)?)
+    .bind(&notice.comment.0)
+    .execute(pool)
+    .await
+    .context("recording a pull request's merge notice")?;
     Ok(())
 }
 

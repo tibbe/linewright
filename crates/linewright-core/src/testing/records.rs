@@ -140,7 +140,8 @@ pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
         .await
         .unwrap();
     sqlx::query(
-        "DROP TABLE turn_costs;
+        "DROP TABLE merge_notices;
+        DROP TABLE turn_costs;
         DROP TABLE person_actions;
         DROP TABLE limit_refusals;
         ALTER TABLE runs DROP COLUMN entry_key;",
