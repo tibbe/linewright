@@ -113,8 +113,8 @@ the first entry whose event and filter fit starts it.
   workflow run delivery starts its run from what the delivery says, on any
   commit, without reading that check suite, status or run from GitHub. Like
   every CI delivery, a check run delivery has Linewright check the waits on
-  its commit at once, but it starts no run itself. These CI deliveries start
-  nothing either:
+  its commit at once, but its payload starts no run itself. These CI
+  deliveries start nothing from their payload either:
   - a change that Linewright has already seen, by a poll or by another
     delivery;
   - a check suite's completion, when a later completion of the same check
@@ -123,6 +123,13 @@ the first entry whose event and filter fit starts it.
     has already arrived;
   - a delivery that arrives more than 24 hours after its change;
   - a delivery that arrives before Linewright's first poll.
+- **Pull request checks found by webhook.** While an entry uses
+  `pull_request_checks_completed`, a CI delivery of any kind, check runs
+  included, for the head commit of an open pull request has Linewright read
+  that commit's checks at once, as a poll would, so the event fires within
+  seconds of the checks settling. A delivery for a commit that is no open
+  pull request's head, as Linewright last read the heads, reads nothing
+  more.
 - **Pushes found by webhook.** With webhooks, a push delivery starts its
   `push` run with the paths that one comparison of the branch's heads before
   and after the push gives, so a force push has the paths that GitHub's
