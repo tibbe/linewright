@@ -22,7 +22,7 @@ use super::{
     Standing, StartedBy, StartedItem, State, Visit, VisitKind, WaitingEvent, WaitingEventId,
     WorkerSession, WriteKey,
 };
-use crate::cost::{Figures, SessionCost};
+use crate::cost::{Figures, Money, SessionCost};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
 use crate::engine::{self, LimitCounts, Limits, Moved};
@@ -1178,6 +1178,64 @@ pub(super) async fn worked(
     .await
     .with_context(|| format!("recording that the session {seq} of the run {run} worked"))?;
     Ok(())
+}
+
+pub(super) async fn turn_cost(
+    pool: &SqlitePool,
+    run: RunId,
+    SessionNumber(seq): SessionNumber,
+    ended_at: Timestamp,
+    cost: Money,
+) -> Result<()> {
+    sqlx::query("INSERT INTO turn_costs (run, session, ended_at, micro_usd) VALUES (?, ?, ?, ?)")
+        .bind(run.row()?)
+        .bind(seq)
+        .bind(time_text(ended_at))
+        .bind(i64::try_from(cost.micros()).context("a turn's cost past the database's range")?)
+        .execute(pool)
+        .await
+        .with_context(|| {
+            format!("recording the cost of a turn of the session {seq} of the run {run}")
+        })?;
+    Ok(())
+}
+
+pub(super) async fn session_turn_costs(
+    pool: &SqlitePool,
+    run: RunId,
+    SessionNumber(seq): SessionNumber,
+) -> Result<Money> {
+    let micros: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(micro_usd), 0) FROM turn_costs WHERE run = ? AND session = ?",
+    )
+    .bind(run.row()?)
+    .bind(seq)
+    .fetch_one(pool)
+    .await
+    .with_context(|| {
+        format!("reading what the turns of the session {seq} of the run {run} cost")
+    })?;
+    Ok(Money::from_micros(
+        u64::try_from(micros).context("a negative sum of the turns' costs")?,
+    ))
+}
+
+pub(super) async fn cost_between(
+    pool: &SqlitePool,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<Money> {
+    let micros: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(micro_usd), 0) FROM turn_costs WHERE ended_at >= ? AND ended_at < ?",
+    )
+    .bind(time_text(from))
+    .bind(time_text(to))
+    .fetch_one(pool)
+    .await
+    .context("reading the cost of the turns that ended in a day")?;
+    Ok(Money::from_micros(
+        u64::try_from(micros).context("a negative sum of the turns' costs")?,
+    ))
 }
 
 pub(super) async fn end(

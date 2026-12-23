@@ -149,6 +149,7 @@ pub enum Waited {
 pub enum Named {
     Drain,
     UsageLimit(HarnessKind),
+    DailyCost,
     Environment,
     Files,
     Place,
@@ -159,6 +160,7 @@ impl Named {
         match self {
             Named::Drain => "The drain".into(),
             Named::UsageLimit(harness) => format!("The {harness} usage limit"),
+            Named::DailyCost => "The daily cost limit".into(),
             Named::Environment => "The environment".into(),
             Named::Files => "The repository's files".into(),
             Named::Place => "A place among the working runs".into(),
@@ -222,6 +224,7 @@ fn rows_of(wait: &WaitFor, read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
                     harness,
                     resets_at: None,
                 } => (Named::UsageLimit(*harness), board::ends(*hold)),
+                Hold::DailyCost { until } => (Named::DailyCost, Phrase::default().time(*until)),
                 Hold::Environment => (Named::Environment, board::ends(*hold)),
                 Hold::Files => (Named::Files, board::ends(*hold)),
             };

@@ -11,12 +11,14 @@ use linewright_core::repo_files::FileError;
 use linewright_core::runs::{
     AfterFailing, Recorded, RunId, StageVisit, StageVisits, State, VisitKind,
 };
-use linewright_core::status::{FailedPolls, Polling};
+use linewright_core::status::{DayCostShown, FailedPolls, Polling};
 use linewright_core::status::{
     Serving, Status, StatusSources, TrialsInFlight, View, linewright, render, status, working_runs,
 };
 use linewright_core::testing::runs::open_item;
-use linewright_core::testing::{at, draining_since, issue_seen, limited_until, view};
+use linewright_core::testing::{
+    at, daily_limit, dollars, draining_since, issue_seen, limited_until, view,
+};
 use linewright_core::usage_limit::UsageLimitHeld;
 use linewright_core::webhook::Received;
 
@@ -32,6 +34,7 @@ fn serving() -> Serving {
     Serving {
         since: at("2026-10-01T11:00:00Z"),
         max_runs: 4,
+        max_daily_cost: None,
     }
 }
 
@@ -49,6 +52,7 @@ fn text_with(webhooks: Option<Received>, view: Option<&View>) -> Vec<String> {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     });
     render(&answer, false).lines().map(str::to_string).collect()
 }
@@ -76,6 +80,7 @@ fn with_trials(trials: TrialsInFlight) -> Status {
         trials,
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     })
 }
 
@@ -194,6 +199,7 @@ fn the_files_of_the_repositorys_linewright_cannot_use_are_in_the_json_and_a_clie
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     });
     let mut json = serde_json::to_value(&answer).unwrap();
 
@@ -238,6 +244,7 @@ fn a_drain_under_way_is_in_the_json_and_is_null_without_one() {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     }))
     .unwrap();
     let none = serde_json::to_value(answer(StatusSources {
@@ -249,6 +256,7 @@ fn a_drain_under_way_is_in_the_json_and_is_null_without_one() {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     }))
     .unwrap();
 
@@ -276,6 +284,7 @@ fn a_drain_with_a_deadline_shows_it_in_text_and_json() {
         trials: TrialsInFlight::default(),
         drain_deadline: deadline,
         working_runs: 0,
+        day_cost: None,
     });
     let shown = serde_json::to_value(&answer).unwrap();
     let text = render(&answer, false);
@@ -324,6 +333,7 @@ fn each_harness_held_is_in_the_json_with_its_reset_time() {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     });
 
     assert_eq!(
@@ -429,6 +439,7 @@ fn status_with_runs(view: &View, runs: &[Recorded]) -> Status {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: working_runs(runs),
+        day_cost: None,
     });
     status(linewright, Some(view), runs, at(NOW))
 }
@@ -516,6 +527,7 @@ fn on_a_terminal_a_line_that_shows_a_problem_is_red_and_one_that_shows_a_hold_ye
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: Some(day_cost(51.2, 50.0)),
     });
 
     assert_eq!(
@@ -526,6 +538,8 @@ fn on_a_terminal_a_line_that_shows_a_problem_is_red_and_one_that_shows_a_hold_ye
             "next poll: 2026-10-01 12:01:00 UTC",
             "\x1b[31mpolls failed: 1 at 2026-10-01 11:59:00 UTC: GitHub is down\x1b[0m",
             "\x1b[33mclaude usage limit: in force until 2026-10-01 14:30:00 UTC\x1b[0m",
+            "\x1b[33mcost today: $51.20 of $50.00; no run starts until 2026-10-02 00:00:00 \
+             UTC\x1b[0m",
             "\x1b[31mrepository file Linewright cannot use: `.linewright/config.yaml`: it is not \
              YAML\x1b[0m",
             "\x1b[33mdrain: under way since 2026-10-01 12:00:20 UTC\x1b[0m",
@@ -533,6 +547,72 @@ fn on_a_terminal_a_line_that_shows_a_problem_is_red_and_one_that_shows_a_hold_ye
             "\x1b[31menvironment build: the latest failed 2026-10-01 11:00:00 UTC\x1b[0m",
             "working runs: 0 of 4",
         ]
+    );
+}
+
+/// The day's cost of `spent` dollars out of a limit of `limit` dollars, as
+/// of now.
+fn day_cost(spent: f64, limit: f64) -> DayCostShown {
+    DayCostShown::of(dollars(spent), daily_limit(limit), at(NOW))
+}
+
+#[test_log::test]
+fn the_days_cost_below_its_limit_is_a_plain_line_after_the_usage_limits() {
+    let answer = answer(StatusSources {
+        serving: &serving(),
+        webhooks: None,
+        polling: None,
+        view: Some(&view()),
+        environment: None,
+        trials: TrialsInFlight::default(),
+        drain_deadline: None,
+        working_runs: 0,
+        day_cost: Some(day_cost(12.4, 50.0)),
+    });
+
+    assert_eq!(
+        render(&answer, true).lines().collect::<Vec<_>>()[3..],
+        ["cost today: $12.40 of $50.00", "working runs: 0 of 4"]
+    );
+}
+
+#[test_log::test]
+fn the_days_cost_is_in_the_json_and_a_client_reads_an_answer_without_it() {
+    let shown = answer(StatusSources {
+        serving: &serving(),
+        webhooks: None,
+        polling: None,
+        view: None,
+        environment: None,
+        trials: TrialsInFlight::default(),
+        drain_deadline: None,
+        working_runs: 0,
+        day_cost: Some(day_cost(50.0, 50.0)),
+    });
+    let mut json = serde_json::to_value(&shown).unwrap();
+
+    assert_eq!(
+        json["linewright"]["day_cost"],
+        serde_json::json!({
+            "spent": 50.0,
+            "limit": 50.0,
+            "held_until": "2026-10-02T00:00:00Z",
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<Status>(json.clone()).unwrap(),
+        shown
+    );
+    json["linewright"]
+        .as_object_mut()
+        .unwrap()
+        .remove("day_cost");
+    assert_eq!(
+        serde_json::from_value::<Status>(json)
+            .unwrap()
+            .linewright
+            .day_cost,
+        None
     );
 }
 
@@ -554,6 +634,7 @@ fn an_environment_built_shows_its_commit_and_when_as_a_plain_line() {
         trials: TrialsInFlight::default(),
         drain_deadline: None,
         working_runs: 0,
+        day_cost: None,
     });
 
     assert_eq!(
@@ -620,6 +701,7 @@ fn on_a_terminal_the_refused_deliveries_are_red_while_none_was_accepted_since() 
                 trials: TrialsInFlight::default(),
                 drain_deadline: None,
                 working_runs: 0,
+                day_cost: None,
             }),
             true,
         )

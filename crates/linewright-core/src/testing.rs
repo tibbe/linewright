@@ -31,6 +31,7 @@
 //!   settings, as a `World` starts with.
 //! - `config`: the factory config a `World` starts with.
 //! - `bash`: the `bash` on the path.
+//! - `dollars`: an amount of dollars; `daily_limit`: a `max-daily-cost`.
 //! - `labels`: an issue's labels, sorted.
 //! - `last_comment`: the body of an issue's last comment.
 //! - `check`: a check record with its name, state and log, for the store.

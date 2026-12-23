@@ -13,6 +13,7 @@ mod capture;
 mod checks_completed;
 mod comment_check;
 mod config;
+mod daily_cost;
 mod domain;
 mod drain;
 mod ending;

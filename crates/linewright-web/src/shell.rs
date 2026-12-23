@@ -26,7 +26,9 @@ use linewright_core::domain::{Repo, Timestamp};
 use linewright_core::environment::shown::{Attention, EnvironmentShown};
 use linewright_core::phrase::{Phrase, Status};
 use linewright_core::repo_files::FileError;
-use linewright_core::status::{self, DrainShown, FailedPolls, Linewright, UsageLimitShown};
+use linewright_core::status::{
+    self, DayCostShown, DrainShown, FailedPolls, Linewright, UsageLimitShown,
+};
 
 /// The screen of the navigation that an area starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,6 +410,8 @@ impl Account {
 /// A hold on Linewright's work, shown on every page while it lasts.
 pub(super) enum Hold {
     UsageLimit(UsageLimitShown),
+    /// The daily cost limit, while it holds runs.
+    DailyCost(DayCostShown),
     Drain(DrainShown),
     /// A webhook delivery refused, with none accepted since.
     WebhooksRefused {
@@ -424,7 +428,8 @@ pub(super) enum Hold {
 
 impl Hold {
     /// The notices of `linewright`: the holds first, in their rank (a drain,
-    /// the usage limits by harness, no environment yet), then the problems
+    /// the usage limits by harness, the daily cost limit, no environment yet),
+    /// then the problems
     /// (the files Linewright cannot use, a refused webhook delivery, failed
     /// polls and a failed latest build).
     pub(super) fn of(linewright: &Linewright) -> Vec<Hold> {
@@ -433,6 +438,10 @@ impl Hold {
             .usage_limits
             .iter()
             .map(|limit| Hold::UsageLimit(*limit));
+        let daily_cost = linewright
+            .day_cost
+            .filter(|cost| cost.held_until().is_some())
+            .map(Hold::DailyCost);
         let environment = linewright.environment.as_ref();
         let no_environment = environment
             .and_then(EnvironmentShown::missing)
@@ -452,6 +461,7 @@ impl Hold {
         drain
             .into_iter()
             .chain(usage_limits)
+            .chain(daily_cost)
             .chain(no_environment)
             .chain(unusable)
             .chain([refused, failed_polls, failed_build].into_iter().flatten())
@@ -462,6 +472,7 @@ impl Hold {
         match self {
             Hold::PollsFailed(failed) => status::polls_failed_since(failed),
             Hold::UsageLimit(limit) => status::usage_limit(*limit),
+            Hold::DailyCost(cost) => status::day_cost(*cost),
             Hold::Drain(drain) => status::drain_under_way(*drain),
             Hold::WebhooksRefused { last_refused } => Phrase::from("webhook delivery refused: ")
                 .time(*last_refused)
@@ -480,7 +491,7 @@ impl Hold {
     /// Its status.
     pub(super) fn status(&self) -> Status {
         match self {
-            Hold::UsageLimit(_) | Hold::Drain(_) => Status::Paused,
+            Hold::UsageLimit(_) | Hold::DailyCost(_) | Hold::Drain(_) => Status::Paused,
             Hold::Environment(Attention::FirstBuilding(_)) => Status::InFlight,
             Hold::Environment(Attention::NoneYet) => Status::Paused,
             Hold::Environment(Attention::LatestFailed(_)) => Status::Failed,
@@ -495,6 +506,7 @@ impl Hold {
         match self {
             Hold::PollsFailed(_)
             | Hold::UsageLimit(_)
+            | Hold::DailyCost(_)
             | Hold::Drain(_)
             | Hold::WebhooksRefused { .. }
             | Hold::UnusableFile(_)
@@ -687,6 +699,8 @@ mod tests {
         time.parse().unwrap()
     }
 
+    use linewright_core::testing::{daily_limit, dollars};
+
     /// The statuses of the environment's notices, with a setup command and
     /// `environment`.
     fn environment_statuses(environment: EnvironmentShown) -> Vec<Status> {
@@ -695,6 +709,7 @@ mod tests {
             polls: None,
             failed_polls: None,
             usage_limits: vec![],
+            day_cost: None,
             unusable_files: vec![],
             drain: None,
             environment: Some(environment),
@@ -792,6 +807,11 @@ mod tests {
                 harness: linewright_core::harness::HarnessKind::Claude,
                 resets_at: None,
             }],
+            day_cost: Some(DayCostShown::of(
+                dollars(50.0),
+                daily_limit(50.0),
+                at("2026-10-01T11:00:00Z"),
+            )),
             unusable_files: vec![FileError {
                 path: ".linewright/pipeline.yaml".into(),
                 error: "`on` is not a list of entries".into(),
@@ -829,6 +849,8 @@ mod tests {
             [
                 "drain: under way since 2026-10-01 11:58:00 UTC -> /server",
                 "claude usage limit: in force -> /server",
+                "cost today: $50.00 of $50.00; no run starts until 2026-10-02 00:00:00 UTC -> \
+                 /server",
                 "environment: none yet -> /server",
                 "repository file Linewright cannot use: `.linewright/pipeline.yaml`: `on` is not \
                  a list of entries -> /server",
@@ -836,6 +858,30 @@ mod tests {
                 "polls failed: 1 at 2026-10-01 11:59:00 UTC -> /server",
             ]
         );
+    }
+
+    #[test_log::test]
+    fn the_days_cost_below_its_limit_is_no_notice() {
+        let linewright = Linewright {
+            serving_since: at("2026-10-01T12:00:00Z"),
+            polls: None,
+            failed_polls: None,
+            usage_limits: vec![],
+            day_cost: Some(DayCostShown::of(
+                dollars(49.99),
+                daily_limit(50.0),
+                at("2026-10-01T11:00:00Z"),
+            )),
+            unusable_files: vec![],
+            drain: None,
+            environment: None,
+            working_runs: 0,
+            max_runs: 4,
+            trials_in_flight: None,
+            webhooks: None,
+        };
+
+        assert!(Hold::of(&linewright).is_empty());
     }
 
     #[test_log::test]
@@ -849,7 +895,7 @@ mod tests {
 
         let shown = notices(failed);
 
-        assert_eq!(shown[2], "environment: none yet -> /server");
+        assert_eq!(shown[3], "environment: none yet -> /server");
         assert_eq!(
             shown.last().map(String::as_str),
             Some("environment: the latest build failed 2026-10-01 11:00:00 UTC -> /server")

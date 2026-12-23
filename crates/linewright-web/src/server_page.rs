@@ -74,6 +74,17 @@ fn facts(linewright: &Linewright, mut builds: Vec<Html>) -> Vec<Fact<Phrase>> {
                 Phrase::from(format!("{}: ", limit.harness))
                     .then(status::usage_limit_in_force(limit)),
             )],
+            LinewrightFact::DayCost(cost) => {
+                let value = cost.spent_of_limit();
+                vec![match cost.held_until() {
+                    Some(until) => held(
+                        Hold::DailyCost(cost),
+                        "Cost today",
+                        value.text(", no run starts until ").time(until),
+                    ),
+                    None => fact("Cost today", value),
+                }]
+            }
             LinewrightFact::UnusableFile(file) => vec![held(
                 Hold::UnusableFile(file.clone()),
                 "Repository file",
@@ -296,8 +307,8 @@ mod tests {
     use super::*;
     use linewright_core::harness::HarnessKind;
     use linewright_core::repo_files::FileError;
-    use linewright_core::status::DrainShown;
-    use linewright_core::status::UsageLimitShown;
+    use linewright_core::status::{DayCostShown, DrainShown, UsageLimitShown};
+    use linewright_core::testing::{daily_limit, dollars};
     use linewright_core::webhook::Received;
 
     fn at(time: &str) -> linewright_core::domain::Timestamp {
@@ -330,6 +341,7 @@ mod tests {
             polls: None,
             failed_polls: None,
             usage_limits: vec![],
+            day_cost: None,
             unusable_files: vec![],
             drain: None,
             environment: None,
@@ -372,6 +384,41 @@ mod tests {
         );
     }
 
+    /// The day's cost of `spent` dollars out of a limit of `limit` dollars,
+    /// as of 2026-10-01 at 18:00 UTC.
+    fn day_cost(spent: f64, limit: f64) -> DayCostShown {
+        DayCostShown::of(
+            dollars(spent),
+            daily_limit(limit),
+            at("2026-10-01T18:00:00Z"),
+        )
+    }
+
+    #[test_log::test]
+    fn the_days_cost_shows_out_of_its_limit_and_while_the_limit_holds_runs_until_when_paused() {
+        let under = Linewright {
+            day_cost: Some(day_cost(12.4, 50.0)),
+            ..serving()
+        };
+        let reached = Linewright {
+            day_cost: Some(day_cost(50.734, 50.0)),
+            ..serving()
+        };
+
+        assert_eq!(
+            worded(&under)[2],
+            ("Cost today", "$12.40 of $50.00".into(), None)
+        );
+        assert_eq!(
+            worded(&reached)[2],
+            (
+                "Cost today",
+                "$50.73 of $50.00, no run starts until 2026-10-02 00:00:00 UTC".into(),
+                Some(Status::Paused)
+            )
+        );
+    }
+
     #[test_log::test]
     fn every_fact_shows_in_the_tables_order_while_it_holds() {
         let linewright = Linewright {
@@ -389,6 +436,7 @@ mod tests {
                 harness: HarnessKind::Claude,
                 resets_at: Some(at("2026-10-01T15:00:00Z")),
             }],
+            day_cost: Some(day_cost(3.0, 2.5)),
             unusable_files: vec![FileError {
                 path: ".linewright/config.yaml".into(),
                 error: "the setting `max-runs` is the operator's".into(),
@@ -428,6 +476,11 @@ mod tests {
                 (
                     "Usage limit",
                     "claude: in force until 2026-10-01 15:00:00 UTC".into(),
+                    Some(Status::Paused)
+                ),
+                (
+                    "Cost today",
+                    "$3.00 of $2.50, no run starts until 2026-10-02 00:00:00 UTC".into(),
                     Some(Status::Paused)
                 ),
                 (

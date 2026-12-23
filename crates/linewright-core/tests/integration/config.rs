@@ -546,6 +546,58 @@ fn max_trials_is_read_from_its_flag_and_defaults_to_1() {
 }
 
 #[test_log::test]
+fn max_daily_cost_is_read_in_dollars_from_its_flag_or_the_file_and_defaults_to_no_limit() {
+    let flagged = resolve(&["--max-daily-cost", "50"], &[], None).unwrap();
+    let in_file = resolve(&[], &[], Some("max-daily-cost: 12.50\n")).unwrap();
+    let unset = resolve(&[], &[], None).unwrap();
+
+    let shown = |config: &Config| {
+        config
+            .max_daily_cost
+            .map(|limit| limit.amount().to_string())
+    };
+    assert_eq!(shown(&flagged).as_deref(), Some("$50.00"));
+    assert_eq!(shown(&in_file).as_deref(), Some("$12.50"));
+    assert_eq!(shown(&unset), None);
+}
+
+#[test_log::test]
+fn max_daily_cost_below_a_micro_dollar_is_a_micro_dollar() {
+    let config = resolve(&["--max-daily-cost", "0.0000001"], &[], None).unwrap();
+
+    assert_eq!(
+        config.max_daily_cost.map(|limit| f64::from(limit.amount())),
+        Some(0.000_001)
+    );
+}
+
+#[test_log::test]
+fn max_daily_cost_refuses_0_and_what_is_no_number_of_dollars() {
+    for refused in [
+        "0",
+        "0.00",
+        "-5",
+        "-0.0000001",
+        "fifty",
+        "$50",
+        "inf",
+        "NaN",
+        "",
+    ] {
+        let flag = format!("--max-daily-cost={refused}");
+        let error = resolve(&[&flag], &[], None).unwrap_err();
+
+        assert_eq!(
+            error,
+            format!(
+                "the setting `max-daily-cost` is {refused:?}: it is a number of US dollars \
+                 above 0, such as `50` or `12.50`"
+            )
+        );
+    }
+}
+
+#[test_log::test]
 fn the_done_window_is_read_from_the_file() {
     let file = "repo: acme/widgets\ndone-window: 30d\n";
 

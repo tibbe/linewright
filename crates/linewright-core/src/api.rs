@@ -701,7 +701,8 @@ pub(crate) async fn status_answer(sources: &Sources) -> Status {
         view.as_ref(),
         environment,
         status::working_runs(&runs),
-    );
+    )
+    .await;
     status::status(linewright, view.as_ref(), &runs, sources.clock.now())
 }
 
@@ -711,14 +712,24 @@ pub(crate) fn view(sources: &Sources) -> Option<View> {
 }
 
 /// The facts about Linewright of `view` and `environment`, with
-/// `working_runs` runs working.
-pub(crate) fn linewright_of(
+/// `working_runs` runs working, and the day's cost as the run record has
+/// it now. A day's cost that does not read is logged, and left out.
+pub(crate) async fn linewright_of(
     sources: &Sources,
     view: Option<&View>,
     environment: Option<environment_shown::EnvironmentShown>,
     working_runs: usize,
 ) -> status::Linewright {
     let webhooks = sources.deliveries.as_ref().map(Tally::get);
+    let day_cost = match sources.serving.max_daily_cost {
+        Some(limit) => sources
+            .runs
+            .day_cost_of(limit, sources.clock.now())
+            .await
+            .inspect_err(|e| error!(error = format!("{e:#}"), "reading the day's cost failed"))
+            .ok(),
+        None => None,
+    };
     status::linewright(StatusSources {
         serving: &sources.serving,
         webhooks,
@@ -728,6 +739,7 @@ pub(crate) fn linewright_of(
         trials: sources.benchmark_runs.trials_in_flight(),
         drain_deadline: sources.ends.deadline(),
         working_runs,
+        day_cost,
     })
 }
 

@@ -28,7 +28,10 @@
 //! in force that keeps a run from going on, such as the environment's of
 //! `SERVE_FAKE_TWO_NOTICES`. With `SERVE_FAKE_ANTIGRAVITY` set, the seed's
 //! splitter runs its sessions on Antigravity, through `fake-agy` playing the
-//! seed's scenario for it.
+//! seed's scenario for it. With `SERVE_FAKE_DAILY_COST` set, `max-daily-cost`
+//! is 20 and the seed's runs' turns cost more than that today, so that the
+//! daily cost limit holds runs about to start, such as `SERVE_FAKE_WAITS`'s
+//! ticket's.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
@@ -140,6 +143,9 @@ async fn serve() -> Result<()> {
     }
     if std::env::var_os(COSTS).is_some() {
         seed::costed_runs(&config.work_dir.join(seed::REPO)).await?;
+    }
+    if std::env::var_os(DAILY_COST).is_some() {
+        seed::spent_today(&config.work_dir.join(seed::REPO)).await?;
     }
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
@@ -282,11 +288,16 @@ const COSTS: &str = "SERVE_FAKE_COSTS";
 /// run for a person to resume.
 const RESUMED: &str = "SERVE_FAKE_RESUMED";
 
+/// The variable that, set, has `max-daily-cost` be 20 and the seed's runs'
+/// turns cost more than that on the day its clock starts.
+const DAILY_COST: &str = "SERVE_FAKE_DAILY_COST";
+
 /// Serving the seed's repository from `dir`, on a port of `127.0.0.1` the
 /// system chooses, at the public URL `url`, with the work directory
 /// [`WORK_DIR`] names or one in `dir`, the `manager` setting naming the
-/// seed's manager unless [`UNNAMED`] is set, and a `max-runs` of 0 where
-/// [`RESUMED`] is set.
+/// seed's manager unless [`UNNAMED`] is set, a `max-runs` of 0 where
+/// [`RESUMED`] is set, and a `max-daily-cost` of 20 where [`DAILY_COST`] is
+/// set.
 fn config(dir: &Path, url: &str) -> Result<Config> {
     let work = std::env::var_os(WORK_DIR).map_or_else(|| dir.join("work"), PathBuf::from);
     let mut text = format!(
@@ -305,6 +316,9 @@ fn config(dir: &Path, url: &str) -> Result<Config> {
     }
     if std::env::var_os(RESUMED).is_some() {
         writeln!(text, "max-runs: 0")?;
+    }
+    if std::env::var_os(DAILY_COST).is_some() {
+        writeln!(text, "max-daily-cost: 20")?;
     }
     let path = dir.join("linewright.yaml");
     std::fs::write(&path, text)?;

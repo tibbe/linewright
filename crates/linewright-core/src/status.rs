@@ -4,6 +4,8 @@ use std::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
 
 use crate::board;
+use crate::cost::Money;
+use crate::daily_cost::{self, Limit};
 use crate::domain::{Number, Timestamp, label};
 use crate::environment::shown::{self, EnvironmentShown};
 use crate::harness::HarnessKind;
@@ -17,6 +19,8 @@ use crate::webhook::Received;
 pub struct Serving {
     pub since: Timestamp,
     pub max_runs: usize,
+    /// `None` without a daily cost limit.
+    pub max_daily_cost: Option<Limit>,
 }
 
 /// What `serve` knows as its last poll that succeeded left it.
@@ -76,6 +80,10 @@ pub struct Linewright {
     /// read as none in force.
     #[serde(default)]
     pub usage_limits: Vec<UsageLimitShown>,
+    /// Set only with `max-daily-cost`. Absent from the answers of a `serve`
+    /// that does not limit the day's cost.
+    #[serde(default)]
+    pub day_cost: Option<DayCostShown>,
     /// The files of the repository's Linewright cannot use, by path.
     /// Absent from the answers of a `serve` that does not read them.
     #[serde(default)]
@@ -104,6 +112,36 @@ pub struct Linewright {
 pub struct UsageLimitShown {
     pub harness: HarnessKind,
     pub resets_at: Option<Timestamp>,
+}
+
+/// The day's cost out of `max-daily-cost`, with when the next day begins
+/// while the daily cost limit holds runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DayCostShown {
+    spent: Money,
+    limit: Money,
+    held_until: Option<Timestamp>,
+}
+
+impl DayCostShown {
+    /// The day's cost `spent` as of `now`, out of `limit`.
+    pub fn of(spent: Money, limit: Limit, now: Timestamp) -> DayCostShown {
+        DayCostShown {
+            spent,
+            limit: limit.amount(),
+            held_until: daily_cost::held_until(spent, limit, now),
+        }
+    }
+
+    /// When the next day begins, while the limit holds runs.
+    pub fn held_until(self) -> Option<Timestamp> {
+        self.held_until
+    }
+
+    /// "$SPENT of $LIMIT".
+    pub fn spent_of_limit(self) -> Phrase {
+        format!("{} of {}", self.spent, self.limit).into()
+    }
 }
 
 /// The trials and scorers of benchmark runs in flight, out of `max-trials`.
@@ -205,6 +243,8 @@ pub struct StatusSources<'a> {
     pub drain_deadline: Option<Timestamp>,
     /// The runs in flight that are not at a wait.
     pub working_runs: usize,
+    /// Set only with `max-daily-cost`.
+    pub day_cost: Option<DayCostShown>,
 }
 
 /// The facts about Linewright itself.
@@ -218,6 +258,7 @@ pub fn linewright(sources: StatusSources<'_>) -> Linewright {
         trials,
         drain_deadline,
         working_runs,
+        day_cost,
     } = sources;
     Linewright {
         serving_since: serving.since,
@@ -243,6 +284,7 @@ pub fn linewright(sources: StatusSources<'_>) -> Linewright {
                 })
                 .collect()
         }),
+        day_cost,
         unusable_files: view.map_or_else(Vec::new, unusable_files),
         drain: view
             .and_then(|v| v.memory.drain)
@@ -409,6 +451,7 @@ pub enum LinewrightFact<'a> {
     Polls(Option<PollsShown>),
     FailedPolls(&'a FailedPolls),
     UsageLimit(UsageLimitShown),
+    DayCost(DayCostShown),
     UnusableFile(&'a FileError),
     Drain(DrainShown),
     Environment(&'a EnvironmentShown),
@@ -437,6 +480,7 @@ impl Linewright {
                 .iter()
                 .map(|held| Some(LinewrightFact::UsageLimit(*held))),
         )
+        .chain([self.day_cost.map(LinewrightFact::DayCost)])
         .chain(
             self.unusable_files
                 .iter()
@@ -474,6 +518,10 @@ pub(crate) fn linewright_facts(linewright: &Linewright) -> Vec<Fact> {
             ],
             LinewrightFact::FailedPolls(failed) => vec![Fact::Problem(polls_failed(failed))],
             LinewrightFact::UsageLimit(held) => vec![Fact::Warning(usage_limit(held))],
+            LinewrightFact::DayCost(cost) => vec![match cost.held_until() {
+                Some(_) => Fact::Warning(day_cost(cost)),
+                None => Fact::Plain(day_cost(cost)),
+            }],
             LinewrightFact::UnusableFile(file) => vec![Fact::Problem(unusable_file(file))],
             LinewrightFact::Drain(drain) => vec![Fact::Warning(drain_under_way(drain))],
             LinewrightFact::Environment(environment) => shown::facts(environment),
@@ -545,6 +593,16 @@ pub fn usage_limit_in_force(held: UsageLimitShown) -> Phrase {
     match held.resets_at {
         Some(resets_at) => Phrase::from("in force until ").time(resets_at),
         None => "in force".into(),
+    }
+}
+
+/// The day's cost out of its limit, and, while the limit holds runs, until
+/// when.
+pub fn day_cost(cost: DayCostShown) -> Phrase {
+    let phrase = Phrase::from("cost today: ").then(cost.spent_of_limit());
+    match cost.held_until() {
+        Some(until) => phrase.text("; no run starts until ").time(until),
+        None => phrase,
     }
 }
 

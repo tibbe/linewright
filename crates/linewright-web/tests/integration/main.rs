@@ -70,7 +70,11 @@ async fn sources(
     let runs = runs_in(&work_dir(dir)).await;
     let (clock, base) = (clock.clone(), dir.path().join("work"));
     Sources {
-        serving: linewright_core::status::Serving { since, max_runs: 4 },
+        serving: linewright_core::status::Serving {
+            since,
+            max_runs: 4,
+            max_daily_cost: None,
+        },
         served,
         polling,
         deliveries: None,

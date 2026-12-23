@@ -23,6 +23,7 @@ use crate::checks::JobId;
 use crate::ci_schedule::CiSchedule;
 use crate::clock::Clock;
 use crate::clones::Clones;
+use crate::daily_cost::Limit;
 use crate::database::{Database, UpgradeSettings};
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
@@ -71,6 +72,9 @@ use tokio::task::JoinSet;
 pub struct FactoryConfig {
     /// The ceiling on working runs.
     pub max_runs: usize,
+    /// The day's cost at which no run starts until the next day; `None`
+    /// for no limit.
+    pub max_daily_cost: Option<Limit>,
     /// How long a finished lane stays on the board.
     pub done_window: chrono::TimeDelta,
     /// The label that an item needs for an event to start a run on it.
@@ -200,6 +204,10 @@ pub struct Factory {
     board_items: BoardItems,
     board_record: BoardRecord,
     done_window: chrono::TimeDelta,
+    max_daily_cost: Option<Limit>,
+    /// When the daily cost limit ends, as the last dispatch found it in
+    /// force; `None` where it found it not in force.
+    daily_cost_until: Option<Timestamp>,
 }
 
 /// The pipeline's side of the factory: the files, the events, and the runs
@@ -518,6 +526,8 @@ impl Factory {
             board_items,
             board_record,
             done_window: config.done_window,
+            max_daily_cost: config.max_daily_cost,
+            daily_cost_until: None,
         })
     }
 
@@ -1067,6 +1077,9 @@ impl Factory {
                 resets_at: held.resets_at,
             });
         }
+        if let Some(until) = self.daily_cost_until {
+            holds.push(Hold::DailyCost { until });
+        }
         if self.memory.awaits_environment {
             holds.push(Hold::Environment);
         }
@@ -1082,9 +1095,23 @@ impl Factory {
     /// The waits of the runs that `reads` covers end where the store shows
     /// what they wait for, or fail past their deadlines.
     async fn dispatch(&mut self, reads: WaitReads) -> Result<()> {
-        let holds = self.holds();
         let now = self.clock.now();
+        self.daily_cost_until = self.daily_cost_until(now).await?;
+        let holds = self.holds();
         self.pipeline.dispatch(&holds, now, &reads).await
+    }
+
+    /// When the daily cost limit ends, where it is in force at `now`.
+    async fn daily_cost_until(&self, now: Timestamp) -> Result<Option<Timestamp>> {
+        let Some(limit) = self.max_daily_cost else {
+            return Ok(None);
+        };
+        Ok(self
+            .pipeline
+            .runs
+            .day_cost_of(limit, now)
+            .await?
+            .held_until())
     }
 
     /// Reads again what the board shows of the items of Linewright's work,
@@ -1214,7 +1241,8 @@ impl Factory {
     /// A poll reads what the deliveries waiting for it name, but for CI
     /// deliveries, whose changes and pull request heads are taken in after
     /// it, once a poll has succeeded. Only polls count among the polls failed: a refresh
-    /// that fails leaves the next poll to catch up on what it reads.
+    /// that fails leaves the next poll to catch up on what it reads. When the
+    /// daily cost limit ends, the runs it held start then.
     pub async fn serve(
         &mut self,
         poll_interval: Duration,
@@ -1274,6 +1302,7 @@ impl Factory {
                     self.environment.exit().await;
                     return ServeEnd::Drained;
                 }
+                let daily_cost_ends = self.daily_cost_until;
                 tokio::select! {
                     biased;
                     () = stopping.cancelled() => break,
@@ -1292,6 +1321,16 @@ impl Factory {
                         let _ = asked.reply.send(answer);
                     }
                     () = cadence.due() => break,
+                    () = at_or_never(clock.as_ref(), daily_cost_ends) => {
+                        self.daily_cost_until = None;
+                        if let Err(e) = self.dispatch(WaitReads::none()).await {
+                            error!(
+                                error = self.redacted(&e),
+                                "starting the runs that the daily cost limit held failed; the \
+                                 next poll catches up"
+                            );
+                        }
+                    }
                     Some(ended) = self.benchmark_runs.join_next(), if self.benchmark_runs.in_flight() > 0 => {
                         self.benchmark_runs.finished(ended).await;
                     }
@@ -2665,5 +2704,13 @@ impl Pipelines {
                 self.ended(id, drove.state.on()).await;
             }
         }
+    }
+}
+
+/// Returns once `clock` reaches `at`, and never where `at` is `None`.
+async fn at_or_never(clock: &dyn Clock, at: Option<Timestamp>) {
+    match at {
+        Some(at) => clock.sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }

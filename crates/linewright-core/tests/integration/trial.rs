@@ -176,7 +176,7 @@ async fn with_the_pipeline() -> World {
 
 /// Has `harness` design and build as asked: the build commits a file in the
 /// session's clone.
-fn scripted_to_build(harness: &ScriptedHarness) {
+pub(crate) fn scripted_to_build(harness: &ScriptedHarness) {
     harness.on_stage("design", |_| {
         Ok(json!({
             "outcome": "designed",
@@ -203,7 +203,7 @@ fn scripted_to_build(harness: &ScriptedHarness) {
 /// A world in which an issue labeled `ready-for-agent` was worked by run 1
 /// through `design` and `implement`, in one session of `builder`, to its
 /// wait for the checks.
-async fn worked() -> World {
+pub(crate) async fn worked() -> World {
     let mut world = with_the_pipeline().await;
     scripted_to_build(&world.harness);
     world.store.open_issue(
@@ -218,7 +218,7 @@ async fn worked() -> World {
 
 /// Captures run 1 of `world` as the task `export` of a new benchmark
 /// `name` of `target`, and gives the task's directory.
-async fn captured(world: &World, name: &str, target: Target) -> PathBuf {
+pub(crate) async fn captured(world: &World, name: &str, target: Target) -> PathBuf {
     let runs = Runs::new(
         Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
             .await

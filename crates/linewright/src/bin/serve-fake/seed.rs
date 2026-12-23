@@ -3202,6 +3202,34 @@ const SURGE_DAYS: u64 = 7;
 /// without a cost.
 const UNCOSTED_REVIEW_DAY: u64 = 41;
 
+/// Has the turns of [`WORKING_RUN`]'s session cost $23.45 on the day the
+/// seed's clock starts, before it starts.
+///
+/// # Errors
+///
+/// When the database cannot be written.
+pub async fn spent_today(work_dir: &Path) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    for (ended_at, micro_usd) in [
+        ("2026-03-02T08:20:00.000000000Z", 14_200_000),
+        ("2026-03-02T08:45:00.000000000Z", 9_250_000),
+    ] {
+        sqlx::query(
+            "INSERT INTO turn_costs (run, session, ended_at, micro_usd) VALUES (?, 1, ?, ?)",
+        )
+        .bind(WORKING_RUN)
+        .bind(ended_at)
+        .bind(micro_usd)
+        .execute(&pool)
+        .await?;
+    }
+    pool.close().await;
+    Ok(())
+}
+
 /// Records in the database of `work_dir` a run for each visit of a stage of
 /// [`COSTED_STAGES`] on each of the [`COSTED_DAYS`] days before the seed's
 /// clock starts, each stage skipping one day in three, with what each
