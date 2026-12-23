@@ -24,22 +24,26 @@ Linewright is a Cargo workspace.
 
 | Crate | Purpose | Depends on |
 | --- | --- | --- |
-| `linewright-core` | Shared domain logic and everything outside the specialized crates below | none |
-| `linewright-web` | Everything `serve` serves at the public URL | `linewright-core` |
+| `linewright-core` | Functional core and shared interfaces | none |
+| `linewright-db` | Reading and writing the SQLite database | `linewright-core` |
+| `linewright-shell` | Imperative I/O and coordination not owned by another crate | `linewright-core`, `linewright-db` |
+| `linewright-web` | Everything `serve` serves at the public URL | `linewright-core`, `linewright-db`, `linewright-shell` |
 | `linewright-github` | GitHub implementation of the store interface | `linewright-core` |
 | `linewright-claude` | Claude Code implementation of the harness interface | `linewright-core` |
 | `linewright-antigravity` | Antigravity implementation of the harness interface | `linewright-core` |
 | `linewright-codex` | Codex implementation of the harness interface | `linewright-core` |
-| `linewright` | Entry point joining the workspace crates into `lw`, plus helper programs run by its tests | every other crate |
+| `linewright` | Command-line interface of `lw`, joining the workspace crates, and helper programs run by its tests | every other crate |
 
 - **Root manifest.** The root `Cargo.toml` is a virtual manifest.
 - **Directories.** Each crate lives in `crates/<name>/`.
 - **Workspace crates.** The table above lists every crate in the workspace.
 - **Internal dependencies.** Within the workspace, a crate and its tests depend
   only on the crates listed in its "Depends on" cell.
-- **Crate boundaries.** Each specialized crate contains strictly what its row
-  describes; anything that could live either there or in `linewright-core`
-  belongs in `linewright-core`.
+- **Crate boundaries.** Each crate other than `linewright-core` contains only
+  the work in its row, and work spanning multiple rows splits across those
+  crates. The functional core and anything shared by crates that do not depend
+  on each other belong in `linewright-core`.
+- **Tests.** Each test lives in the lowest crate whose dependencies can run it.
 
 ## State
 
