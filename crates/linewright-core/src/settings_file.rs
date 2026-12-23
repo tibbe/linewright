@@ -105,8 +105,8 @@ pub fn from_str<T: DeserializeOwned>(text: &str, lines_before: u64) -> Result<T>
 
 /// The text of a config file as its mapping. An empty document, or one of
 /// comments alone, is an empty mapping. The error gives the line and
-/// column where the text does not parse, holds a float, a null in a list
-/// or a key given twice, or is not a mapping.
+/// column where the text does not parse, holds a null in a list or a key
+/// given twice, or is not a mapping.
 pub fn parse(text: &str) -> Result<Mapping> {
     Ok(from_str::<Option<Mapping>>(text, 0)?.unwrap_or_default())
 }
@@ -163,8 +163,8 @@ impl fmt::Display for Value {
     }
 }
 
-/// A scalar is its text; a float and a null are refused, so a null inside
-/// a list is too.
+/// A scalar is its text, a number its value as text; a null is refused, so
+/// a null inside a list is too.
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
         deserializer.deserialize_any(ValueVisitor)
@@ -209,9 +209,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_f64<E: de::Error>(self, number: f64) -> Result<Value, E> {
-        Err(E::custom(format!(
-            "{number} is a float, which no setting takes"
-        )))
+        Ok(Value::Scalar(number.to_string()))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
@@ -372,15 +370,19 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_float_or_a_null_in_a_list_is_refused_saying_so() {
-        let float = format!("{:#}", parse("effort: 1.5\n").unwrap_err());
+    fn a_null_in_a_list_is_refused_saying_so() {
         let null = format!("{:#}", parse("secrets: [A, ~]\n").unwrap_err());
 
-        assert!(
-            float.contains("1.5 is a float, which no setting takes"),
-            "{float}"
-        );
         assert!(null.contains("a list holds no null"), "{null}");
+    }
+
+    #[test_log::test]
+    fn a_number_is_its_value_as_text() {
+        let file = parse("a: 12.50\nb: 50\nc: 0x1F\n").unwrap();
+
+        assert_eq!(file.get("a"), Some(&scalar("12.5")));
+        assert_eq!(file.get("b"), Some(&scalar("50")));
+        assert_eq!(file.get("c"), Some(&scalar("31")));
     }
 
     #[test_log::test]
@@ -401,7 +403,6 @@ mod tests {
             ("model: opus\nsecrets: [A, B\n", "line 2"),
             ("model: opus\nmodel: haiku\n", "line 2"),
             ("setup:\n  command: a\n  command: b\n", "line 3"),
-            ("model: opus\neffort: 1.5\n", "line 2"),
         ] {
             let error = format!("{:#}", parse(text).unwrap_err());
 
@@ -427,14 +428,8 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_float_a_null_in_a_list_or_a_top_level_that_is_no_mapping_is_refused() {
-        for text in [
-            "effort: 1.5\n",
-            "secrets: [1.5]\n",
-            "secrets: [A, ~]\n",
-            "- model\n",
-            "opus\n",
-        ] {
+    fn a_null_in_a_list_or_a_top_level_that_is_no_mapping_is_refused() {
+        for text in ["secrets: [A, ~]\n", "- model\n", "opus\n"] {
             assert!(parse(text).is_err(), "{text}");
         }
     }
