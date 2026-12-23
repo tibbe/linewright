@@ -80,21 +80,31 @@ pub fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The scenario beside the path a fake was invoked by: `invoked` itself
-/// when it holds a `/`, and otherwise the first file of that name on `PATH`.
+/// The path a fake was invoked by: `invoked` itself when it holds a `/`,
+/// and otherwise the first file of that name on `PATH`.
+pub(crate) fn invoked_path(invoked: &OsStr) -> anyhow::Result<PathBuf> {
+    if invoked.as_bytes().contains(&b'/') {
+        return Ok(PathBuf::from(invoked));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(invoked))
+        .find(|candidate| candidate.is_file())
+        .with_context(|| format!("no {} on PATH", invoked.display()))
+}
+
+/// The path a fake was invoked by, as [`invoked_path`] finds it, with
+/// `suffix` added.
+pub(crate) fn suffixed(invoked: &OsStr, suffix: &str) -> anyhow::Result<PathBuf> {
+    let mut path = invoked_path(invoked)?.into_os_string();
+    path.push(suffix);
+    Ok(PathBuf::from(path))
+}
+
+/// The scenario beside the path a fake was invoked by, as [`invoked_path`]
+/// finds it, in `<path>.json`.
 pub(crate) fn beside<T: serde::de::DeserializeOwned>(invoked: &OsStr) -> anyhow::Result<T> {
-    let path = if invoked.as_bytes().contains(&b'/') {
-        PathBuf::from(invoked)
-    } else {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(invoked))
-            .find(|candidate| candidate.is_file())
-            .with_context(|| format!("no {} on PATH", invoked.display()))?
-    };
-    let mut json = path.into_os_string();
-    json.push(".json");
-    let json = PathBuf::from(json);
+    let json = suffixed(invoked, ".json")?;
     let text = std::fs::read_to_string(&json)
         .with_context(|| format!("reading the scenario {}", json.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing the scenario {}", json.display()))
