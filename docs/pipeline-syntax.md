@@ -921,7 +921,9 @@ has a review requesting changes, has unresolved review threads, fails the
 output's settings, or GitHub does not report that it can merge under its base
 branch's rules (for example, while it is behind a base branch that requires it
 up to date, lacks a required review, or GitHub has not yet worked out whether
-it can merge).
+it can merge). While GitHub has not worked that out, Linewright reads the pull
+request again up to 3 times, after 1, 2 and 4 seconds. If GitHub still has not
+worked it out after the last read, it does not permit the merge.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

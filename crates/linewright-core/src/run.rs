@@ -16,8 +16,9 @@ use tracing::{info, warn};
 
 use crate::attachments;
 use crate::checks::CommitChecks;
+use crate::clock::Clock;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend, TurnDollars};
-use crate::domain::{CommentId, Item, Number, Timestamp, label};
+use crate::domain::{CommentId, Item, Mergeability, Number, Timestamp, label};
 use crate::engine::{
     self, Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState,
     advance,
@@ -45,7 +46,7 @@ use crate::session::{
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
 use crate::store::changes::{ItemRead, StorePull};
-use crate::store::json::{EventJson, ItemJson, NonEmpty, PullJson};
+use crate::store::json::{EventJson, ItemJson, NonEmpty, PullJson, PullState};
 use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
@@ -1573,6 +1574,9 @@ impl Run<'_> {
             Ok(shown) => shown,
             Err(error) => return failed(error),
         };
+        if let Err(error) = self.determine_merges(&mut shown).await {
+            return failed(error);
+        }
         let required = if unchecked {
             match outputs::requirements(requested, settings, &facts, &making.made, &shown) {
                 Ok(required) => required,
@@ -1698,6 +1702,31 @@ impl Run<'_> {
         Ok(One::Ended(End::Done { warnings }, written_items))
     }
 
+    /// Reads again each merge of an open pull request of `shown` that the
+    /// store has not determined, after the waits of [`UNDETERMINED_WAITS`].
+    async fn determine_merges(&self, shown: &mut Shown) -> Result<(), OutputError> {
+        for (pull, merge) in &mut shown.merges {
+            let open = shown
+                .pulls
+                .get(pull)
+                .is_some_and(|shown| shown.state == PullState::Open);
+            if !open {
+                continue;
+            }
+            *merge = determined_merge(
+                self.store(),
+                self.shell.sessions.clock.as_ref(),
+                *pull,
+                merge.clone(),
+            )
+            .await
+            .map_err(|error| OutputError::Store {
+                error: self.redacted(&error),
+            })?;
+        }
+        Ok(())
+    }
+
     /// What the store shows of what `reads` asks for, and of the items that
     /// `required` must fit.
     async fn shown(&self, reads: &Reads, required: &[Required]) -> Result<Shown, OutputError> {
@@ -1798,13 +1827,7 @@ impl Run<'_> {
         for &number in &reads.merges {
             match self.store().pull(number).await {
                 Ok(pull) => {
-                    shown.merges.insert(
-                        number,
-                        MergeShown {
-                            head: pull.head_sha,
-                            mergeability: pull.mergeability,
-                        },
-                    );
+                    shown.merges.insert(number, MergeShown::from(pull));
                 }
                 Err(error) => unread.push(store_error(error)),
             }
@@ -2029,6 +2052,38 @@ pub(crate) async fn fail(
     Ok(())
 }
 
+/// How long a run waits before each read again of a merge that the store
+/// has not determined.
+const UNDETERMINED_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
+/// The merge of the pull request `pull`, which the store showed as `merge`:
+/// where the store had not determined it, read again after each of
+/// [`UNDETERMINED_WAITS`] on `clock` until it has, and as the last read
+/// shows it.
+///
+/// # Errors
+///
+/// Where a read again fails.
+pub(crate) async fn determined_merge(
+    store: &dyn Store,
+    clock: &dyn Clock,
+    pull: Number,
+    mut merge: MergeShown,
+) -> Result<MergeShown> {
+    for wait in UNDETERMINED_WAITS {
+        if merge.mergeability != Mergeability::Unknown {
+            break;
+        }
+        clock.sleep(wait).await;
+        merge = MergeShown::from(store.pull(pull).await?);
+    }
+    Ok(merge)
+}
+
 /// Posts `comment` on `item` and adds `ready-for-human` to it, logging
 /// what fails, and returns the posted comment's ID: `None` where posting it
 /// failed.
@@ -2224,7 +2279,7 @@ struct StageRecords {
     /// figures ended, and what they gave of its dollar cost, until the
     /// record keeps them.
     turn_costs: Arc<Mutex<Vec<(Timestamp, TurnDollars)>>>,
-    clock: Arc<dyn crate::clock::Clock>,
+    clock: Arc<dyn Clock>,
     /// What the session's timeout counted before this stage.
     counted: Duration,
     /// `None` until the session is recorded.
@@ -2502,6 +2557,8 @@ fn settings_of<'a>(can: &'a Can, asked: &Asked, index: usize) -> Result<&'a outp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeDelta;
+
     use crate::store::changes::ItemRead;
     use crate::testing::{FakeClock, LINEWRIGHT, Repository, local_store};
 
@@ -2530,6 +2587,70 @@ mod tests {
         assert_eq!(ids, Vec::from_iter(posted));
         let labels: Vec<&str> = read.json.labels.iter().map(String::as_str).collect();
         assert_eq!(labels, vec![label::READY_FOR_HUMAN]);
+    }
+
+    /// A local store with an open pull request whose merge the store has
+    /// not determined, on `clock`, with what it shows of that merge.
+    async fn undetermined(
+        dir: &Path,
+        clock: Arc<FakeClock>,
+    ) -> (crate::store::local::LocalStore, Number, MergeShown) {
+        let store = local_store(dir, &Repository::default(), clock).await;
+        store
+            .commit(LINEWRIGHT, "main", &[("README.md", "Hi.\n")], "Start")
+            .await
+            .unwrap();
+        let pull = store
+            .open_pull_as(LINEWRIGHT, "fix", "Fix it", "", &[("fix.txt", "fixed\n")])
+            .await
+            .unwrap();
+        store.pend_merge_state(pull);
+        let merge = MergeShown::from(store.pull(pull).await.unwrap());
+        assert_eq!(merge.mergeability, Mergeability::Unknown);
+        (store, pull, merge)
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_undetermined_merge_is_read_again_until_the_store_determines_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::new());
+        let (store, pull, merge) = undetermined(dir.path(), clock.clone()).await;
+        let driven = async {
+            assert_eq!(clock.next_wait().await, Duration::from_secs(1));
+            clock.advance(TimeDelta::seconds(1));
+            assert_eq!(clock.next_wait().await, Duration::from_secs(3));
+            store.work_out_merge_state(pull);
+            clock.advance(TimeDelta::seconds(2));
+        };
+
+        let (determined, ()) = tokio::join!(
+            determined_merge(&store, clock.as_ref(), pull, merge),
+            driven
+        );
+
+        assert_ne!(determined.unwrap().mergeability, Mergeability::Unknown);
+        assert_eq!(clock.advanced(), Duration::from_secs(3));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_merge_still_undetermined_after_three_reads_again_stays_undetermined() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::new());
+        let (store, pull, merge) = undetermined(dir.path(), clock.clone()).await;
+        let driven = async {
+            for (ends, wait) in [(1, 1), (3, 2), (7, 4)] {
+                assert_eq!(clock.next_wait().await, Duration::from_secs(ends));
+                clock.advance(TimeDelta::seconds(wait));
+            }
+        };
+
+        let (determined, ()) = tokio::join!(
+            determined_merge(&store, clock.as_ref(), pull, merge),
+            driven
+        );
+
+        assert_eq!(determined.unwrap().mergeability, Mergeability::Unknown);
+        assert_eq!(clock.advanced(), Duration::from_secs(7));
     }
 
     #[test_log::test(tokio::test)]
