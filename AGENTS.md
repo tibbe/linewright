@@ -21,7 +21,9 @@ as it is, and update it when that change is deployed.
 ## Specs
 
 The specs live in `docs/specs/`. Start with `product.md`, which describes
-Linewright and links to the other spec files.
+Linewright and links to the other spec files. Read
+[Design principles](./docs/principles.md) before discussing Linewright's
+behavior or drafting spec changes.
 
 Use the `spec-writing` skill to write or edit specs. Specs can also reference
 supporting files by path, such as schemas and prompts. Those files are part of
