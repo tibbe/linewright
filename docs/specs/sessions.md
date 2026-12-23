@@ -35,6 +35,8 @@ Each harness runs its unmodified program in headless mode.
 | `claude` | `claude` (Claude Code) | `ANTHROPIC_*`, `CLAUDE_*` |
 | `antigravity` | `agy` (Google Antigravity) | `AGY_*`, `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`, `DBUS_SESSION_BUS_ADDRESS` |
 
+- **Program lookup.** Each time a session runs a harness's program, Linewright
+  looks up that program on `serve`'s `PATH`.
 - **Effort mapping.** Each harness passes the session's resolved `effort` to its
   program. When a model supports only a subset of Linewright's `effort` levels,
   the harness maps the resolved `effort` to the nearest supported level for that

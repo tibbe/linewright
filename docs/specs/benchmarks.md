@@ -246,12 +246,12 @@ trial output instead of GitHub.
   stages of the trial made to them. After a push to a pull request's branch, the
   pushed commit is the pull request's head commit, and that commit has no
   checks.
-- **Trial pipeline.** A trial uses the repository's `.linewright/` files from
-  the default branch as it stood when the benchmark run launched
-  ([Linewright's files](repository.md#linewrights-files)), with any files in the
-  trial's configuration replacing them ([Configurations](#configurations)).
-  Every trial under the same configuration in a benchmark run therefore uses the
-  same pipeline.
+- **Trial files.** A trial takes its pipeline and repository settings
+  ([Repository settings file](operation.md#repository-settings-file)) from the
+  repository's `.linewright/` files on the default branch when the benchmark
+  run launched ([Linewright's files](repository.md#linewrights-files)), except
+  where the trial's configuration replaces those files or settings
+  ([Configurations](#configurations)).
 - **Labels.** In a trial, the repository treats every label as already existing.
 - **Environment.** A trial builds its environment from the head of the task's
   default branch. Later trials from the same head reuse that environment unless

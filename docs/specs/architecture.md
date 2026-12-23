@@ -150,6 +150,10 @@ keeps every run and changes the runs below.
 | A failed run whose pipeline has a wait | Linewright discards the run ([Failed runs](runs.md#failed-runs)) |
 | A run that went through a wait | The run's record no longer lists the wait among its stages |
 
+- **No store writes.** Unlike a run stopped by a person
+  ([Ending](runs.md#ending)), a run canceled by the upgrade abandons any
+  unfinished outputs and leaves assignments in the store unchanged
+  ([Assignment](repository.md#assignment)).
 - **Logged items.** During startup, `serve` logs the item of every run that the
   upgrade cancels or discards.
 
