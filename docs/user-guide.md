@@ -41,7 +41,7 @@ work into sub-issues and builds each one.
 Merge a pull request into `main` that modifies `docs/specs/` or `GLOSSARY.md`.
 Linewright designs the spec change and files one or more issues to build it.
 
-While Linewright works or waits on an item, it assigns itself on GitHub. If an
+While Linewright works on an item, it assigns itself on GitHub. If an
 agent gets blocked or gives up, it explains why in a comment and adds the
 `ready-for-human` label.
 
@@ -107,7 +107,7 @@ To read the same figures from an agent, call `get_dashboard` over MCP.
 
 ## Stop a run
 
-Do any of the following on GitHub to cancel an active or waiting run:
+Do any of the following on GitHub to cancel an active run:
 
 - Unassign Linewright from the issue or pull request.
 - Close the issue.
@@ -129,7 +129,7 @@ and adds the `ready-for-human` label.
    `contributor` or `manager` role):
    - **Resume from the failed stage:** Click **Resume** on the **Run** page, or
      run `lw resume <run-id>`. Linewright restarts the failed stage with a fresh
-     timeout or deadline while preserving completed stages and unpushed commits.
+     timeout while preserving completed stages and unpushed commits.
      If the run failed while applying outputs, Linewright retries only the
      failed outputs and any outputs that depend on them.
    - **Start a new run:** Cause a starting event on GitHub again, such as
@@ -164,7 +164,7 @@ To revoke access later, open your account menu in the web UI, select
 
 1. Edit `.linewright/pipeline.yaml`, or any prompt or result schema it
    references, on a branch. See [Pipeline syntax](pipeline-syntax.md) for all
-   keys, events, outputs, and waits.
+   keys, events, and outputs.
 2. Run `lw validate` locally (or in CI) to check `.linewright/` for errors.
 3. Open a pull request and merge it into the default branch.
 

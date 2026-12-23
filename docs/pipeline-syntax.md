@@ -25,15 +25,8 @@ stages:
       create_pull_request: { draft: true }
       add_comment: {}
     next:
-      done:
-        then: checks
+      done: {}
       gave-up: {}
-  checks:
-    wait: checks
-    deadline: 6h
-    next:
-      passed: {}
-      failed: {}
 ```
 
 ## The files
@@ -69,7 +62,7 @@ stages:
 | --- | --- | --- | --- |
 | [`workers`](#workers) | mapping | yes | Named worker definitions and their session settings. |
 | [`on`](#on) | list of mappings | yes | Ordered event rules that start runs. |
-| [`stages`](#stages) | mapping | yes | Named pipeline stages (agent stages, waits, and groups). |
+| [`stages`](#stages) | mapping | yes | Named pipeline stages (agent stages and groups). |
 
 ## `workers`
 
@@ -180,12 +173,12 @@ on:
 
 Governs what happens when an active run is already working on the target item
 (or, for itemless runs, while the previous run from the same `on` entry is
-working). Events never interrupt a working run. Runs paused at a wait do not
-block new events on their item, so matching events start immediately.
+working). Events never interrupt a working run. A run holds its item and its
+pull request from its start to its end.
 
 | Value | Behavior |
 | --- | --- |
-| `queue` | Queues the event until the active run ends or enters a wait, then evaluates it. |
+| `queue` | Queues the event until the active run ends, then evaluates it. |
 | `skip` | Drops the event without starting a run. |
 
 At most one event per entry and item (or per entry, for itemless runs) waits
@@ -210,12 +203,12 @@ failing checks start the next run.
   account that is neither a bot nor Linewright's own. It counts whether or not
   an `on` entry matches it.
 - **Reaching the limit.** When an event is about to start a run through the
-  entry (for a waiting event, when its wait ends) and the count has reached
-  `limit`, no run starts. Linewright adds `ready-for-human` to the item and
-  comments once: "Linewright started 5 runs on this pull request from
+  entry (for a waiting event, once nothing holds it back) and the count has
+  reached `limit`, no run starts. Linewright adds `ready-for-human` to the item
+  and comments once: "Linewright started 5 runs on this pull request from
   `pull_request_checks_completed`, which is the pipeline's limit. It starts no
-  more runs from `pull_request_checks_completed` until a person acts on the
-  pull request, such as by commenting."
+  more runs from `pull_request_checks_completed` until a person acts on the pull
+  request, such as by commenting."
 - **Later events.** Further events through the entry on that item start no
   run, and add no comment or label, until a person acts on the item.
 - **Events without an item.** A limit never refuses an event that has no item,
@@ -247,12 +240,11 @@ loops).
 Maps each stage ID to a stage definition. Stage IDs must be unique across the
 entire pipeline, including stages nested inside groups.
 
-Every stage has one of three kinds, determined by its keys:
+Every stage has one of two kinds, determined by its keys:
 
 | Kind | Required keys | Optional keys |
 | --- | --- | --- |
 | **Agent stage** | `worker`, `prompt`, `result`, `next` | `can` |
-| **Wait** | `wait`, `deadline`, `next` | — |
 | **Group** | `start`, `stages`, `next` | `loop` |
 
 Outside a group with `loop`, no sequence of `then` transitions may form a cycle
@@ -295,7 +287,7 @@ can:
   add_comment: {}
 ```
 
-Validation rejects any output (or wait) in a stage reachable from an `on` entry
+Validation rejects any output in a stage reachable from an `on` entry
 whose run lacks what that output writes to—for example, `add_comment` (with
 default `target: triggering`) in a stage reachable from `cron_fired` (no item),
 or `create_pull_request` in a stage reachable from `pull_request_merged` (no
@@ -325,19 +317,6 @@ next:
   nothing-to-build: {}
 ```
 
-### `stages.<stage_id>.wait`
-
-**Stage kind:** wait · **Type:** `checks` \| `merge-allowed` · **Required:** yes
-
-Store condition to pause for ([Waits](#waits)). Determines the wait's allowed
-outcomes.
-
-### `stages.<stage_id>.deadline`
-
-**Stage kind:** wait · **Type:** duration · **Required:** yes
-
-Maximum duration to wait before failing the run.
-
 ### `stages.<stage_id>.start`
 
 **Stage kind:** group · **Type:** string · **Required:** yes
@@ -350,8 +329,7 @@ group from outside. If that child stage is also a group, the run enters its
 
 **Stage kind:** group · **Type:** mapping · **Required:** yes
 
-Direct child stages belonging to the group (agent stages, waits, or nested
-groups).
+Direct child stages belonging to the group (agent stages or nested groups).
 
 - Inside a group, a child stage's `then` may reference only a sibling stage in
   the same `stages` mapping or `end` (which exits the group).
@@ -386,8 +364,9 @@ implement:
           then: checks
         gave-up: {}
     checks:
-      wait: checks
-      deadline: 6h
+      worker: review
+      prompt: prompts/checks.md
+      result: results/checks.schema.json
       next:
         passed: {}
         failed:
@@ -407,8 +386,9 @@ implement:
               then: checks-again
             gave-up: {}
         checks-again:
-          wait: checks
-          deadline: 6h
+          worker: review
+          prompt: prompts/checks.md
+          result: results/checks.schema.json
           next:
             passed: {}
             failed:
@@ -523,8 +503,16 @@ contains `"event": "<name>"` plus the fields in the final column.
   is still running, every check the base branch requires has reported, and no
   GitHub Actions workflow run on the commit is unfinished or waiting for
   approval. The conclusion is `failure` when any check failed, and `success`
-  otherwise. It fires once per head commit, and again for that commit only
-  when its checks settle with another conclusion, such as after a re-run.
+  otherwise. Checks include both check runs and commit statuses. Each check
+  counts once, by its latest run. Checks of the same name from different
+  sources count separately: the jobs of two workflows, the runs of one job
+  triggered by `push` and by `pull_request`, the check runs of two GitHub Apps,
+  and a commit status. A workflow triggered again on the same commit, such as
+  by a label, gives a newer run of the same checks. Linewright reads the
+  checks the base branch's rulesets and branch protection require; while it
+  cannot read them, the checks have not settled. It fires once per head
+  commit, and again for that commit only when its checks settle with another
+  conclusion, such as after a re-run.
   `failed_checks` lists the failed checks by name. A failed check that a
   GitHub Actions job reported has its job's ID in `job`, and in `log` the 100
   lines of the job's log that end at its last `##[error]` line, or its last
@@ -1053,7 +1041,7 @@ not fail the run.
 | `if-no-changes` | `warn` \| `error` \| `ignore` | `warn` | Action when the run branch has no new commits to push: `warn` skips pushing and records a warning, `ignore` skips silently, and `error` fails the output. |
 | `allowed-base-branches` | list of branch globs | none (required on `merge_pull_request`) | Base branches a pull request is permitted to merge into. |
 | `allowed-branches` | list of branch globs | any | Head branches a pull request is permitted to merge from. |
-| `required-checks` | list of strings | `[]` | Check names that must have passed on the head commit in addition to branch protection rules. A name has passed when the head commit has at least one check with that name and every check with that name has passed, counting only the latest run from each source (see [Waits](#waits)). |
+| `required-checks` | list of strings | `[]` | Check names that must have passed on the head commit in addition to branch protection rules. A name has passed when the head commit has at least one check with that name and every check with that name has passed, counting each check as [`pull_request_checks_completed`](#events) does. |
 | `required-approvers` | list of strings | `[]` | Logins of which at least one must have approved the head commit. |
 | `allowed-reviewers`, `allowed-team-reviewers` | list of strings | any | User logins and team slugs the agent may request for review. |
 | `side` | `LEFT` \| `RIGHT` | `RIGHT` | Default diff side when omitted by the agent. |
@@ -1071,32 +1059,3 @@ not fail the run.
   except that leading `/`, trailing `/`, and leading `!` match literally rather
   than being rejected (so `release/*` matches `release/1.x` only, `release/**`
   matches `release/1.x/fixes`, and `!main` matches literal `!main`).
-
-## Waits
-
-Supported values for [`stages.<stage_id>.wait`](#stagesstage_idwait). A wait
-observes the head commit of the run's pull request at the moment the wait
-starts and resolves only while that commit remains the pull request's head. If
-[`deadline`](#stagesstage_iddeadline) expires first (including when another push
-changes the pull request's head commit), the run fails.
-
-| `wait` | Waits for | Outcomes |
-| --- | --- | --- |
-| `checks` | All checks on the wait's commit to settle | `passed` (no check failed), `failed` (at least one check failed) |
-| `merge-allowed` | GitHub to permit merging the pull request at the wait's commit under base-branch rules | `allowed` (ready to merge), `behind` (blocked only because the branch is behind the default branch) |
-
-Checks include both check runs and commit statuses. Each check counts once, by
-its latest run. Checks of the same name from different sources count separately:
-the jobs of two workflows, the runs of one job triggered by `push` and by
-`pull_request`, the check runs of two GitHub Apps, and a commit status. A
-workflow triggered again on the same commit, such as by a label, gives a newer
-run of the same checks. A commit's checks count as **settled** once all four
-conditions are met:
-
-1. At least one check has reported (a commit with zero checks waits until
-   `deadline`).
-2. No check run is still queued or in progress.
-3. Every status check required by the base branch's rulesets or branch
-   protection has reported (and Linewright could read those requirements).
-4. No GitHub Actions workflow run on the commit is queued, in progress, or
-   awaiting approval.

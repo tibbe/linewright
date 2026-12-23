@@ -55,13 +55,13 @@ In a trial, a configuration's settings override every layer.
 | `github-signup-orgs` | none | a list of the organizations, and `org/team` for a team, whose members may sign in with GitHub |
 | `manager` | none | the identity that is always a manager: `google:EMAIL` or `github:LOGIN` |
 | `done-window` | `7d` | how long a finished item stays on the board |
-| `max-runs` | `4` | how many runs work at once; a run that waits does not count |
+| `max-runs` | `4` | how many runs work at once |
 | `max-daily-cost` | none: no limit | a number of US dollars above 0, such as `50` or `12.50`: once the turns of runs' sessions that ended since 00:00 UTC cost that much, no run starts until the next 00:00 UTC; working and resumed runs go on, and trials and scorers do not count |
 | `max-trials` | `1` | how many trials and scorers of benchmark runs are in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | where Linewright keeps its database, clones, transcripts, the environment and tasks |
 | `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus` or `antigravity/gemini-4-neon`; the harnesses are `antigravity` and `claude` |
 | `effort` | `medium` | a session setting: `low`, `medium`, `high`, `xhigh` or `max`; a model that lacks the level gets its nearest one, the lower of two as near, and a model without effort gets none |
-| `session-timeout` | `6h` | a session setting: how long a session may work, summed over every stage of its worker in the run; waits between stages do not count |
+| `session-timeout` | `6h` | a session setting: how long a session may work, summed over every stage of its worker in the run; the time between stages does not count |
 | `session-env` | none | a session setting: a mapping of variables' values, set in every session |
 | `session-pass-env` | none | a session setting: a list of Linewright's environment variables that a session may be given; a name ending in `*` names every variable with that prefix |
 | `secrets` | none | a list of the variables whose values are secrets, beside the credentials that Linewright reads; a name ending in `*` names every variable with that prefix |
@@ -181,8 +181,7 @@ clone of its branch. A worker cannot set `setup` or
   builds. An environment survives restarts.
 - **The maintenance command** runs once in each new clone, with `bash`, in the
   clone's root, with empty standard input and the variables of the session that
-  will work there. A run makes its clone when its first agent stage starts,
-  and again for an agent stage after a wait.
+  will work there. A run makes its clone when its first agent stage starts.
 - **Its timeout** is `session-timeout`, counted from when Linewright starts
   making the clone. A command that times out fails the run.
 - **A maintenance command that exits with a status other than 0** does not stop

@@ -15,8 +15,7 @@ pipeline, `.linewright/pipeline.yaml` on the default branch. The pipeline says:
   an issue getting a label, or a schedule.
 - **The stages** that a run goes through, under `stages`. An agent stage is an
   agent working on a prompt. It ends with a result, such as `done` or
-  `gave-up`. A wait pauses the run until the checks of its pull request finish,
-  or until GitHub allows its merge. A group holds stages of its own and ends
+  `gave-up`. A group holds stages of its own and ends
   with one outcome, as a stage does, so that one piece of work reads as one
   stage. A loop is a group that repeats its stages, up to a number of rounds.
 - **What an agent may ask Linewright to write,** under an agent stage's `can`:
@@ -45,7 +44,7 @@ pull request until it merges. A spec change is designed into issues. An issue
 is triaged, designed, and built by `implement`, which opens the pull request
 and ends its run.
 
-From then on, no run waits on the pull request. Each event on it, such as its
+From then on, no run stays on the pull request. Each event on it, such as its
 checks finishing, a review, a comment or a conflict with its base, starts a
 short run of the single `shepherd` stage. `shepherd` runs on the `implement`
 worker, so its session continues the session that wrote the change, and it knows
@@ -65,15 +64,13 @@ person instead of starting another.
 A run is one pass through the pipeline, from the stage that its `on` entry names
 until it ends. Most runs are about an item: an issue or a pull request.
 
-- **One run at a time.** An item has at most one run working on it, and a pull
-  request at most one run waiting on it. A run holds its item and the pull
-  request that it opens while it works, and lets go of them at a wait, such as
-  for checks. When an event comes for an item that a run holds, the entry's
-  `overlap` decides: the event waits for the run to end or come to a wait, or
-  starts nothing. No event stops a working run. A run that comes to a wait on a
-  pull request cancels the run that waited on it before. A run whose wait ends
-  while another run holds its item goes on once that run ends or comes to a
-  wait, ahead of the events that wait for it.
+- **One run at a time.** An item has at most one run working on it. A run
+  holds its item and the pull request that it opens from its start to its end.
+  When an event comes for an item that a run holds, the entry's `overlap`
+  decides: the event waits for the run to end, or starts nothing. No event
+  stops a working run. A run on a pull request is short: each event on the
+  pull request, such as its checks finishing or a review, starts a run of its
+  own once the run before has ended.
 - **One waiting event per entry.** For each `on` entry and item, at most one
   event waits to start a run, whatever it waits for. A newer event for the
   same entry and item replaces it: two comments on an item that a run holds
@@ -82,7 +79,7 @@ until it ends. Most runs are about an item: an issue or a pull request.
   once its pull request's head commit changes.
 - **Assignment.** Linewright assigns itself to an item for as long as a run is
   on it, beside anyone else assigned. An item assigned to Linewright has a run
-  working on it, or waiting, such as for checks.
+  working on it.
 - **Runs without an item.** A schedule, a push, a commit status, or a check
   suite or workflow run that GitHub links to no one pull request, starts a run
   that has no item, such as one that files issues for a weekly sweep.
@@ -139,9 +136,9 @@ the first entry whose event and filter fit starts it.
 - **CI found by webhook.** With webhooks, a check suite, commit status or
   workflow run delivery starts its run from what the delivery says, on any
   commit, without reading that check suite, status or run from GitHub. Like
-  every CI delivery, a check run delivery has Linewright check the waits on
-  its commit at once, but its payload starts no run itself. These CI
-  deliveries start nothing from their payload either:
+  every CI delivery, a check run delivery has Linewright read at once whether
+  the checks on its commit have settled, but its payload starts no run itself.
+  These CI deliveries start nothing from their payload either:
   - a change that Linewright has already seen, by a poll or by another
     delivery;
   - a check suite's completion, when a later completion of the same check
@@ -235,7 +232,7 @@ last good environment.
 ## When a run fails
 
 A run fails when it cannot go on: a session times out or ends without a usable
-result, a wait passes its deadline, a loop runs out of rounds, or an output
+result, a loop runs out of rounds, or an output
 fails. A failed output does not stop the outputs that do not depend on it: the
 run fails after Linewright has tried every output that it could make. Linewright
 then comments on the item and labels it `ready-for-human`.

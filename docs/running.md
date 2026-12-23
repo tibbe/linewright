@@ -50,7 +50,7 @@ process or reads local state from the work directory.
 
 To shut down cleanly without losing active work, run `lw drain` (or send
 `SIGTERM` or `SIGINT`). Linewright stops starting new runs and exits once active
-runs finish or reach a wait. Pass `--timeout 2h` to set a drain deadline, or
+runs finish. Pass `--timeout 2h` to set a drain deadline, or
 send a second signal (`SIGTERM`, `SIGINT`, or `SIGQUIT`) to interrupt active
 turns while preserving unfinished runs for the next startup.
 
@@ -438,8 +438,14 @@ local filesystem; SQLite WAL mode does not work reliably over NFS or SMB.
 ### Upgrade Linewright
 
 1. Back up `work-dir`.
-2. Run `lw drain` and wait for the running `lw serve` process to exit.
-3. Install the new `lw` binary (or pull the new container image) and start
+2. When upgrading from 0.30 or earlier, move `.linewright/pipeline.yaml` on the
+   default branch off waits first: remove every stage with `wait` and
+   `deadline`, and start runs from events such as
+   `pull_request_checks_completed` instead. A stage with `wait` is a pipeline
+   error in later releases, so `lw serve` keeps using the last valid files and
+   reports the error until the pipeline is fixed.
+3. Run `lw drain` and wait for the running `lw serve` process to exit.
+4. Install the new `lw` binary (or pull the new container image) and start
    `lw serve` while no other `lw` process has `linewright.db` open.
 
 On startup, `lw serve` automatically migrates `linewright.db` and `work-dir` to
@@ -448,6 +454,16 @@ the new release's format. Other `lw` commands refuse an older database until
 migrated (for example, upgrading from 0.27 removes pre-pipeline runs and
 benchmarks while keeping people, roles, and the environment), `lw serve` logs
 the removed counts and any affected waiting or failed items at startup.
+
+When upgrading from a release with waits (0.30 or earlier), the upgrade keeps
+every run, and changes those whose kept pipeline has a wait:
+
+- a run in flight ends `cancelled`;
+- a failed run is discarded, so it can no longer be resumed;
+- a run that went through a wait no longer lists the wait among its stages;
+- a benchmark trial whose run came to a wait counts as having ended `done`.
+
+`lw serve` logs the item of each run that the upgrade cancels or discards.
 
 ### Roll back to an earlier release
 
