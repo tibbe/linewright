@@ -18,7 +18,7 @@ use linewright_core::domain::Timestamp;
 /// The first argument the fake starts itself again with, to stand in for a
 /// process left in a session of its own; the second names the file it
 /// writes its PID to once it is in that session.
-const OWN_SESSION: &str = "--fake-claude-own-session";
+pub(crate) const OWN_SESSION: &str = "--fake-claude-own-session";
 
 /// The first argument the fake starts itself again with, to stand in for a
 /// process left behind that only sleeps.
@@ -384,7 +384,7 @@ fn append(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     clippy::disallowed_methods,
     reason = "a fake program, which keeps the real time of what it stands for"
 )]
-fn leave_in_own_session(pid: &Path) -> anyhow::Result<()> {
+pub(crate) fn leave_in_own_session(pid: &Path) -> anyhow::Result<()> {
     let mut left = Command::new(std::env::current_exe()?)
         .arg(OWN_SESSION)
         .arg(pid)
@@ -405,7 +405,7 @@ fn leave_in_own_session(pid: &Path) -> anyhow::Result<()> {
     clippy::disallowed_methods,
     reason = "a fake program, which keeps the real time of what it stands for"
 )]
-fn in_own_session(pid: &Path) -> anyhow::Result<()> {
+pub(crate) fn in_own_session(pid: &Path) -> anyhow::Result<()> {
     rustix::process::setsid()?;
     let mut writing = pid.as_os_str().to_owned();
     writing.push(".writing");
