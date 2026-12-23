@@ -105,6 +105,7 @@ async fn serve() -> Result<()> {
     seed::benchmarks(&store, &config.work_dir.join(seed::REPO)).await?;
     seed::interrupted_run(&config.work_dir.join(seed::REPO)).await?;
     seed::waited_run(&config.work_dir.join(seed::REPO)).await?;
+    seed::started_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::walked_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::earlier_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::gone_on_run(&config.work_dir.join(seed::REPO)).await?;
