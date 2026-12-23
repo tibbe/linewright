@@ -55,6 +55,7 @@ pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
         .await
         .unwrap_or_else(|e| panic!("keeping the run's files: {e:#}"));
     runs.begin(&Begin {
+        entry_key: None,
         started_by: labeled("ready-for-agent"),
         item: item.map(|item| StartedItem {
             number: Number(item),

@@ -638,7 +638,7 @@ fn events_of(delivered: Delivered, arrived_at: Timestamp) -> Vec<serde_json::Val
         }
     }
     let linewright = Login::new(LINEWRIGHT);
-    let (_, events) = events::observe(
+    let events = events::observe(
         &seen,
         read,
         Observing {
@@ -647,7 +647,8 @@ fn events_of(delivered: Delivered, arrived_at: Timestamp) -> Vec<serde_json::Val
             read: Read::Delivered { arrived_at },
             used: &used,
         },
-    );
+    )
+    .events;
     events
         .iter()
         .map(|event| serde_json::to_value(&event.json).unwrap())

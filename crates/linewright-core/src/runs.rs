@@ -9,7 +9,7 @@ mod rows;
 #[cfg(feature = "test-utils")]
 pub(crate) use rows::keep_operator_env;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -23,13 +23,13 @@ use tracing::warn;
 use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
 use crate::domain::{Number, Openness, Repo, Timestamp};
-use crate::engine::{self, LastTimes, Moved, ScheduleKey};
+use crate::engine::{self, LastTimes, Limits, Moved, ScheduleKey};
 use crate::git::CommitId;
 use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
-use crate::pipeline::StageName;
+use crate::pipeline::{EntryKey, StageName};
 use crate::session::{Earlier, SessionOrigin};
 use crate::session_env::OperatorEnv;
 use crate::status::Paint;
@@ -470,6 +470,9 @@ pub struct FilesId(i64);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Begin {
     pub started_by: StartedBy,
+    /// The key of the entry of `on` that started it, which its limit
+    /// counts it by: `None` for a run that no limit counts.
+    pub entry_key: Option<EntryKey>,
     pub item: Option<StartedItem>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
@@ -1215,6 +1218,25 @@ impl Runs {
     /// ID.
     pub async fn begin(&self, begin: &Begin) -> Result<RunId> {
         rows::begin(self.db.pool(), begin).await
+    }
+
+    /// What the entries' limits count on each of `items`: the runs that
+    /// entries started on it, when a person last acted on it, and when
+    /// Linewright last refused an event through each entry on it.
+    pub async fn limits(&self, items: &BTreeSet<Number>) -> Result<Limits> {
+        rows::limits(self.db.pool(), items).await
+    }
+
+    /// Records that a person acted on `item` at `at`, unless one is
+    /// recorded to have acted on it later.
+    pub async fn person_acted(&self, item: Number, at: Timestamp) -> Result<()> {
+        rows::person_acted(self.db.pool(), item, at).await
+    }
+
+    /// Records that Linewright refused an event through the entry `entry`
+    /// on `item` at `at`, for its limit.
+    pub async fn limit_refused(&self, entry: &EntryKey, item: Number, at: Timestamp) -> Result<()> {
+        rows::limit_refused(self.db.pool(), entry, item, at).await
     }
 
     /// Records that run `run` came to the agent stage at `to`, at `at`,
@@ -2866,6 +2888,7 @@ mod tests {
         assert_eq!(runs.keep_files(&files).await.unwrap(), kept, "kept once");
         let run = runs
             .begin(&Begin {
+                entry_key: None,
                 started_by: labeled("ready-for-agent"),
                 item: Some(StartedItem {
                     number: Number(42),

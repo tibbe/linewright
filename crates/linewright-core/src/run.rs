@@ -2161,23 +2161,27 @@ pub(crate) async fn fail(
             .secrets
             .redaction()
             .apply(&failure_comment(reason, tail));
-        if let Err(error) = store.comment(item, &comment).await {
-            warn!(run = %run, error = format!("{error:#}"), "commenting on the failure");
-        }
-        let add = Write::AddLabel {
-            on: item,
-            label: Label {
-                name: label::READY_FOR_HUMAN.into(),
-                missing: Missing::Create,
-            },
-        };
-        if let Err(error) =
-            operations::execute(store, &add, &RunFacts::default(), Doubt::Fresh).await
-        {
-            warn!(run = %run, error = %error, "labeling the failed run's item");
-        }
+        hand_to_person(store, item, &comment).await;
     }
     Ok(())
+}
+
+/// Posts `comment` on `item` and adds `ready-for-human` to it, logging
+/// what fails.
+pub(crate) async fn hand_to_person(store: &dyn Store, item: Number, comment: &str) {
+    if let Err(error) = store.comment(item, comment).await {
+        warn!(item = %item, error = format!("{error:#}"), "commenting on an item for a person");
+    }
+    let add = Write::AddLabel {
+        on: item,
+        label: Label {
+            name: label::READY_FOR_HUMAN.into(),
+            missing: Missing::Create,
+        },
+    };
+    if let Err(error) = operations::execute(store, &add, &RunFacts::default(), Doubt::Fresh).await {
+        warn!(item = %item, error = %error, "labeling an item for a person");
+    }
 }
 
 /// Unassigns Linewright from each item of `let_go`, as the run `run` ends.

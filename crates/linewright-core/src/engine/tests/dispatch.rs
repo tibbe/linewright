@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::domain::Openness;
 use crate::harness::HarnessKind;
-use crate::pipeline::check_pipeline;
+use crate::pipeline::{EntryKey, check_pipeline};
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::json::{ReviewState, WorkflowRunJson};
 use crate::workflow_run::{AttemptConclusion, Conclusion};
@@ -159,6 +159,7 @@ struct Given {
     require_label: Option<&'static str>,
     max_runs: usize,
     schedules: LastTimes,
+    limits: Limits,
     now: Timestamp,
 }
 
@@ -179,6 +180,7 @@ impl Given {
             require_label: None,
             max_runs: 4,
             schedules,
+            limits: Limits::new(),
             now: at(12, 0),
         }
     }
@@ -196,6 +198,7 @@ impl Given {
             require_label: self.require_label,
             max_runs: self.max_runs,
             schedules: &self.schedules,
+            limits: &self.limits,
             now: self.now,
         })
     }
@@ -1201,5 +1204,214 @@ fn a_waiting_conflict_starts_its_run_once_its_item_is_free_unless_its_head_was_r
         given.dispatch(),
         Dispatched::default(),
         "a new event about a replaced head"
+    );
+}
+
+/// [`Given::new`], its pipeline's review entry, the third, with a `limit`
+/// of `limit`, and the entry's key.
+fn given_a_limit(limit: u32) -> (Given, EntryKey) {
+    let mut given = Given::new();
+    given.pipeline = check_pipeline(Some(&PIPELINE.replace(
+        "    overlap: queue\n    then: rework",
+        &format!("    overlap: queue\n    limit: {limit}\n    then: rework"),
+    )))
+    .unwrap();
+    let key = given.pipeline.on()[2].key().clone();
+    (given, key)
+}
+
+/// What the limits count on an item that a person last acted on at
+/// `acted`, where the entry `key` started runs at `runs`, and an event
+/// through it was last refused at `refused`.
+fn limited(
+    acted: Option<Timestamp>,
+    key: &EntryKey,
+    runs: &[Timestamp],
+    refused: Option<Timestamp>,
+) -> LimitCounts {
+    LimitCounts {
+        acted,
+        runs: runs.iter().map(|at| (key.clone(), *at)).collect(),
+        refused: refused.into_iter().map(|at| (key.clone(), at)).collect(),
+    }
+}
+
+const REFUSED_TWO: &str = "Linewright started 2 runs on this pull request from \
+    `pull_request_review_submitted`, which is the pipeline's limit. It starts no more runs \
+    from `pull_request_review_submitted` until a person acts on the pull request, such as by \
+    commenting.";
+
+#[test_log::test]
+fn an_entry_starts_runs_on_an_item_until_its_count_reaches_its_limit_then_refuses_with_a_comment() {
+    let (mut given, key) = given_a_limit(2);
+    given.new = vec![reviewed(8, at(11, 0))];
+    given.observed = observed(&[(8, pull_request())]);
+    given.limits = BTreeMap::from([(
+        Number(8),
+        limited(Some(at(9, 0)), &key, &[at(8, 0), at(9, 30)], None),
+    )]);
+
+    let below = given.dispatch();
+
+    assert_eq!(started(&below), [(Some(8), 3)]);
+    assert_eq!(below.refused, []);
+
+    given.limits = BTreeMap::from([(
+        Number(8),
+        limited(Some(at(9, 0)), &key, &[at(9, 30), at(10, 30)], None),
+    )]);
+
+    let reached = given.dispatch();
+
+    assert_eq!(reached.start, []);
+    assert_eq!(reached.wait, []);
+    assert_eq!(
+        reached.refused,
+        [Refusal {
+            entry: key,
+            item: Number(8),
+            comment: Some(REFUSED_TWO.into()),
+        }]
+    );
+}
+
+#[test_log::test]
+fn a_persons_action_after_the_runs_lets_the_entry_start_runs_again() {
+    let (mut given, key) = given_a_limit(2);
+    given.new = vec![reviewed(8, at(11, 0))];
+    given.observed = observed(&[(8, pull_request())]);
+    given.limits = BTreeMap::from([(
+        Number(8),
+        limited(
+            Some(at(10, 45)),
+            &key,
+            &[at(9, 30), at(10, 30)],
+            Some(at(10, 40)),
+        ),
+    )]);
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(started(&dispatched), [(Some(8), 3)]);
+    assert_eq!(dispatched.refused, []);
+}
+
+#[test_log::test]
+fn the_runs_of_another_entry_or_on_another_item_do_not_count() {
+    let (mut given, key) = given_a_limit(1);
+    given.new = vec![reviewed(8, at(11, 0))];
+    given.observed = observed(&[(8, pull_request()), (9, pull_request())]);
+    let other = given.pipeline.on()[0].key().clone();
+    given.limits = BTreeMap::from([
+        (Number(8), limited(None, &other, &[at(10, 0)], None)),
+        (Number(9), limited(None, &key, &[at(10, 0)], None)),
+    ]);
+
+    assert_eq!(started(&given.dispatch()), [(Some(8), 3)]);
+}
+
+#[test_log::test]
+fn once_refused_later_events_through_the_entry_are_refused_without_a_comment_until_a_person_acts() {
+    let (mut given, key) = given_a_limit(2);
+    given.new = vec![reviewed(8, at(11, 0)), reviewed(8, at(11, 5))];
+    given.observed = observed(&[(8, pull_request())]);
+    given.limits = BTreeMap::from([(
+        Number(8),
+        limited(Some(at(9, 0)), &key, &[at(9, 30), at(10, 30)], None),
+    )]);
+
+    let first = given.dispatch();
+
+    let comments: Vec<Option<&str>> = first
+        .refused
+        .iter()
+        .map(|refusal| refusal.comment.as_deref())
+        .collect();
+    assert_eq!(comments, [Some(REFUSED_TWO), None]);
+
+    given.new = vec![reviewed(8, at(11, 30))];
+    given.limits = BTreeMap::from([(
+        Number(8),
+        limited(
+            Some(at(9, 0)),
+            &key,
+            &[at(9, 30), at(10, 30)],
+            Some(at(11, 5)),
+        ),
+    )]);
+
+    let later = given.dispatch();
+
+    assert_eq!(later.start, []);
+    assert_eq!(
+        later.refused,
+        [Refusal {
+            entry: key,
+            item: Number(8),
+            comment: None,
+        }]
+    );
+}
+
+#[test_log::test]
+fn a_limit_of_one_says_one_run_and_an_issue() {
+    let mut given = Given::new();
+    given.pipeline = check_pipeline(Some(&PIPELINE.replacen(
+        "    then: implement",
+        "    limit: 1\n    then: implement",
+        1,
+    )))
+    .unwrap();
+    let key = given.pipeline.on()[0].key().clone();
+    given.new = vec![labeled(1, "ready-for-agent", at(11, 0))];
+    given.observed = observed(&[(1, issue(&["ready-for-agent"]))]);
+    given.limits = BTreeMap::from([(Number(1), limited(None, &key, &[at(10, 0)], None))]);
+
+    let comments: Vec<Option<String>> = given
+        .dispatch()
+        .refused
+        .into_iter()
+        .map(|refusal| refusal.comment)
+        .collect();
+
+    assert_eq!(
+        comments,
+        [Some(
+            "Linewright started 1 run on this issue from `issue_labeled`, which is the \
+             pipeline's limit. It starts no more runs from `issue_labeled` until a person acts \
+             on the issue, such as by commenting."
+                .into()
+        )]
+    );
+}
+
+#[test_log::test]
+fn a_waiting_event_is_checked_against_the_limit_when_its_wait_ends() {
+    let (mut given, key) = given_a_limit(1);
+    given.new = vec![reviewed(8, at(11, 0))];
+    given.observed = observed(&[(8, pull_request())]);
+    given.runs = vec![in_flight(1, 3, Some(8), Some(8), false)];
+    given.limits = BTreeMap::from([(Number(8), limited(None, &key, &[at(10, 0)], None))]);
+
+    let held = given.dispatch();
+
+    assert_eq!(held.refused, []);
+    assert_eq!(whys(&held), [(at(11, 0), Why::Held(Holder::Run(id(1))))]);
+
+    given.new = Vec::new();
+    given.waiting = vec![reviewed(8, at(11, 0)).into()];
+    given.runs = Vec::new();
+
+    let ended = given.dispatch();
+
+    assert_eq!(ended.start, []);
+    assert_eq!(ended.wait, []);
+    assert_eq!(
+        ended.refused,
+        [Refusal {
+            entry: key,
+            item: Number(8),
+            comment: Some(REFUSED_TWO.replace("2 runs", "1 run")),
+        }]
     );
 }

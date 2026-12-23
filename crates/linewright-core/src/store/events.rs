@@ -241,19 +241,34 @@ impl OptionalEvent {
     }
 }
 
-/// The optional events that `on` entries use, and so what a read of the
-/// store reads for them.
+/// The optional events that `on` entries use, and whether an entry has a
+/// `limit`, and so what a read of the store reads for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Used(BTreeSet<OptionalEvent>);
+pub struct Used {
+    events: BTreeSet<OptionalEvent>,
+    limits: bool,
+}
 
 impl Used {
-    /// The optional events among `events`, those of the `on` entries.
+    /// The optional events among `events`, those of the `on` entries, none
+    /// of which has a `limit`.
     pub fn of(events: impl IntoIterator<Item = EventName>) -> Used {
-        Used(events.into_iter().filter_map(OptionalEvent::of).collect())
+        Used {
+            events: events.into_iter().filter_map(OptionalEvent::of).collect(),
+            limits: false,
+        }
+    }
+
+    /// As it is, where an entry has a `limit` if `limits`: then a read
+    /// lists the pushes to pull requests' branches, which a person's push
+    /// is among.
+    #[must_use]
+    pub fn with_limits(self, limits: bool) -> Used {
+        Used { limits, ..self }
     }
 
     pub fn contains(&self, event: OptionalEvent) -> bool {
-        self.0.contains(&event)
+        self.events.contains(&event)
     }
 
     /// Whether an event that a read of CI gives is used:
@@ -278,12 +293,13 @@ impl Used {
     /// What a read of what changed reads of the pushes and the workflow
     /// runs: the pushes where `push`, `check_suite_completed` or
     /// `commit_status` is used, and listed alone where only
-    /// `pull_request_synchronized` is; the workflow runs where
+    /// `pull_request_synchronized` is, or an entry has a `limit`; the
+    /// workflow runs where
     /// `workflow_run_completed` or a CI event is used.
     pub fn store_reads(&self) -> StoreReads {
         let pushes = if self.contains(OptionalEvent::Push) || self.commits_ci() {
             PushReads::Compared
-        } else if self.contains(OptionalEvent::PullRequestSynchronized) {
+        } else if self.contains(OptionalEvent::PullRequestSynchronized) || self.limits {
             PushReads::Listed
         } else {
             PushReads::Skipped
@@ -463,6 +479,18 @@ impl Actor {
     }
 }
 
+/// What [`observe`] derives from a read of what changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observation {
+    /// What Linewright has seen of the store with the read.
+    pub observed: Observed,
+    /// The events, in the order in which they happened.
+    pub events: Vec<Event>,
+    /// The items on which a person caused an issue or pull request event,
+    /// whether or not an `on` entry uses the event.
+    pub acted: BTreeSet<Number>,
+}
+
 /// The events that `read`, what changed in the store, shows against `seen`,
 /// what Linewright last saw of it, in the order in which they happened, and
 /// what Linewright has seen of the store with `read`.
@@ -472,14 +500,20 @@ impl Actor {
 /// repository is no event, a change undone before the read is none, and a
 /// change read twice is one. Every such change is an event, whoever made it
 /// and whatever the state of its item.
-pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Observed, Vec<Event>) {
+pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> Observation {
     let sight = match (seen.sight, observing.read) {
         (Some(sight), Read::Delivered { .. }) => sight,
         (Some(sight), Read::SinceCursor) => Sight {
             cursor: Cursor(observing.now - OVERLAP),
             ..sight
         },
-        (None, Read::Delivered { .. }) => return (seen.clone(), vec![]),
+        (None, Read::Delivered { .. }) => {
+            return Observation {
+                observed: seen.clone(),
+                events: vec![],
+                acted: BTreeSet::new(),
+            };
+        }
         (None, Read::SinceCursor) => Sight {
             first_sight: observing.now,
             cursor: Cursor(observing.now - OVERLAP),
@@ -672,6 +706,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         }
     }
     observed.marks.retain(|_, at| *at >= remembered_since);
+    let acted = persons_actions(&events);
     events.retain(|event| {
         OptionalEvent::of(event.name()).is_none_or(|optional| {
             observed
@@ -681,7 +716,33 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         })
     });
     events.sort_by_key(|event| (event.at, event.item.map(Item::number)));
-    (observed, events)
+    Observation {
+        observed,
+        events,
+        acted,
+    }
+}
+
+/// The items on which a person caused one of `events` that is an issue or
+/// pull request event.
+fn persons_actions(events: &[Event]) -> BTreeSet<Number> {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.name().item(),
+                filters::ItemOf::Issue | filters::ItemOf::Pull
+            )
+        })
+        .filter(|event| {
+            event
+                .facts
+                .actor
+                .as_ref()
+                .is_some_and(|actor| actor.kind == ActorKind::Person)
+        })
+        .filter_map(|event| event.item.map(Item::number))
+        .collect()
 }
 
 /// Whether a change made at `at`, that `read` shows, can be an event, given
@@ -711,7 +772,7 @@ fn heeded(
     } else {
         first_sight
     };
-    used.0
+    used.events
         .iter()
         .map(|event| (*event, seen.heeded.get(event).copied().unwrap_or(started)))
         .collect()
@@ -1508,6 +1569,8 @@ mod tests {
     struct Linewright {
         seen: Observed,
         used: Used,
+        /// What the last read showed of the people's actions.
+        acted: BTreeSet<Number>,
     }
 
     impl Linewright {
@@ -1515,6 +1578,7 @@ mod tests {
             Linewright {
                 seen: Observed::default(),
                 used: Used::of(OptionalEvent::ALL.map(OptionalEvent::event)),
+                acted: BTreeSet::new(),
             }
         }
 
@@ -1542,7 +1606,11 @@ mod tests {
 
         fn read(&mut self, now: Timestamp, read: Changes, scope: Read) -> Vec<Event> {
             let linewright = login(LINEWRIGHT);
-            let (seen, events) = observe(
+            let Observation {
+                observed: seen,
+                events,
+                acted,
+            } = observe(
                 &self.seen,
                 read,
                 Observing {
@@ -1553,6 +1621,7 @@ mod tests {
                 },
             );
             self.seen = seen;
+            self.acted = acted;
             for event in &events {
                 assert_valid(&event.json);
             }
@@ -2776,6 +2845,56 @@ mod tests {
             ["docs/specs/store.md", "src/export.rs"]
         );
         assert_eq!(again, []);
+    }
+
+    #[test_log::test]
+    fn a_person_acts_on_an_item_by_an_event_on_it_whether_or_not_an_entry_uses_the_event() {
+        let mut linewright =
+            Linewright::first_sight(items(vec![issue_read(issue()), pull_read(pull())]));
+        linewright.used = Used::of([]);
+        let issue = labeled(issue(), "bug", "renovate[bot]", at(10, 1));
+        let issue = commented(issue, "1", "alice", at(10, 2));
+        let issue = commented(issue, "2", LINEWRIGHT, at(10, 3));
+        let pull = happened(
+            pull(),
+            Happened::HeadPushed {
+                commit: "1111111111111111111111111111111111111111".into(),
+                by: Some(login("bob")),
+                at: at(10, 4),
+            },
+        );
+        let pull = happened(
+            pull,
+            Happened::HeadPushed {
+                commit: HEAD.into(),
+                by: Some(login(LINEWRIGHT)),
+                at: at(10, 5),
+            },
+        );
+
+        let events = linewright.poll(at(10, 6), items(vec![issue_read(issue), pull_read(pull)]));
+
+        assert_eq!(events.len(), 3, "{events:?}");
+        assert_eq!(linewright.acted, BTreeSet::from([Number(42), Number(50)]));
+    }
+
+    #[test_log::test]
+    fn a_limit_reads_the_pushes_to_pull_requests_branches() {
+        assert_eq!(
+            Used::of([]).with_limits(true).store_reads().pushes,
+            PushReads::Listed
+        );
+        assert_eq!(
+            Used::of([EventName::Push])
+                .with_limits(true)
+                .store_reads()
+                .pushes,
+            PushReads::Compared
+        );
+        assert_eq!(
+            Used::of([]).with_limits(false).store_reads().pushes,
+            PushReads::Skipped
+        );
     }
 
     #[test_log::test]

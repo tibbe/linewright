@@ -553,6 +553,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     ] {
         let id = runs
             .begin(&Begin {
+                entry_key: None,
                 started_by: StartedBy {
                     event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                     entry: NonZeroU32::MIN,
@@ -599,6 +600,7 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
     let at = |time: &str| -> Result<Timestamp> { Ok(format!("2026-03-02T{time}:00Z").parse()?) };
     let id = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                 entry: NonZeroU32::MIN,
@@ -685,6 +687,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
     let held = runs.keep_files(&held_files()).await?;
     let stacked = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                 entry: NonZeroU32::MIN,
@@ -716,6 +719,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
     let at: Timestamp = "2026-03-02T08:55:00Z".parse()?;
     let id = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: json!({"event": "pull_request_opened", "actor": LINEWRIGHT}),
                 entry: NonZeroU32::MIN,
@@ -782,6 +786,7 @@ pub async fn merged_closing_run(store: &LocalStore, work_dir: &Path) -> Result<(
     );
     let sketched = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                 entry: NonZeroU32::MIN,
@@ -826,6 +831,7 @@ async fn sketch_once_merged(
     };
     let id = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: json!({"event": "pull_request_merged", "actor": MAINTAINER}),
                 entry: NonZeroU32::MIN,

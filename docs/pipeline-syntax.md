@@ -114,6 +114,7 @@ whose `event` and `filter` match starts a run.
 | [`filter`](#onfilter) | mapping | no | match all | Filter conditions for the event ([Filter keys](#filter-keys)). Disallowed on `cron_fired`. |
 | [`schedule`](#onschedule) | mapping | for `cron_fired` | — | Cron schedule mapping (`{ cron: "..." }`). Allowed only on `cron_fired`. |
 | [`overlap`](#onoverlap) | `queue` \| `skip` | no | `queue` | Behavior when an active run is already working on the target item (or `on` entry). |
+| [`limit`](#onlimit) | integer ≥ 1 | no | no limit | Runs the entry may start on one item without a person acting on that item. Disallowed on `push`, `commit_status` and `cron_fired`. |
 | [`then`](#onthen) | string | yes | — | Stage ID where the new run starts. |
 
 ### `on[*].event`
@@ -192,6 +193,46 @@ to start a run, whatever it waits for: a working run, a blocking issue, a hold
 or a place under `max-runs`. A newer event for the same entry and item
 replaces the waiting one. For `cron_fired`, a newer scheduled time replaces
 the one that waits.
+
+### `on[*].limit`
+
+**Type:** integer ≥ 1 · **Required:** no (disallowed on `push`,
+`commit_status` and `cron_fired`, whose runs have no item)
+
+Caps how many runs the entry starts on one issue or pull request without a
+person acting on it. Use it to end a loop such as a run that pushes, whose
+failing checks start the next run.
+
+- **Count.** For each item, Linewright counts the runs the entry started on it
+  since a person last acted on the item, whatever their outcome.
+- **A person's action.** Any issue or pull request event on the item, such as
+  a comment, a review, a label or a push to the pull request's branch, by an
+  account that is neither a bot nor Linewright's own. It counts whether or not
+  an `on` entry matches it.
+- **Reaching the limit.** When an event is about to start a run through the
+  entry (for a waiting event, when its wait ends) and the count has reached
+  `limit`, no run starts. Linewright adds `ready-for-human` to the item and
+  comments once: "Linewright started 5 runs on this pull request from
+  `pull_request_checks_completed`, which is the pipeline's limit. It starts no
+  more runs from `pull_request_checks_completed` until a person acts on the
+  pull request, such as by commenting."
+- **Later events.** Further events through the entry on that item start no
+  run, and add no comment or label, until a person acts on the item.
+- **Events without an item.** A limit never refuses an event that has no item,
+  such as a workflow run with no linked pull request.
+
+The count belongs to the entry's `event`, `filter`, `schedule` and `then`, so
+it survives reordering the entries of `on` or changing the entry's `overlap`
+or `limit`.
+
+```yaml
+on:
+  - event: pull_request_checks_completed
+    filter:
+      authors: [linewright-bot]
+    limit: 5
+    then: shepherd
+```
 
 ### `on[*].then`
 

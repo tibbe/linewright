@@ -2789,6 +2789,7 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
     for mode in ["old", "old", "new"] {
         let run = runs
             .begin(&crate::runs::Begin {
+                entry_key: None,
                 started_by: crate::runs::StartedBy {
                     event: json!({}),
                     entry: std::num::NonZeroU32::MIN,

@@ -5,7 +5,7 @@
 //! input in `run_inputs`; beside them, the events that wait in
 //! `waiting_events` and each schedule's last time in `schedules`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,11 +25,11 @@ use super::{
 use crate::cost::{Figures, SessionCost};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
-use crate::engine::{self, Moved};
+use crate::engine::{self, LimitCounts, Limits, Moved};
 use crate::git::CommitId;
 use crate::harness::HarnessKind;
 use crate::input::Input;
-use crate::pipeline::StageName;
+use crate::pipeline::{EntryKey, StageName};
 use crate::session::{Earlier, EarlierFrom, FreshReason, SessionOrigin};
 use crate::work_settings::Model;
 
@@ -110,14 +110,15 @@ pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
         .await
         .with_context(recording)?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO runs (started_at, event, entry, item, item_at_start, pull, branch, files,
-                operator_env, outcome)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'working')
+        "INSERT INTO runs (started_at, event, entry, entry_key, item, item_at_start, pull,
+                branch, files, operator_env, outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'working')
             RETURNING id",
     )
     .bind(time_text(begin.at))
     .bind(json(&begin.started_by.event)?)
     .bind(i64::from(begin.started_by.entry.get()))
+    .bind(begin.entry_key.as_ref().map(EntryKey::as_str))
     .bind(begin.item.map(|item| number_row(item.number)).transpose()?)
     .bind(begin.item.map(|item| at_start_text(item.at_start)))
     .bind(begin.pull.map(number_row).transpose()?)
@@ -1503,6 +1504,81 @@ pub(super) async fn event_handled(pool: &SqlitePool, id: WaitingEventId) -> Resu
         .execute(pool)
         .await
         .context("forgetting an event that waited")?;
+    Ok(())
+}
+
+pub(super) async fn limits(pool: &SqlitePool, items: &BTreeSet<Number>) -> Result<Limits> {
+    let reading = || "reading what the entries' limits count".to_owned();
+    let mut limits = Limits::new();
+    for &item in items {
+        let row = number_row(item)?;
+        let acted: Option<String> =
+            sqlx::query_scalar("SELECT at FROM person_actions WHERE item = ?")
+                .bind(row)
+                .fetch_optional(pool)
+                .await
+                .with_context(reading)?;
+        let runs: Vec<(String, String)> = sqlx::query_as(
+            "SELECT entry_key, started_at FROM runs WHERE item = ? AND entry_key IS NOT NULL",
+        )
+        .bind(row)
+        .fetch_all(pool)
+        .await
+        .with_context(reading)?;
+        let refused: Vec<(String, String)> =
+            sqlx::query_as("SELECT entry_key, at FROM limit_refusals WHERE item = ?")
+                .bind(row)
+                .fetch_all(pool)
+                .await
+                .with_context(reading)?;
+        let counts = LimitCounts {
+            acted: acted.as_deref().map(parse_time).transpose()?,
+            runs: keyed_times(runs)?,
+            refused: keyed_times(refused)?,
+        };
+        if counts != LimitCounts::default() {
+            limits.insert(item, counts);
+        }
+    }
+    Ok(limits)
+}
+
+/// `rows` of an entry's key and a time, as the database keeps them.
+fn keyed_times<T: FromIterator<(EntryKey, Timestamp)>>(rows: Vec<(String, String)>) -> Result<T> {
+    rows.into_iter()
+        .map(|(key, at)| Ok((EntryKey::from_text(key), parse_time(&at)?)))
+        .collect()
+}
+
+pub(super) async fn person_acted(pool: &SqlitePool, item: Number, at: Timestamp) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO person_actions (item, at) VALUES (?, ?)
+            ON CONFLICT (item) DO UPDATE SET at = MAX(at, excluded.at)",
+    )
+    .bind(number_row(item)?)
+    .bind(time_text(at))
+    .execute(pool)
+    .await
+    .context("recording that a person acted on an item")?;
+    Ok(())
+}
+
+pub(super) async fn limit_refused(
+    pool: &SqlitePool,
+    entry: &EntryKey,
+    item: Number,
+    at: Timestamp,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO limit_refusals (entry_key, item, at) VALUES (?, ?, ?)
+            ON CONFLICT (entry_key, item) DO UPDATE SET at = MAX(at, excluded.at)",
+    )
+    .bind(entry.as_str())
+    .bind(number_row(item)?)
+    .bind(time_text(at))
+    .execute(pool)
+    .await
+    .context("recording that an entry's limit refused an event")?;
     Ok(())
 }
 

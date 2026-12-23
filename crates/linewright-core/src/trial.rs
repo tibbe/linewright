@@ -1053,6 +1053,7 @@ async fn run_in(
     let now = setting.clock.now();
     let id = runs
         .begin(&Begin {
+            entry_key: None,
             started_by: StartedBy {
                 event: serde_json::to_value(&start.event).context("writing the event as JSON")?,
                 entry: start.entry,
