@@ -69,7 +69,6 @@ pub enum AcpError {
 pub struct Acp {
     connection: Connection,
     version: Option<String>,
-    #[expect(dead_code, reason = "held so that dropping the client ends `agy acp`")]
     process: Option<Contained>,
 }
 
@@ -146,6 +145,20 @@ impl Acp {
             version: initialized.agent_info.and_then(|info| info.version),
             process,
         })
+    }
+
+    /// Closes the agent's standard input and returns once the `agy acp` that
+    /// [`Acp::open`] started, and everything it started, have ended.
+    pub async fn close(self) {
+        let Acp {
+            connection,
+            process,
+            ..
+        } = self;
+        drop(connection);
+        if let Some(process) = process {
+            process.end().await;
+        }
     }
 
     /// The version of `agy` the agent names itself, if it does.

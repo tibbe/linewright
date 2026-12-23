@@ -7,10 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use linewright_antigravity::Antigravity;
+use linewright_antigravity::Authentication;
+use linewright_antigravity::acp::Acp;
 use linewright_claude::ClaudeCode;
 use linewright_core::clock::Clock as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
-use linewright_core::fake_agy::scenario::{CONVERSATION, Scenario, Step};
+use linewright_core::fake_agy::scenario::{
+    CONVERSATION, ConversationTurn, Conversations, Scenario, Step,
+};
 use linewright_core::harness::{
     GhReach, Harness, HarnessKind, HarnessSettings, Harnesses, Purpose, Reported, Reporter,
     SessionError, SessionRef, SessionSpec,
@@ -244,20 +248,66 @@ async fn a_later_stage_goes_on_in_the_conversation_of_the_earlier() {
     assert_eq!(turns(dir.path())[1].prompt, "Implement #1.");
 }
 
-#[test_log::test(tokio::test)]
-async fn a_copy_of_a_session_goes_on_in_a_new_conversation_told_the_copys_turns() {
-    let earlier = tempfile::tempdir().unwrap();
-    turning(
-        earlier.path(),
-        vec![answering(json!({"outcome": "triaged"}))],
+/// Antigravity as the fake `agy` in `dir`, at `version`, whose turns are
+/// logged to `dir`, answering `{"outcome": "triaged"}` to a new
+/// conversation and `{"outcome": "done"}` in one it goes on in.
+fn conversing(dir: &Path, version: &str) -> Antigravity {
+    let log = |then: Step| vec![Step::Log { dir: dir.into() }, Step::Init, then];
+    running(
+        dir,
+        &Scenario {
+            turn: log(answering(json!({"outcome": "triaged"}))),
+            resumed: Some(log(answering(json!({"outcome": "done"})))),
+            version: version.into(),
+            ..Scenario::default()
+        },
     )
-    .start(&session(earlier.path()))
-    .await
-    .unwrap();
+}
+
+/// The prompts of the conversation `id` that the fake in `dir` keeps.
+fn prompts_of(dir: &Path, id: &str) -> Vec<String> {
+    Conversations::of(&dir.join("agy")).0[id]
+        .iter()
+        .map(|turn| turn.prompt.clone())
+        .collect()
+}
+
+/// The lines of the record in `dir`.
+fn record_lines(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("transcript.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The line a record keeps of a turn of the conversation `id`.
+fn line_of(id: &str) -> Value {
+    json!({"conversation_id": id})
+}
+
+/// A session in `dir` of `harness` that took two turns, sent `Triage #1.`
+/// and then `Review #1.`, whose record's first `lines` lines are copied to
+/// `copy.jsonl` in `dir`.
+async fn two_turns_copied(harness: &Antigravity, dir: &Path, lines: usize) -> std::path::PathBuf {
+    let earlier = session(&dir.join("earlier"));
+    let first = harness.start(&earlier).await.unwrap();
+    harness
+        .resume(&earlier, &SessionRef::Id(first.session), "Review #1.")
+        .await
+        .unwrap();
+    let record = std::fs::read_to_string(earlier.record.join("transcript.jsonl")).unwrap();
+    let kept: String = record.split_inclusive('\n').take(lines).collect();
+    let copy = dir.join("copy.jsonl");
+    std::fs::write(&copy, kept).unwrap();
+    copy
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_session_goes_on_in_a_fork_of_its_conversation_holding_every_turn() {
     let dir = tempfile::tempdir().unwrap();
-    let copy = dir.path().join("copy.jsonl");
-    std::fs::copy(earlier.path().join("transcript.jsonl"), &copy).unwrap();
-    let harness = turning(dir.path(), vec![answering(json!({"outcome": "done"}))]);
+    let harness = conversing(dir.path(), "1.6.3");
+    let copy = two_turns_copied(&harness, dir.path(), 2).await;
     let session = session(&dir.path().join("trial"));
 
     let turn = harness
@@ -266,21 +316,117 @@ async fn a_copy_of_a_session_goes_on_in_a_new_conversation_told_the_copys_turns(
         .unwrap();
 
     assert_eq!(turn.message, r#"{"outcome":"done"}"#);
-    let [args] = turn_args(dir.path()).try_into().unwrap();
-    assert_eq!(flag_value(&args, "--conversation"), None);
-    let prompt = &turns(dir.path())[0].prompt;
-    let at = |text: &str| {
-        prompt
-            .find(text)
-            .unwrap_or_else(|| panic!("{text} in {prompt}"))
-    };
-    assert!(
-        at("Triage #1.") < at(r#"{"outcome":"triaged"}"#),
-        "{prompt}"
+    assert_ne!(turn.session, CONVERSATION);
+    let args = turn_args(dir.path());
+    assert_eq!(
+        flag_value(args.last().unwrap(), "--conversation"),
+        Some(turn.session.as_str())
     );
-    assert!(prompt.ends_with("Implement #1."), "{prompt}");
-    let kept = std::fs::read_to_string(session.record.join("transcript.jsonl")).unwrap();
-    assert_eq!(kept.lines().count(), 2, "{kept}");
+    assert_eq!(turns(dir.path()).last().unwrap().prompt, "Implement #1.");
+    assert_eq!(
+        prompts_of(dir.path(), &turn.session),
+        ["Triage #1.", "Review #1.", "Implement #1."]
+    );
+    assert_eq!(
+        prompts_of(dir.path(), CONVERSATION),
+        ["Triage #1.", "Review #1."]
+    );
+    assert_eq!(
+        record_lines(&session.record),
+        [
+            line_of(CONVERSATION),
+            line_of(CONVERSATION),
+            line_of(&turn.session)
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_record_truncated_to_an_earlier_turn_forks_after_that_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), "1.6.0");
+    let copy = two_turns_copied(&harness, dir.path(), 1).await;
+    let session = session(&dir.path().join("trial"));
+
+    let turn = harness
+        .resume(&session, &SessionRef::Record(copy), "Implement #1.")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        prompts_of(dir.path(), &turn.session),
+        ["Triage #1.", "Implement #1."]
+    );
+    assert_eq!(
+        prompts_of(dir.path(), CONVERSATION),
+        ["Triage #1.", "Review #1."]
+    );
+    assert_eq!(
+        record_lines(&session.record),
+        [line_of(CONVERSATION), line_of(&turn.session)]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_written_by_an_earlier_build_forks_its_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), "1.6.3");
+    harness
+        .start(&session(&dir.path().join("earlier")))
+        .await
+        .unwrap();
+    let copy = dir.path().join("copy.jsonl");
+    let line = json!({
+        "conversation_id": CONVERSATION,
+        "prompt": "Triage #1.",
+        "response": r#"{"outcome":"triaged"}"#,
+    });
+    std::fs::write(&copy, format!("{line}\n")).unwrap();
+
+    let turn = harness
+        .resume(
+            &session(&dir.path().join("trial")),
+            &SessionRef::Record(copy),
+            "Implement #1.",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        prompts_of(dir.path(), &turn.session),
+        ["Triage #1.", "Implement #1."]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_conversation_agy_does_not_know_cannot_be_continued_with_agys_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), "1.6.3");
+    harness
+        .start(&session(&dir.path().join("earlier")))
+        .await
+        .unwrap();
+    let unknown = "00000000-0000-0000-0000-000000000000";
+    let copy = dir.path().join("copy.jsonl");
+    std::fs::write(&copy, format!("{}\n", line_of(unknown))).unwrap();
+
+    let error = harness
+        .resume(
+            &session(&dir.path().join("trial")),
+            &SessionRef::Record(copy),
+            "Implement #1.",
+        )
+        .await
+        .unwrap_err();
+
+    let SessionError::CannotContinue(reason) = error else {
+        panic!("expected CannotContinue, got {error:?}");
+    };
+    assert_eq!(
+        reason,
+        format!("agy refused session/load: -32002 Session not found: {unknown}")
+    );
+    assert_eq!(turn_args(dir.path()).len(), 1);
 }
 
 /// A step of the conversation `conversation`.
@@ -1022,7 +1168,7 @@ async fn a_copy_that_cannot_be_continued_runs_no_turn(
 }
 
 #[test_log::test(tokio::test)]
-async fn a_session_keeps_the_prompt_of_a_turn_the_usage_limit_ended_for_its_copies() {
+async fn a_record_keeps_a_line_for_each_turn_whose_conversation_is_known_whatever_ended_it() {
     let dir = tempfile::tempdir().unwrap();
     let harness = running(
         dir.path(),
@@ -1033,29 +1179,125 @@ async fn a_session_keeps_the_prompt_of_a_turn_the_usage_limit_ended_for_its_copi
                     resets_in: Some("1m".into()),
                 },
             ],
-            resumed: Some(vec![Step::Init, answering(json!({"outcome": "triaged"}))]),
+            resumed: Some(vec![Step::Init, Step::Exit(1)]),
             ..Scenario::default()
         },
     );
     let session = session(dir.path());
-    let refused = harness.start(&session).await.unwrap_err();
-    let SessionError::UsageLimit { session: id, .. } = refused else {
-        panic!("expected the usage limit, got {refused:?}");
-    };
-
+    harness.start(&session).await.unwrap_err();
     harness
-        .resume(&session, &SessionRef::Id(id), "Carry on.")
+        .resume(&session, &SessionRef::Id(CONVERSATION.into()), "Carry on.")
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        record_lines(dir.path()),
+        [line_of(CONVERSATION), line_of(CONVERSATION)]
+    );
+}
+
+/// The conversation `agy` 1.6.3 loads and forks in the recordings of
+/// `crates/linewright-antigravity/tests/acp/`: three turns, the second with
+/// two messages.
+const RECORDED: &str = "d20bd095-dc30-4e48-9789-e171d8406380";
+
+/// The fake `agy` in `dir`, keeping the recordings' conversation as `agy`
+/// replays it.
+fn keeping_the_recorded_conversation(dir: &Path) -> std::path::PathBuf {
+    let program = fake_agy_running(dir, &Scenario::default());
+    let turn = |prompt: &str, messages: &[&str]| ConversationTurn {
+        prompt: prompt.into(),
+        messages: messages.iter().map(ToString::to_string).collect(),
+    };
+    let kept = Conversations(
+        [(
+            RECORDED.to_string(),
+            vec![
+                turn("Say first.", &["step-1"]),
+                turn("List the directory.", &["step-4", "step-6"]),
+                turn("Say third.", &["step-9"]),
+            ],
+        )]
+        .into(),
+    );
+    kept.write(&dir.join("agy.conversations.json")).unwrap();
+    program
+}
+
+/// The answers of `agy acp`, the fake at `program`, to the requests of the
+/// recording `name`, by their IDs, and the recorded answers.
+fn answered(program: &Path, name: &str) -> (Vec<Value>, Vec<Value>) {
+    let recording = std::fs::read_to_string(format!(
+        "{}/../linewright-antigravity/tests/acp/{name}.jsonl",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut requests = String::new();
+    let mut recorded = vec![];
+    for line in recording.lines() {
+        if let Some(request) = line.strip_prefix("-> ") {
+            requests.push_str(request);
+            requests.push('\n');
+        } else if let Some(answer) = line.strip_prefix("<- ") {
+            let answer: Value = serde_json::from_str(answer).unwrap();
+            if answer.get("id").is_some() {
+                recorded.push(answer);
+            }
+        }
+    }
+    let mut agy = std::process::Command::new(program)
+        .arg("acp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut agy.stdin.take().unwrap(), requests.as_bytes()).unwrap();
+    let output = agy.wait_with_output().unwrap();
+    let answers = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|answer| answer.get("id").is_some())
+        .collect();
+    (answers, recorded)
+}
+
+#[rstest::rstest]
+#[case::load_of_an_unknown_conversation("load-unknown-session")]
+#[case::fork_of_an_unknown_conversation("fork-unknown-session")]
+#[case::fork_after_an_unknown_message("fork-unknown-message")]
+#[test_log::test]
+fn the_fake_agy_acp_refuses_as_agy_does(#[case] recording: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = keeping_the_recorded_conversation(dir.path());
+
+    let (answers, recorded) = answered(&program, recording);
+
+    let errors =
+        |of: &[Value]| -> Vec<Value> { of.iter().map(|answer| answer["error"].clone()).collect() };
+    assert_eq!(errors(&answers), errors(&recorded));
+}
+
+#[test_log::test(tokio::test)]
+async fn the_fake_agy_acp_replays_a_conversation_in_turns_as_agy_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = keeping_the_recorded_conversation(dir.path());
+    let mut command =
+        linewright_core::child::contained(Path::new(env!("CARGO_BIN_EXE_lw")), program.as_os_str());
+    command.current_dir(dir.path());
+    let mut acp = Acp::open(command, Authentication::GeminiApiKey)
         .await
         .unwrap();
 
-    let kept: Vec<Value> = std::fs::read_to_string(dir.path().join("transcript.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let prompts: Vec<&str> = kept
+    let turns = acp.turns(RECORDED, dir.path()).await.unwrap();
+    acp.close().await;
+
+    let messages: Vec<Vec<&str>> = turns
         .iter()
-        .map(|turn| turn["prompt"].as_str().unwrap())
+        .map(|turn| turn.messages.iter().map(|id| id.0.as_str()).collect())
         .collect();
-    assert_eq!(prompts, ["Triage #1.", "Carry on."]);
+    assert_eq!(
+        messages,
+        [vec!["step-1"], vec!["step-4", "step-6"], vec!["step-9"]]
+    );
 }

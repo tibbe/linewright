@@ -183,9 +183,11 @@ turn. For example, when a review of a pull request starts a run, the
 `implement` session of that run knows why the session that opened the pull
 request wrote the change as it did. The earlier session's record stays as it
 ended, and the new session is a session of its own: it gets the full
-`session-timeout`, and its cost and transcript cover only its own turns. On
-Antigravity, which cannot copy a conversation, the new session is told the
-earlier session's prompts and responses instead.
+`session-timeout`, and its cost and transcript cover only its own turns. Each
+harness copies a session with its program's own fork of a conversation, so
+the copy carries the prompts, the agent's messages and the tool calls with
+their results. On Antigravity, Linewright forks the conversation through
+`agy acp`.
 
 A session starts fresh instead, with none of that context, when the worker has
 no earlier session on the item, when the earlier session ran on another

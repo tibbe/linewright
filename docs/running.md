@@ -119,9 +119,11 @@ usage limit, the session waits for the reset time that Antigravity states, and
 the hold keeps back only runs whose next session runs on Antigravity. A turn
 ended for the usage limit without a reset time fails.
 
-Antigravity has no headless way to copy a conversation. A trial that continues
-a recorded Antigravity session starts a new conversation and gives it the
-recorded session's prompts and answers first.
+Linewright copies an Antigravity session by forking its conversation through
+`agy acp`, then continues the fork in headless mode. A copy of a record that
+ends at an earlier turn, such as a task's, needs `agy` 1.6.0 or later. Where
+a run's session cannot fork the earlier session's conversation, it starts
+fresh and records why.
 
 ## Run it in a container
 
