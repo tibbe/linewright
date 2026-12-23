@@ -29,6 +29,7 @@ use crate::git::CommitId;
 use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
+use crate::merge_notice::MergeNotice;
 use crate::phrase::{Phrase, Status};
 use crate::pipeline::{EntryKey, StageName};
 use crate::session::{Earlier, SessionOrigin};
@@ -1184,6 +1185,18 @@ impl Runs {
         rows::limit_refused(self.db.pool(), entry, item, at).await
     }
 
+    /// The notice that a skipped merge last posted on the pull request
+    /// `pull`, where one is recorded.
+    pub async fn merge_notice(&self, pull: Number) -> Result<Option<MergeNotice>> {
+        rows::merge_notice(self.db.pool(), pull).await
+    }
+
+    /// Records that a skipped merge posted `notice` on the pull request
+    /// `pull`, in place of any notice recorded on it before.
+    pub async fn merge_noticed(&self, pull: Number, notice: &MergeNotice) -> Result<()> {
+        rows::merge_noticed(self.db.pool(), pull, notice).await
+    }
+
     /// Records that run `run` came to the agent stage at `to`, at `at`,
     /// working there, having moved there by `moved`: it ends the groups
     /// that `moved` ends, with the outcome of the stage that ended them, and
@@ -2139,6 +2152,8 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
+    use crate::domain::CommentId;
+    use crate::merge_notice::{Notice, NoticeReason, NoticeReasons};
     use crate::testing::at;
     use crate::testing::runs::{at_top, begun, come_to, in_groups, labeled, moving, ran};
 
@@ -3456,6 +3471,33 @@ mod tests {
             runs.stages().await.unwrap(),
             ["design", "implement", "rework", "triage"]
         );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_pull_requests_merge_notice_is_the_last_recorded_for_it() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let notice = |head: &str, reasons: &[NoticeReason], comment: &str| MergeNotice {
+            notice: Notice {
+                head: CommitId::from(head),
+                reasons: NoticeReasons::new(reasons.iter().copied()).unwrap(),
+            },
+            comment: CommentId(comment.into()),
+        };
+        let first = notice("c0ffee", &[NoticeReason::Draft], "IC_1");
+        let second = notice(
+            "decaf",
+            &[NoticeReason::UnresolvedThreads, NoticeReason::NotPermitted],
+            "IC_2",
+        );
+
+        assert_eq!(runs.merge_notice(Number(8)).await.unwrap(), None);
+        runs.merge_noticed(Number(8), &first).await.unwrap();
+        runs.merge_noticed(Number(9), &first).await.unwrap();
+        runs.merge_noticed(Number(8), &second).await.unwrap();
+
+        assert_eq!(runs.merge_notice(Number(8)).await.unwrap(), Some(second));
+        assert_eq!(runs.merge_notice(Number(9)).await.unwrap(), Some(first));
     }
 }
 

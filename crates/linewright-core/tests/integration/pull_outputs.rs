@@ -9,6 +9,8 @@ use linewright_core::runs::{Outcome, RunId, Runs};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::ItemRead;
 use linewright_core::testing::*;
+
+use crate::checks_completed::linewrights_comments;
 use serde_json::{Value, json};
 
 /// A pipeline of one stage, `review`, that a review of a pull request
@@ -365,4 +367,38 @@ async fn review_comments_without_a_review_on_two_pull_requests_are_posted_as_a_r
         (vec![String::new()], vec!["Here too.".to_string()])
     );
     assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_skipped_merge_hands_its_pull_request_to_a_person_once_for_the_same_reasons() {
+    let pipeline = PIPELINE.replace(
+        "add_comment: {}",
+        "add_comment: {}\n      merge_pull_request: { allowed-base-branches: [main] }",
+    );
+    let (mut world, pull) = reviewed_in(&pipeline, json!([{ "type": "merge_pull_request" }])).await;
+    let notice = "Linewright did not merge this pull request: it has unresolved review threads.";
+
+    world.poll().await;
+
+    assert_eq!(linewrights_comments(&world, pull).await, [notice]);
+    let labels = world.store.pull_read(pull).await.labels;
+    assert!(
+        labels.iter().any(|label| label == "ready-for-human"),
+        "{labels:?}"
+    );
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .review_as("bob", pull, ReviewState::Commented, "Any news?", &[])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    assert_eq!(world.harness.turns().len(), 2, "the merge is skipped again");
+    assert_eq!(
+        linewrights_comments(&world, pull).await,
+        [notice],
+        "the same notice is not posted again"
+    );
 }

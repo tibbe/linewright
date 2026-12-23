@@ -61,6 +61,11 @@ pub enum NotPermitted {
 }
 
 impl Unmergeable {
+    /// The pull request that may not be merged.
+    pub fn number(&self) -> Number {
+        self.number
+    }
+
     /// The commit at the head of the pull request, which every condition is
     /// of.
     pub fn head(&self) -> &str {

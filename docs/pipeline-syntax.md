@@ -925,6 +925,23 @@ it can merge). While GitHub has not worked that out, Linewright reads the pull
 request again up to 3 times, after 1, 2 and 4 seconds. If GitHub still has not
 worked it out after the last read, it does not permit the merge.
 
+After skipping a merge, Linewright hands the pull request to a person: it adds
+`ready-for-human` and comments "Linewright did not merge this pull request:
+REASONS." `REASONS` joins, with "; " and in this order, "it is a draft", "it
+conflicts with its base branch", "a review requests changes", "it has unresolved
+review threads" and "GitHub does not permit merging it", for each condition
+unmet. It does neither when:
+
+- the pull request fails the output's settings;
+- GitHub's permission is the only unmet condition and the checks on the head
+  commit have not settled;
+- Linewright's latest comment on the pull request is that same comment, with
+  the same reasons, posted for the same head commit.
+
+So a new head commit, new reasons, a deleted comment or a later comment of
+Linewright's each lead to a new comment. A failed comment or label leaves the
+output skipped.
+
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |

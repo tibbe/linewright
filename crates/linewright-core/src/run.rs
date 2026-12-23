@@ -28,9 +28,10 @@ use crate::harness::{
     ByHarness, HarnessKind, NextTurn, Purpose, Reported, Reporter, SessionRef, Variables,
 };
 use crate::input;
+use crate::merge_notice::{self, MergeNotice};
 use crate::outputs::{
     self, Asked, Can, ItemShown, Made, MergeShown, Needs, OutputError, OutputName, Planned,
-    PullShown, Reads, Required, ReviewStep, Shown, Step,
+    PullShown, Reads, Required, ReviewStep, Shown, Step, Unmergeable,
 };
 use crate::pipeline::{AgentStage, Files, Outcome, Stage, StageName, WorkerName};
 use crate::prompts;
@@ -1617,6 +1618,7 @@ impl Run<'_> {
             }
             Ok(Planned::Skip(why)) => return Ok(Prepared::Ended(End::Skipped { why })),
             Ok(Planned::Unmergeable(unmergeable)) => {
+                self.hand_over_unmerged(&unmergeable).await;
                 return Ok(Prepared::Ended(End::Skipped {
                     why: unmergeable.why(),
                 }));
@@ -1725,6 +1727,66 @@ impl Run<'_> {
             })?;
         }
         Ok(())
+    }
+
+    /// Hands the pull request of a merge skipped for `unmergeable` to a
+    /// person, with the notice it gives, unless Linewright's latest comment
+    /// on it is already that notice. Every read and write that fails is
+    /// logged: one that tells whether to post counts as no notice
+    /// recorded, or as checks not settled.
+    async fn hand_over_unmerged(&self, unmergeable: &Unmergeable) {
+        let pull = unmergeable.number();
+        let Some(candidate) = merge_notice::candidate(unmergeable) else {
+            return;
+        };
+        let checks = if candidate.waits_for_checks() {
+            self.logged(
+                pull,
+                "reading the checks on a head",
+                self.store().head_checks(pull).await,
+            )
+        } else {
+            None
+        };
+        let Some(notice) = candidate.given(checks.as_ref()) else {
+            return;
+        };
+        let last = self
+            .logged(
+                pull,
+                "reading the merge notice last posted",
+                self.shell.runs.merge_notice(pull).await,
+            )
+            .flatten();
+        let latest = match last {
+            Some(_) => self
+                .logged(
+                    pull,
+                    "reading Linewright's latest comment",
+                    self.store().latest_linewright_comment(pull).await,
+                )
+                .flatten(),
+            None => None,
+        };
+        if !merge_notice::to_post(&notice, last.as_ref(), latest.as_ref()) {
+            return;
+        }
+        let Some(comment) = hand_to_person(self.store(), pull, &notice.reasons.text()).await else {
+            return;
+        };
+        let posted = MergeNotice { notice, comment };
+        let recorded = self.shell.runs.merge_noticed(pull, &posted).await;
+        self.logged(pull, "recording the merge notice posted", recorded);
+    }
+
+    /// What `result` holds, where it is no error: where it is, logs that
+    /// `doing` on the item `item` failed.
+    fn logged<T>(&self, item: Number, doing: &str, result: Result<T>) -> Option<T> {
+        result
+            .inspect_err(|error| {
+                warn!(run = %self.id(), item = %item, error = format!("{error:#}"), "{doing}");
+            })
+            .ok()
     }
 
     /// What the store shows of what `reads` asks for, and of the items that
