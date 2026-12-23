@@ -23,7 +23,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::checks::{CheckAnswers, CheckResource, CommitChecks};
+use crate::checks::{CheckAnswers, CheckResource, CommitChecks, JobId};
 use crate::domain::{
     ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod, MergeMethods,
     MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
@@ -804,6 +804,11 @@ pub trait Store: Send + Sync {
     /// #`number` now: the checks, those that its base branch requires and
     /// the runs of its CI that have not finished.
     async fn head_checks(&self, number: Number) -> Result<ChecksRead>;
+    /// The excerpt of the log of the GitHub Actions job `job`, as
+    /// [`job_log_excerpt`](crate::checks::job_log_excerpt) cuts it: `None`
+    /// where the store gives no log of it, as for a job it does not have or
+    /// whose log it no longer keeps.
+    async fn job_log_excerpt(&self, job: JobId) -> Result<Option<String>>;
     /// What the store answers now, read with Linewright's own access,
     /// about the checks on `commit`: GitHub's answers about its check runs,
     /// its combined status and the workflow runs whose head it is, every
