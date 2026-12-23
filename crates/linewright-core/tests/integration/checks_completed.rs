@@ -1,9 +1,11 @@
 //! Settled checks on a pull request's head start runs: a failed check, with
 //! the excerpt of its job's log, and later the checks of a new head that
-//! pass; and, on a CI delivery for the head, before the next poll.
+//! pass; on a CI delivery for the head, before the next poll; and, with a
+//! limit, only until the entry has started as many runs on the pull request
+//! without a person acting on it.
 
 use chrono::TimeDelta;
-use linewright_core::domain::{CheckState, Number};
+use linewright_core::domain::{CheckState, Login, Number, label};
 use linewright_core::harness::Purpose;
 use linewright_core::store::local::CheckRecord;
 use linewright_core::testing::*;
@@ -71,6 +73,11 @@ fn fixed_events(world: &World) -> Vec<Value> {
 /// A world whose pipeline is [`PIPELINE`], with alice's pull request,
 /// which a poll has seen with no checks on its head, a minute before.
 async fn world_with_a_pull() -> (World, Number) {
+    world_with_a_pull_and(PIPELINE).await
+}
+
+/// As [`world_with_a_pull`], with `pipeline` the pipeline.
+async fn world_with_a_pull_and(pipeline: &str) -> (World, Number) {
     let mut world = World::new().await;
     world
         .store
@@ -78,7 +85,7 @@ async fn world_with_a_pull() -> (World, Number) {
             "maintainer",
             "main",
             &[
-                (".linewright/pipeline.yaml", PIPELINE),
+                (".linewright/pipeline.yaml", pipeline),
                 (".linewright/prompts/fix.md", "Fix it.\n\nEVENT {{event}}\n"),
                 (".linewright/results/done.schema.json", DONE_SCHEMA),
             ],
@@ -226,4 +233,89 @@ async fn a_check_run_delivered_for_a_commit_that_is_no_open_pulls_head_reads_no_
 
     assert_eq!(world.store.reads().head_checks - reads, 0);
     assert_eq!(fixed_events(&world), Vec::<Value>::new());
+}
+
+/// Pushes a commit to the branch of `pull` as Linewright, as a run that
+/// fixes checks does, and has its checks fail, a minute after the last
+/// poll, then polls. `attempt` tells the commits and the checks' jobs
+/// apart.
+async fn push_failing(world: &mut World, pull: Number, attempt: u64) {
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .commit(
+            LINEWRIGHT,
+            "report",
+            &[("src/report.txt", &format!("attempt {attempt}\n"))],
+            "Try again",
+        )
+        .await
+        .unwrap();
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![job_record(
+                "build",
+                attempt,
+                CheckState::Failed,
+                "##[error]failed",
+            )],
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+}
+
+/// Linewright's comments on `pull`, in order.
+async fn linewrights_comments(world: &World, pull: Number) -> Vec<String> {
+    world
+        .store
+        .pull_read(pull)
+        .await
+        .comments
+        .into_iter()
+        .filter(|comment| comment.author == Login::new(LINEWRIGHT))
+        .map(|comment| comment.body)
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn an_entry_with_a_limit_hands_a_pull_whose_checks_keep_failing_to_a_person_once_until_they_comment()
+ {
+    let limited = PIPELINE.replace("    then: fix", "    limit: 2\n    then: fix");
+    let (mut world, pull) = world_with_a_pull_and(&limited).await;
+
+    for n in 1..=4 {
+        push_failing(&mut world, pull, n).await;
+    }
+
+    assert_eq!(fixed_events(&world).len(), 2);
+    assert!(
+        world
+            .store
+            .pull_labels(pull)
+            .iter()
+            .any(|had| had == label::READY_FOR_HUMAN),
+        "{:?}",
+        world.store.pull_labels(pull)
+    );
+    assert_eq!(
+        linewrights_comments(&world, pull).await,
+        ["Linewright started 2 runs on this pull request from \
+          `pull_request_checks_completed`, which is the pipeline's limit. It starts no more runs \
+          from `pull_request_checks_completed` until a person acts on the pull request, such as \
+          by commenting."]
+    );
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .comment_as("alice", pull, "Try once more.")
+        .unwrap();
+    world.poll().await;
+    push_failing(&mut world, pull, 5).await;
+
+    assert_eq!(fixed_events(&world).len(), 3);
+    assert_eq!(linewrights_comments(&world, pull).await.len(), 1);
 }

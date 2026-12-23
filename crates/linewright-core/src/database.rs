@@ -170,7 +170,24 @@ static MIGRATIONS: &[Migration] = &[
     model_harnesses::IN_WORK_DIR,
     session_origins::TIMES_AND_ORIGINS,
     Migration::Sql(OBSERVED_SETTLED),
+    Migration::Sql(ENTRY_LIMITS),
 ];
+
+/// What the `on` entries' limits count: the key of the entry that started
+/// each run, NULL for each run that an earlier release kept, as no limit
+/// counted it; when a person last acted on each item; and when Linewright
+/// last refused an event through each entry on each item.
+const ENTRY_LIMITS: &str = "ALTER TABLE runs ADD COLUMN entry_key TEXT;
+    CREATE TABLE person_actions (
+        item INTEGER PRIMARY KEY CHECK (item > 0),
+        at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE limit_refusals (
+        entry_key TEXT NOT NULL,
+        item INTEGER NOT NULL CHECK (item > 0),
+        at TEXT NOT NULL,
+        PRIMARY KEY (entry_key, item)
+    ) STRICT;";
 
 /// For each pull request, each of its head commits whose checks Linewright
 /// saw settled, with how they last concluded.

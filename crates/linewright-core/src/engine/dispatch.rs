@@ -1,15 +1,15 @@
 //! Which event starts which run, which waits and why, and which runs go on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use crate::domain::{ItemKind, Login, Number, Openness, Timestamp};
 use crate::git::CommitId;
 use crate::harness::HarnessKind;
-use crate::pipeline::{Entry, Overlap, Pipeline, Trigger};
+use crate::pipeline::{Entry, EntryKey, Overlap, Pipeline, Trigger};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
-use crate::store::filters::{Facts, ItemFacts};
+use crate::store::filters::{EventName, Facts, ItemFacts};
 use crate::store::json::EventJson;
 
 use super::{Event, Observed, RunState};
@@ -107,6 +107,51 @@ pub struct ScheduleKey {
 /// Each schedule's last time.
 pub type LastTimes = BTreeMap<ScheduleKey, Timestamp>;
 
+/// What the entries' limits count on each item.
+pub type Limits = BTreeMap<Number, LimitCounts>;
+
+/// What the entries' limits count on an item: the runs started on it and
+/// the events refused on it, against when a person last acted on it, all by
+/// Linewright's clock.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LimitCounts {
+    /// When Linewright last saw a person act on it, `None` where it never
+    /// did.
+    pub acted: Option<Timestamp>,
+    /// Each run started on it, by the key of the entry that started it, and
+    /// when it started.
+    pub runs: Vec<(EntryKey, Timestamp)>,
+    /// When Linewright last refused an event through each entry on it.
+    pub refused: BTreeMap<EntryKey, Timestamp>,
+}
+
+impl LimitCounts {
+    /// Whether `at` is no earlier than when Linewright last saw a person act
+    /// on the item.
+    fn since_acted(&self, at: Timestamp) -> bool {
+        self.acted.is_none_or(|acted| at >= acted)
+    }
+
+    /// Whether the entry `key` has started `limit` runs or more on the item
+    /// since a person last acted on it.
+    fn reached(&self, key: &EntryKey, limit: NonZeroU32) -> bool {
+        let runs = self
+            .runs
+            .iter()
+            .filter(|(of, at)| of == key && self.since_acted(*at))
+            .count();
+        runs >= limit.get() as usize
+    }
+
+    /// Whether an event through the entry `key` was refused on the item
+    /// since a person last acted on it.
+    fn refused_since_acted(&self, key: &EntryKey) -> bool {
+        self.refused
+            .get(key)
+            .is_some_and(|at| self.since_acted(*at))
+    }
+}
+
 /// A run that is about to go on: at a wait that ended, or failed and asked
 /// to resume, since `at`, to `next`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +188,9 @@ pub struct Dispatching<'a> {
     pub require_label: Option<&'a str>,
     pub max_runs: usize,
     pub schedules: &'a LastTimes,
+    /// What the entries' limits count on the items of the events. An item
+    /// it lacks has no runs and no refusals to count.
+    pub limits: &'a Limits,
     pub now: Timestamp,
 }
 
@@ -161,8 +209,23 @@ pub struct Dispatched {
     /// the events for one entry on one item, or for one entry without an
     /// item, only the newest.
     pub wait: Vec<Waits>,
+    /// Each event that would start a run but for its entry's limit, in the
+    /// order in which they happened.
+    pub refused: Vec<Refusal>,
     /// Each schedule's last time, where it changed.
     pub schedules: LastTimes,
+}
+
+/// An event that starts no run, as its entry has started as many runs on
+/// its item as the entry's limit since a person last acted on the item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub entry: EntryKey,
+    pub item: Number,
+    /// What Linewright says on the item, with `ready-for-human`, where it is
+    /// the first refusal through the entry on the item since a person last
+    /// acted on it: `None` otherwise.
+    pub comment: Option<String>,
 }
 
 /// Why a run that a person asked to resume does not go on.
@@ -180,6 +243,7 @@ pub struct Start {
     pub event: Event,
     /// The entry of `on`, from 1.
     pub entry: NonZeroU32,
+    pub entry_key: EntryKey,
     pub item: Option<Number>,
     pub pull: Option<Number>,
 }
@@ -395,6 +459,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
     let keys: Vec<(NonZeroU32, Option<Number>)> =
         fitted.iter().map(|(_, _, fitting)| fitting.key()).collect();
     let mut waiting_since: BTreeMap<(NonZeroU32, Option<Number>), Timestamp> = BTreeMap::new();
+    let mut refused: BTreeSet<(EntryKey, Number)> = BTreeSet::new();
 
     for (i, (since, event, fitting)) in fitted.into_iter().enumerate() {
         let key = keys[i];
@@ -461,6 +526,20 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             });
             continue;
         }
+        if let (Some(limit), Some((n, observed))) = (on.limit(), item)
+            && let Some(counts) = input.limits.get(&n)
+            && counts.reached(on.key(), limit)
+        {
+            let entry_key = on.key();
+            let first =
+                !counts.refused_since_acted(entry_key) && refused.insert((entry_key.clone(), n));
+            out.refused.push(Refusal {
+                entry: entry_key.clone(),
+                item: n,
+                comment: first.then(|| limit_comment(limit, observed.kind.item_kind(), on.event())),
+            });
+            continue;
+        }
         let (number, pull) = match item {
             Some((n, observed)) => (
                 Some(n),
@@ -478,11 +557,31 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         out.start.push(Start {
             event,
             entry,
+            entry_key: on.key().clone(),
             item: number,
             pull,
         });
     }
     out
+}
+
+/// What Linewright says on an item of `kind` where an entry for `event`,
+/// whose limit is `limit`, refuses an event.
+fn limit_comment(limit: NonZeroU32, kind: ItemKind, event: EventName) -> String {
+    let runs = match limit.get() {
+        1 => "1 run".to_string(),
+        n => format!("{n} runs"),
+    };
+    let item = match kind {
+        ItemKind::Issue => "issue",
+        ItemKind::PullRequest => "pull request",
+    };
+    let event = event.name();
+    format!(
+        "Linewright started {runs} on this {item} from `{event}`, which is the pipeline's \
+         limit. It starts no more runs from `{event}` until a person acts on the {item}, such \
+         as by commenting."
+    )
 }
 
 /// Whether `event` is about no head commit, or about its pull request's

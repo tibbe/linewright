@@ -595,11 +595,15 @@ impl Factory {
     }
 
     /// The optional events that the `on` entries of the files that runs
-    /// start from use; while Linewright has had no files it could use since
-    /// it started, those that the last files it could use did.
+    /// start from use, and whether one of them has a `limit`; while
+    /// Linewright has had no files it could use since it started, the
+    /// events that the last files it could use did.
     fn used(&self) -> Used {
         match &self.pipeline.files {
-            Some(files) => Used::of(files.pipeline().on().iter().map(Entry::event)),
+            Some(files) => {
+                let pipeline = files.pipeline();
+                Used::of(pipeline.on().iter().map(Entry::event)).with_limits(pipeline.has_limits())
+            }
             None => Used::of(self.observed.heeded.keys().map(|event| event.event())),
         }
     }
@@ -954,9 +958,10 @@ impl Factory {
     }
 
     /// Derives the events that `read`, begun at `began`, shows, marks the
-    /// board's items that it read as changed, keeps those marks and then what
-    /// Linewright saw with it, and keeps the events. Fails where either
-    /// cannot be kept.
+    /// board's items that it read as changed, keeps those marks, records
+    /// that a person acted, now, on each item on which the read shows a
+    /// person's event, then keeps what Linewright saw with it, and keeps the
+    /// events. Fails where any of them cannot be kept.
     async fn observe(&mut self, read: Changes, scope: Read, began: Timestamp) -> Result<()> {
         for item in &read.items {
             self.pipeline.saw(item);
@@ -972,7 +977,11 @@ impl Factory {
             .cancel_stopped(&read.items, &self.linewright, self.clock.now())
             .await?;
         self.pipeline.discard_closed(&read.items).await?;
-        let (observed, events) = events::observe(
+        let events::Observation {
+            observed,
+            events,
+            acted,
+        } = events::observe(
             &self.observed,
             read,
             Observing {
@@ -982,6 +991,10 @@ impl Factory {
                 used: &self.used(),
             },
         );
+        let seen_at = self.clock.now();
+        for item in acted {
+            self.pipeline.runs.person_acted(item, seen_at).await?;
+        }
         self.observed_record.keep(&self.observed, &observed).await?;
         self.observed = observed;
         let clock = self.clock.clone();
@@ -1707,6 +1720,7 @@ impl Pipelines {
             all.extend(self.new.iter().cloned());
             self.read_start_facts(files.pipeline(), &all).await?;
         }
+        let limits = self.limits(files.as_deref(), &waiting).await?;
         let new = std::mem::take(&mut self.new);
         let runs = self.runs_in_flight();
         let ready: Vec<Ready> = self
@@ -1767,9 +1781,11 @@ impl Pipelines {
             require_label: self.require_label.as_deref(),
             max_runs: self.max_runs,
             schedules: &self.schedules,
+            limits: &limits,
             now,
         });
         self.schedules.extend(dispatched.schedules);
+        self.refuse(&dispatched.refused, now).await;
         self.waiting = dispatched.wait;
         let held_back: BTreeMap<RunId, HeldBack> = dispatched.held_back.into_iter().collect();
         for (id, resumed) in &mut self.resumes {
@@ -1818,6 +1834,46 @@ impl Pipelines {
         Ok(())
     }
 
+    /// What the entries' limits of `files` count on the items of the
+    /// events of `waiting` and of the new events: nothing where no entry
+    /// has a limit.
+    async fn limits(
+        &self,
+        files: Option<&Files>,
+        waiting: &[engine::WaitedEvent],
+    ) -> Result<engine::Limits> {
+        if !files.is_some_and(|files| files.pipeline().has_limits()) {
+            return Ok(engine::Limits::new());
+        }
+        let items: BTreeSet<Number> = waiting
+            .iter()
+            .map(|waited| &waited.event)
+            .chain(&self.new)
+            .filter_map(|event| event.item)
+            .collect();
+        self.runs.limits(&items).await
+    }
+
+    /// Records each of `refused` at `now`, and, on the item of each that
+    /// has a comment, posts the comment and adds `ready-for-human`. A
+    /// refusal that cannot be recorded posts nothing, so that the comment
+    /// comes at most once.
+    async fn refuse(&self, refused: &[engine::Refusal], now: Timestamp) {
+        let store = self.shell.sessions.store.as_ref();
+        for refusal in refused {
+            let item = refusal.item;
+            info!(item = %item, "an entry's limit refuses an event");
+            if let Err(error) = self.runs.limit_refused(&refusal.entry, item, now).await {
+                warn!(item = %item, error = format!("{error:#}"), "recording a refusal");
+                continue;
+            }
+            let Some(comment) = &refusal.comment else {
+                continue;
+            };
+            run::hand_to_person(store, item, comment).await;
+        }
+    }
+
     /// Records each schedule's last time that changed, but for a schedule
     /// whose event waits: a restart then starts the run of that time.
     async fn keep_schedules(&mut self) {
@@ -1859,6 +1915,7 @@ impl Pipelines {
         let id = self
             .runs
             .begin(&Begin {
+                entry_key: Some(start.entry_key.clone()),
                 started_by: StartedBy {
                     event: serde_json::to_value(&start.event.json)
                         .context("writing an event as JSON")?,

@@ -556,6 +556,11 @@ impl Entry {
 pub struct EntryKey(String);
 
 impl EntryKey {
+    /// The key as the database keeps it.
+    pub(crate) fn from_text(text: impl Into<String>) -> EntryKey {
+        EntryKey(text.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
