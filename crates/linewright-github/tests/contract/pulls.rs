@@ -24,7 +24,7 @@ use crate::sandbox::{
 contracts![
     an_opened_pull_request_is_a_draft_of_linewrights_into_the_default_branch,
     a_pull_request_marked_ready_is_no_longer_a_draft,
-    a_draft_reads_with_whether_it_merges_unknown,
+    a_draft_reads_with_a_draft_merge_state,
     a_closed_pull_request_reads_back_closed_unmerged,
     a_pull_request_closed_reopened_and_closed_again_reads_with_its_first_close_undone,
     a_pull_request_lists_the_issues_it_closes,
@@ -144,16 +144,19 @@ async fn an_opened_pull_request_is_a_draft_of_linewrights_into_the_default_branc
     }
 }
 
-async fn a_draft_reads_with_whether_it_merges_unknown(sandbox: Sandbox) -> Result<()> {
+async fn a_draft_reads_with_a_draft_merge_state(sandbox: Sandbox) -> Result<()> {
     let Opened { pr, .. } = opened(&sandbox, "draft-merge-state").await?;
 
-    let pull = sandbox.store().pull(pr).await?;
-
-    equal(
-        "whether it merges",
-        &pull.mergeability,
-        &Mergeability::Unknown,
-    )
+    sandbox
+        .eventually(async || {
+            let pull = sandbox.store().pull(pr).await?;
+            equal(
+                "whether it merges",
+                &pull.mergeability,
+                &Mergeability::Draft,
+            )
+        })
+        .await
 }
 
 async fn a_pull_request_marked_ready_is_no_longer_a_draft(sandbox: Sandbox) -> Result<()> {

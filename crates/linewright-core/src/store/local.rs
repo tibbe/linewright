@@ -1769,7 +1769,7 @@ impl LocalStore {
                     .await?;
                 match (found, &record.blocked) {
                     (Mergeability::Conflicting, _) => Mergeability::Conflicting,
-                    _ if draft => Mergeability::Unknown,
+                    _ if draft => Mergeability::Draft,
                     (_, Some(requires)) => Mergeability::Blocked {
                         requires: requires.clone(),
                     },
@@ -1821,7 +1821,7 @@ impl LocalStore {
     /// Pull request #`number` as [`Store::changes`] reads it.
     async fn store_pull(&self, number: Number) -> Result<StorePull> {
         let pull = self.pull_view(number).await?;
-        let (url, merged_by, files, merge_state_pending, transitions, requested) = {
+        let (url, merged_by, files, transitions, requested) = {
             let state = self.state();
             let record = state.pull(number)?;
             let requested = record
@@ -1835,7 +1835,6 @@ impl LocalStore {
                 state.item_url(ItemKind::PullRequest, number),
                 record.merge.as_ref().and_then(|merge| merge.by.clone()),
                 record.files.clone(),
-                record.merge_state_pending,
                 record.transitions.clone(),
                 requested,
             )
@@ -1871,16 +1870,13 @@ impl LocalStore {
             .collect();
         timeline.sort_by_key(Happened::at);
         let draft = matches!(pull.state, PullState::Open { draft: true });
-        let (mergeable, merge_state) = match (&pull.mergeability, draft) {
-            (Mergeability::Conflicting, _) => (Mergeable::Conflicting, MergeState::Dirty),
-            (Mergeability::Unknown, _) if merge_state_pending => {
-                (Mergeable::Unknown, MergeState::Unknown)
-            }
-            (Mergeability::Unknown, true) => (Mergeable::Mergeable, MergeState::Draft),
-            (Mergeability::Unknown, false) => (Mergeable::Unknown, MergeState::Unknown),
-            (Mergeability::Behind, _) => (Mergeable::Mergeable, MergeState::Behind),
-            (Mergeability::Blocked { .. }, _) => (Mergeable::Mergeable, MergeState::Blocked),
-            (Mergeability::Clean, _) => (Mergeable::Mergeable, MergeState::Clean),
+        let (mergeable, merge_state) = match &pull.mergeability {
+            Mergeability::Conflicting => (Mergeable::Conflicting, MergeState::Dirty),
+            Mergeability::Unknown => (Mergeable::Unknown, MergeState::Unknown),
+            Mergeability::Draft => (Mergeable::Mergeable, MergeState::Draft),
+            Mergeability::Behind => (Mergeable::Mergeable, MergeState::Behind),
+            Mergeability::Blocked { .. } => (Mergeable::Mergeable, MergeState::Blocked),
+            Mergeability::Clean => (Mergeable::Mergeable, MergeState::Clean),
         };
         let (approvals, review_threads, review_comments) = {
             let state = self.state();

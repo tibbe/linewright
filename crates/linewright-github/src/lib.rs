@@ -3500,9 +3500,10 @@ impl GqlPull {
             (_, "BLOCKED") => Mergeability::Blocked {
                 requires: self.requirements(rules, &checks),
             },
+            ("UNKNOWN", _) | (_, "UNKNOWN") => Mergeability::Unknown,
             // A draft's merge state is `DRAFT`, which says nothing of whether it
             // merges: <https://docs.github.com/en/graphql/reference/enums#mergestatestatus>
-            ("UNKNOWN", _) | (_, "UNKNOWN" | "DRAFT") => Mergeability::Unknown,
+            (_, "DRAFT") => Mergeability::Draft,
             _ => Mergeability::Clean,
         };
         // `canBeRebased` is never null, so it is taken as not computed while

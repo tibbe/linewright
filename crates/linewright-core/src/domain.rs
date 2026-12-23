@@ -1011,7 +1011,9 @@ pub enum Mergeability {
     Blocked {
         requires: Vec<Requirement>,
     },
-    /// GitHub computes none for a draft.
+    /// A draft, of which GitHub computes no merge.
+    Draft,
+    /// GitHub has not yet computed whether it merges.
     Unknown,
 }
 
