@@ -22,7 +22,7 @@ as it is, and update it when that change is deployed.
 
 The specs live in `docs/specs/`. Start with `product.md`, which describes
 Linewright and links to the other spec files. Read
-[Design principles](./docs/principles.md) and
+[What belongs in a software factory](./docs/what-belongs-in-a-factory.md) and
 [Software factory design axes](./docs/design-axes.md) before discussing
 Linewright's behavior or drafting spec changes.
 
