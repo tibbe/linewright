@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Timelike as _;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
+use linewright_core::engine::Next;
 use linewright_core::factory::FactoryConfig;
 use linewright_core::harness::{HarnessKind, SessionError};
 use linewright_core::runs::UnexpectedEnd;
@@ -20,7 +21,7 @@ use linewright_core::testing::*;
 use linewright_core::trial::SessionSpent;
 use linewright_core::trial::scorer::{self, Score, ScorerRecord, Unscored};
 use linewright_core::usage_limit::UsageLimitHeld;
-use linewright_core::work_settings::{Effort, Setup, SetupCommand};
+use linewright_core::work_settings::{Effort, RepoSettings, Setup, SetupCommand};
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -29,12 +30,27 @@ use crate::trial::gh_answer;
 /// Scores, as the benchmark runner does, the output `out` of a trial of the
 /// task in `task` with the scorers `harness` scripts and the factory config
 /// `adjust` makes of the tests' own, its work directory under `under`,
-/// keeping the score it makes, and waits for what it leaves to remove.
+/// keeping the score it makes, and waits for what it leaves to remove. Its
+/// benchmark run kept no `config.yaml` at launch.
 pub(crate) async fn scoring(
     task: &Path,
     out: &Path,
     under: &Path,
     harness: Arc<ScriptedHarness>,
+    adjust: impl FnOnce(&mut FactoryConfig),
+) -> Result<(), Unscored> {
+    let repo = RepoSettings::default();
+    scoring_on(task, out, under, harness, &repo, adjust).await
+}
+
+/// [`scoring`], where the benchmark run's files kept at launch give the
+/// repository's settings `repo`.
+pub(crate) async fn scoring_on(
+    task: &Path,
+    out: &Path,
+    under: &Path,
+    harness: Arc<ScriptedHarness>,
+    repo: &RepoSettings,
     adjust: impl FnOnce(&mut FactoryConfig),
 ) -> Result<(), Unscored> {
     let task = Task::open(task)
@@ -54,6 +70,7 @@ pub(crate) async fn scoring(
         record,
         every_harness(&harness),
         config,
+        repo,
         &trial_runs::under_unread(),
     )
     .await;
@@ -133,6 +150,65 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
         entries(&out),
         vec!["outcome", "score.json", "scorer", "task"]
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_scorers_settings_take_the_scorer_mapping_over_the_repository_settings_kept_at_launch() {
+    let under = tempfile::tempdir().unwrap();
+    let (task, out) = triage_output(under.path(), "done").await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.on_scorer(|_| Ok(scored_as("pass", &[])));
+    let launched = RepoSettings::parse("model: claude/launch-model\neffort: low\n").unwrap();
+    let scorer_mapping = |config: &mut FactoryConfig| {
+        let mut scorer = (*config.scorer).clone();
+        scorer.settings.effort = Some(Effort::High);
+        config.scorer = Arc::new(scorer);
+    };
+
+    let scored = scoring_on(
+        &task,
+        &out,
+        under.path(),
+        harness.clone(),
+        &launched,
+        scorer_mapping,
+    )
+    .await;
+
+    assert!(scored.is_ok(), "{scored:?}");
+    let session = &score_in(&out)["session"];
+    assert_eq!(session["model"], json!("claude/launch-model"));
+    assert_eq!(session["effort"], json!("high"));
+    assert_eq!(
+        (
+            &session["layers"]["settings"]["model"],
+            &session["layers"]["settings"]["effort"]
+        ),
+        (&json!("repository"), &json!("operator"))
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_scorer_steps_first_session_is_on_the_harness_of_the_scorer_mapping_over_the_settings_kept_at_launch()
+ {
+    let under = tempfile::tempdir().unwrap();
+    let mut config = config(&under.path().join("work").join(REPO)).await;
+    let launched = RepoSettings::parse("model: antigravity/gemini-pro-orchestrator\n").unwrap();
+
+    let on_launched = scorer::first_session(&config, &launched);
+    let mut scorer = (*config.scorer).clone();
+    scorer.settings.model = Some(model("claude/judge-model"));
+    config.scorer = Arc::new(scorer);
+    let on_mapping = scorer::first_session(&config, &launched);
+
+    assert_eq!(
+        (on_launched, on_mapping),
+        (
+            Next::Session(HarnessKind::Antigravity),
+            Next::Session(HarnessKind::Claude)
+        )
+    );
+    config.winding_up.wait().await;
 }
 
 #[test_log::test(tokio::test)]
@@ -387,6 +463,7 @@ async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made(
         record,
         every_harness(&harness),
         config,
+        &RepoSettings::default(),
         &trial_runs::under_unread(),
     )
     .await
@@ -437,6 +514,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
     let clock = Arc::new(FakeClock::new());
     let (runner_under, held) = trial_runs::under_reporting(clock.clone());
 
+    let repo = RepoSettings::default();
     let (scored, ()) = tokio::join!(
         scorer::run(
             &task,
@@ -444,6 +522,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
             record,
             every_harness(&harness),
             config,
+            &repo,
             &runner_under
         ),
         async {

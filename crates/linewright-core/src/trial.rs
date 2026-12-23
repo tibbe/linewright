@@ -15,7 +15,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
@@ -30,13 +30,13 @@ use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, HarnessKind, Harnesses};
 use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger, WorkerName};
-use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, EarlierSessions, Shell, Stop, Stopping, Trialled};
 use crate::runs::files::RunFiles;
 use crate::runs::{
     AtStart, Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StageVisits,
     StartedBy, StartedItem,
 };
+use crate::work_settings;
 
 use crate::domain::{Number, Timestamp};
 use crate::session::{Cancellation, Earlier, EarlierFrom, Sessions};
@@ -1054,6 +1054,7 @@ async fn run_in(
     let setting = Setting::prepare(
         task,
         config,
+        files.settings(),
         &under.clock,
         &own.path.join("store"),
         &out.path().join(COMMITS),
@@ -1264,16 +1265,16 @@ async fn in_own_dir<T>(
 }
 
 /// What a task gives the sessions run on it in place of GitHub: a model of
-/// GitHub seeded from the task, Linewright's files on its default branch, its
-/// environment and a `gh` kept from the task's repository. That `gh` reaches
-/// GitHub only while the setting lives.
+/// GitHub seeded from the task, the repository's settings its sessions run
+/// with, its environment and a `gh` kept from the task's repository.
+/// That `gh` reaches GitHub only while the setting lives.
 pub struct Setting {
     /// The model of GitHub, as the task's run found it.
     pub store: Arc<dyn Store>,
     /// The clock of the model, running from the task's start.
     pub clock: Arc<dyn Clock>,
-    /// Linewright's files on the task's default branch.
-    pub repo: RepoLayer,
+    /// The repository's settings its sessions run with, as given.
+    pub repo: work_settings::RepoSettings,
     /// The repository's settings, as the task's properties and the config
     /// give them.
     pub settings: RepoSettings,
@@ -1283,23 +1284,25 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Prepares the setting of a scorer's session on `task` with `config`,
-    /// its clock keeping `base`'s pace from the task's start: seeds the
-    /// model of GitHub at `root`, its repository at `repository`, refuses a
-    /// `config.yaml` on the task's default branch that Linewright cannot
-    /// use, prepares the environment, handing the output of its build and
-    /// its time to `build_log` when this built it, and starts the gate of
-    /// the sessions' `gh`.
+    /// Prepares the setting of a session on `task` with `config` and the
+    /// repository's settings `repo`, its clock keeping `base`'s pace from
+    /// the task's start: seeds the model of GitHub at `root`, its
+    /// repository at `repository`, prepares the environment from the head
+    /// of the task's default branch with `repo`'s `setup`, handing the
+    /// output of its build and its time to `build_log` when this built it,
+    /// and starts the gate of the sessions' `gh`. It takes no settings from
+    /// Linewright's files in the task.
     ///
     /// # Errors
     ///
     /// [`Unrun::BuildFailed`] when the environment's build fails, and
     /// [`Unrun::Failed`] when the model of GitHub cannot be seeded, the
-    /// task's `config.yaml` cannot be used, the environment cannot be had,
-    /// `build_log` fails, or the gate cannot be started.
+    /// environment cannot be had, `build_log` fails, or the gate cannot be
+    /// started.
     pub async fn prepare(
         task: &Task,
         config: &FactoryConfig,
+        repo: &work_settings::RepoSettings,
         base: &Arc<dyn Clock>,
         root: &Path,
         repository: &Path,
@@ -1312,21 +1315,6 @@ impl Setting {
         let store: Arc<dyn Store> = Arc::new(seeded);
         let properties = task.properties();
         let settings = properties.settings.clone();
-        let repo = RepoLayer::read(store.as_ref(), &settings.default_branch)
-            .await
-            .context("reading Linewright's files in the task")?;
-        if let Some(file) = repo
-            .unusable
-            .iter()
-            .find(|file| file.path == repo_files::CONFIG)
-        {
-            return Err(anyhow!(
-                "the task cannot be scored: {} on its default branch cannot be used: {}",
-                file.path,
-                file.error
-            )
-            .into());
-        }
         let head = task
             .heads()
             .get(&settings.default_branch)
@@ -1342,13 +1330,13 @@ impl Setting {
             winding_up: config.winding_up.clone(),
             database: config.database.clone(),
         };
-        let max_age = TimeDelta::from_std(config.work.setup_max_age(&repo.settings))
+        let max_age = TimeDelta::from_std(config.work.setup_max_age(repo))
             .context("`setup.max-age` is too long")?;
         let prepared = trials::prepare(
             &trials::dir(config.database.work_dir()),
             head,
             builder,
-            config.work.setup(&repo.settings),
+            config.work.setup(repo),
             base.now(),
             max_age,
         )
@@ -1373,7 +1361,7 @@ impl Setting {
         Ok(Setting {
             store,
             clock,
-            repo,
+            repo: repo.clone(),
             settings,
             environment,
             gate,

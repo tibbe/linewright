@@ -31,7 +31,7 @@ use linewright_core::testing::{
 use linewright_core::transcript::{self, Transcript, Verbosity, Written};
 use linewright_core::trial::scorer::{self, ScorerRecord};
 use linewright_core::usage_limit::UsageLimitWaits;
-use linewright_core::work_settings::Effort;
+use linewright_core::work_settings::{Effort, RepoSettings};
 use serde_json::{Value, json};
 
 use crate::programs::{fake_agy_running, fake_claude};
@@ -647,8 +647,17 @@ async fn scored_on_antigravity(
         }
     });
 
+    let repo = RepoSettings::default();
     let (scored, ()) = tokio::join!(
-        scorer::run(&task, &scoreable, record, harnesses, config, &runner_under),
+        scorer::run(
+            &task,
+            &scoreable,
+            record,
+            harnesses,
+            config,
+            &repo,
+            &runner_under,
+        ),
         async {
             if scenario.resumed.is_some() {
                 held.until(|values| values.last().is_some_and(|limits| !limits.is_empty()))

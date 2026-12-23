@@ -21,9 +21,10 @@ use linewright_core::testing::scores::*;
 use linewright_core::testing::trial_runs::under_unread;
 use linewright_core::testing::*;
 use linewright_core::trial::{self, Configuration, ConfigurationRefusal, SessionSpent};
+use linewright_core::work_settings::RepoSettings;
 use serde_json::{Value, json};
 
-use crate::scorer::scoring;
+use crate::scorer::{scoring, scoring_on};
 
 /// A trial's output, how its run ended or why it did not run, and what
 /// it spent.
@@ -585,30 +586,78 @@ fn commit_to_task(task: &Path, files: &[(&str, &str)]) {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_scorers_setting_refuses_a_task_whose_config_yaml_cannot_be_used() {
-    let mut world = World::new().await;
-    let (_, task) = triage_task(&mut world).await;
-    commit_to_task(&task, &[(".linewright/config.yaml", "model: [\n")]);
-    let task = Task::open(&task).await.unwrap();
+async fn a_task_whose_config_yaml_this_release_rejects_is_trialled_and_scored_on_the_files_kept_at_launch()
+ {
+    let world = worked().await;
+    let task = captured(&world, "exports", Target::Pipeline).await;
+    let rejected = "model: opus\n";
+    assert!(
+        RepoSettings::parse(rejected).is_err(),
+        "this release rejects it"
+    );
+    commit_to_task(&task, &[(".linewright/config.yaml", rejected)]);
+    let pipeline = repository_files(&world).await;
+    let harness = Arc::new(ScriptedHarness::default());
+    scripted_to_build(&harness);
+    harness.on_scorer(|_| Ok(scored_as("pass", &[])));
     let under = tempfile::tempdir().unwrap();
-    let config = config(&under.path().join("work").join(REPO)).await;
 
-    let prepared = trial::Setting::prepare(
+    let ran = ran_trial_with(&task, under.path(), &pipeline, None, harness.clone()).await;
+    let repo = RepoLayer::settings_of(&pipeline).unwrap();
+    let scored = scoring_on(
         &task,
-        &config,
-        &(world.clock.clone() as Arc<dyn linewright_core::clock::Clock>),
-        &under.path().join("store"),
-        &under.path().join("commits.git"),
-        |_| Ok(()),
+        &ran.out,
+        under.path(),
+        harness.clone(),
+        &repo,
+        |_| {},
     )
     .await;
 
-    let error = format!("{:#}", prepared.err().unwrap());
-    assert!(
-        error.contains(".linewright/config.yaml") && error.contains("cannot be used"),
-        "{error}"
+    assert_eq!(
+        ran.ended.as_ref().ok(),
+        Some(&Ending::Done),
+        "{:?}",
+        ran.ended
     );
-    config.winding_up.wait().await;
+    assert!(scored.is_ok(), "{scored:?}");
+    assert_eq!(score_in(&ran.out)["correctness"]["verdict"], json!("pass"));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trials_environment_is_built_with_the_setup_command_of_the_files_kept_at_launch() {
+    let world = worked().await;
+    let task = captured(&world, "exports", Target::Pipeline).await;
+    commit_to_task(
+        &task,
+        &[(
+            ".linewright/config.yaml",
+            "setup:\n  command: echo set up as the task was\n",
+        )],
+    );
+    let launched = repository_files(&world).await;
+    let pipeline = FilesRead::new(
+        launched
+            .iter()
+            .map(|(path, bytes)| (path.to_owned(), bytes.to_vec()))
+            .chain([(
+                "config.yaml".to_owned(),
+                b"setup:\n  command: echo set up as launched\n".to_vec(),
+            )]),
+    );
+    let harness = Arc::new(ScriptedHarness::default());
+    scripted_to_build(&harness);
+    let under = tempfile::tempdir().unwrap();
+
+    let ran = ran_trial_with(&task, under.path(), &pipeline, None, harness).await;
+
+    assert_eq!(
+        ran.ended.as_ref().ok(),
+        Some(&Ending::Done),
+        "{:?}",
+        ran.ended
+    );
+    assert_eq!(ran.read("build.log").trim(), "set up as launched");
 }
 
 /// The path of each file the refusal `refused` names, and its error.
