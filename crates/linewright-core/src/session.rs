@@ -30,7 +30,9 @@ use crate::work_settings::{Effort, Maintenance, MaintenanceCommand, SessionSetti
 
 mod origin;
 
-pub use origin::{Earlier, EarlierFrom, FreshReason, SessionOrigin, Staleness, origin};
+pub use origin::{
+    AfterRefusal, Earlier, EarlierFrom, FreshReason, SessionOrigin, Staleness, origin,
+};
 
 /// The parts every session shares, whatever it is for.
 pub(crate) struct Sessions {

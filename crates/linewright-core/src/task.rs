@@ -14,11 +14,13 @@ use serde_json::Value;
 use crate::benchmarks::{BenchmarkId, BenchmarkTaken, Benchmarks, ChosenBenchmark, KeptTask};
 use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
+use crate::harness::HarnessKind;
 use crate::input::Input;
 use crate::name::Name;
 use crate::pipeline::{StageName, WorkerName};
 use crate::runs::{Recorded, RunId, Runs, StageVisit, Visit, VisitKind};
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
+use crate::work_settings::Model;
 
 mod item;
 
@@ -264,6 +266,10 @@ pub const SESSIONS_DIR: &str = "sessions";
 /// The file, in a task's session, of the harness's transcript.
 pub const TRANSCRIPT: &str = "transcript.jsonl";
 
+/// The file, in a task's session, of the name of the harness it ran on,
+/// on a line of its own.
+pub const HARNESS: &str = "harness";
+
 /// The agent stages and groups that `run` went through, at any depth, in
 /// the order it first came to each.
 pub fn stages_gone_through(run: &Recorded) -> Vec<StageName> {
@@ -353,11 +359,13 @@ struct CapturedInput {
     sessions: Vec<HeldSession>,
 }
 
-/// A session that a task holds of a worker: where its record's transcript
-/// is, the run that keeps it, and how much of it the task holds.
+/// A session that a task holds of a worker: the harness it ran on, where
+/// its record's transcript is, the run that keeps it, and how much of it
+/// the task holds.
 #[derive(Debug)]
 struct HeldSession {
     worker: WorkerName,
+    harness: HarnessKind,
     transcript: PathBuf,
     of: RunId,
     extent: Extent,
@@ -448,8 +456,13 @@ async fn captured_input(
             .rev()
             .find(|session| session.worker == up_to.worker)
             .ok_or(CaptureError::LacksSession(run))?;
+        let harness = Model::new(&session.ran.model)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("reading the model of the session of {worker} in run {run}"))?
+            .harness();
         sessions.push(HeldSession {
             worker,
+            harness,
             transcript: session.dir.join(TRANSCRIPT),
             of: run,
             extent: Extent::UpTo(up_to.bytes),
@@ -471,11 +484,15 @@ async fn captured_input(
         if had || workers.as_ref().is_some_and(|of| !of.contains(&worker)) {
             continue;
         }
-        let crate::session::EarlierFrom::Run { session, .. } = earlier.from else {
+        let crate::session::EarlierFrom::Run {
+            session, harness, ..
+        } = earlier.from
+        else {
             continue;
         };
         sessions.push(HeldSession {
             worker,
+            harness,
             transcript: earlier.record,
             of: session.run,
             extent: Extent::Whole,
@@ -638,6 +655,7 @@ pub async fn capture(
     write(CRITERIA_FILE, criteria.as_str().as_bytes())?;
     for HeldSession {
         worker,
+        harness,
         transcript,
         of,
         extent,
@@ -660,6 +678,8 @@ pub async fn capture(
         let dir = building.path().join(SESSIONS_DIR).join(worker.as_str());
         std::fs::create_dir_all(&dir).context("making the task's session")?;
         std::fs::write(dir.join(TRANSCRIPT), kept).context("writing the task's session")?;
+        std::fs::write(dir.join(HARNESS), format!("{harness}\n"))
+            .context("writing the harness of the task's session")?;
     }
     store
         .fetch_commits(&building.path().join("repository.git"), &input.heads)
@@ -717,7 +737,7 @@ pub struct Task {
     run: RunId,
     items: Vec<TaskItem>,
     event: Value,
-    sessions: Vec<(WorkerName, PathBuf)>,
+    sessions: Vec<(WorkerName, HarnessKind, PathBuf)>,
     properties: Properties,
     heads: BTreeMap<String, CommitId>,
     repository: PathBuf,
@@ -802,12 +822,12 @@ impl Task {
         &self.event
     }
 
-    /// The harness's transcript of each session the task holds of a worker
-    /// of its target, by its worker, in the order of the workers' names:
-    /// the run's session at the start, up to the start, or the earlier
-    /// session that the worker's session in the run, started after the
-    /// start, continued.
-    pub fn sessions(&self) -> &[(WorkerName, PathBuf)] {
+    /// Each session the task holds of a worker of its target, by its
+    /// worker, with the harness it ran on and the harness's transcript, in
+    /// the order of the workers' names: the run's session at the start, up
+    /// to the start, or the earlier session that the worker's session in
+    /// the run, started after the start, continued.
+    pub fn sessions(&self) -> &[(WorkerName, HarnessKind, PathBuf)] {
         &self.sessions
     }
 
@@ -1001,11 +1021,13 @@ fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
 }
 
 /// The sessions of the task in `dir`: each directory of
-/// [`SESSIONS_DIR`], named as its worker, holding its [`TRANSCRIPT`], in
-/// the order of the workers' names; none where there is no such directory.
-/// An entry whose name starts with `.`, such as a file that the system's
-/// file browser left, is no session.
-fn read_sessions(dir: &Path) -> Result<Vec<(WorkerName, PathBuf)>, TaskRefusal> {
+/// [`SESSIONS_DIR`], named as its worker, holding its [`TRANSCRIPT`] and
+/// its [`HARNESS`], in the order of the workers' names; none where there is
+/// no such directory. An entry whose name starts with `.`, such as a file
+/// that the system's file browser left, is no session. A session without
+/// its [`HARNESS`] ran on the harness that [`harness_of_lines`] infers from
+/// its transcript.
+fn read_sessions(dir: &Path) -> Result<Vec<(WorkerName, HarnessKind, PathBuf)>, TaskRefusal> {
     let unreadable_sessions = |why: String| unreadable(TaskPart::Sessions, why);
     let entries = match std::fs::read_dir(dir.join(SESSIONS_DIR)) {
         Ok(entries) => entries,
@@ -1025,7 +1047,11 @@ fn read_sessions(dir: &Path) -> Result<Vec<(WorkerName, PathBuf)>, TaskRefusal> 
         })?;
         let transcript = entry.path().join(TRANSCRIPT);
         match std::fs::metadata(&transcript) {
-            Ok(metadata) if metadata.is_file() => sessions.push((worker, transcript)),
+            Ok(metadata) if metadata.is_file() => {
+                let harness = read_harness(&entry.path())
+                    .map_err(|why| unreadable_sessions(format!("{SESSIONS_DIR}/{name}/{why}")))?;
+                sessions.push((worker, harness, transcript));
+            }
             Ok(_) => {
                 return Err(unreadable_sessions(format!(
                     "{SESSIONS_DIR}/{name}/{TRANSCRIPT} is not a file"
@@ -1040,6 +1066,40 @@ fn read_sessions(dir: &Path) -> Result<Vec<(WorkerName, PathBuf)>, TaskRefusal> 
     }
     sessions.sort();
     Ok(sessions)
+}
+
+/// The harness that the task's session in `dir` ran on: its [`HARNESS`],
+/// else the one that [`harness_of_lines`] infers from its [`TRANSCRIPT`].
+///
+/// # Errors
+///
+/// Why a file cannot be read, or what its [`HARNESS`] names instead of a
+/// harness, starting with the file's name.
+fn read_harness(dir: &Path) -> Result<HarnessKind, String> {
+    match std::fs::read_to_string(dir.join(HARNESS)) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map_err(|unknown| format!("{HARNESS} names {unknown}")),
+        Err(e) if e.kind() == ErrorKind::NotFound => std::fs::read(dir.join(TRANSCRIPT))
+            .map(|lines| harness_of_lines(&lines))
+            .map_err(|unread| format!("{TRANSCRIPT}: {unread}")),
+        Err(e) => Err(format!("{HARNESS}: {e}")),
+    }
+}
+
+/// The harness whose session the transcript `lines` record: Antigravity
+/// where a line holds a `conversation_id`, else Claude Code.
+fn harness_of_lines(lines: &[u8]) -> HarnessKind {
+    let antigravity = lines.split(|&byte| byte == b'\n').any(|line| {
+        serde_json::from_slice::<Value>(line)
+            .is_ok_and(|line| line.get("conversation_id").is_some())
+    });
+    if antigravity {
+        HarnessKind::Antigravity
+    } else {
+        HarnessKind::Claude
+    }
 }
 
 /// The field `name` of `task.json`, which holds `part`, where it has one

@@ -829,7 +829,7 @@ impl OriginColumns {
                 fresh_reason: None,
             },
             SessionOrigin::Continues(Earlier {
-                from: EarlierFrom::Task,
+                from: EarlierFrom::Task { .. },
                 ..
             })
             | SessionOrigin::Fresh(None) => OriginColumns {

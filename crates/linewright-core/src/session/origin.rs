@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use chrono::TimeDelta;
 
 use crate::domain::Timestamp;
+use crate::engine::FailReason;
 use crate::harness::HarnessKind;
+use crate::pipeline::WorkerName;
 use crate::runs::{RunId, SessionOf};
 use crate::transcript::StartedFrom;
 
@@ -38,9 +40,19 @@ pub enum EarlierFrom {
         harness: HarnessKind,
         last_worked: Timestamp,
     },
-    /// A recorded session of a trial's task, whose harness and age the
-    /// task does not keep.
-    Task,
+    /// The recorded session of `worker` that a trial's task holds, whose
+    /// age the task does not keep.
+    Task { worker: WorkerName },
+}
+
+/// What becomes of a session whose harness could not continue its earlier
+/// session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AfterRefusal {
+    /// It starts fresh, for this reason.
+    Fresh(FreshReason),
+    /// Its run fails, for this reason.
+    Fail(FailReason),
 }
 
 /// Why a session that had an earlier session started fresh.
@@ -95,31 +107,35 @@ impl SessionOrigin {
                 fresh_reason: reason.to_string(),
             }),
             SessionOrigin::Continues(Earlier {
-                from: EarlierFrom::Task,
+                from: EarlierFrom::Task { .. },
                 ..
             })
             | SessionOrigin::Fresh(None) => None,
         }
     }
 
-    /// Where a session from this origin starts from once its harness could
-    /// not continue the earlier session, saying `error`: fresh, for that
-    /// reason, where the earlier session is a run's. `None` where there is
-    /// no such earlier session.
-    pub fn refused(&self, error: &str) -> Option<SessionOrigin> {
+    /// What becomes of a session from this origin once its harness could
+    /// not continue the earlier session, saying `error`: it starts fresh,
+    /// for that reason, where the earlier session is a run's, and its run
+    /// fails where it is a task's. `None` where there is no such earlier
+    /// session.
+    pub fn refused(&self, error: &str) -> Option<AfterRefusal> {
         match self {
             SessionOrigin::Continues(Earlier {
                 from: EarlierFrom::Run { session, .. },
                 ..
-            }) => Some(SessionOrigin::Fresh(Some(FreshReason::CannotContinue {
+            }) => Some(AfterRefusal::Fresh(FreshReason::CannotContinue {
                 run: session.run,
                 error: error.to_string(),
-            }))),
+            })),
             SessionOrigin::Continues(Earlier {
-                from: EarlierFrom::Task,
+                from: EarlierFrom::Task { worker },
                 ..
-            })
-            | SessionOrigin::Fresh(_) => None,
+            }) => Some(AfterRefusal::Fail(FailReason::RecordedSession {
+                worker: worker.clone(),
+                error: error.to_string(),
+            })),
+            SessionOrigin::Fresh(_) => None,
         }
     }
 }
@@ -205,8 +221,10 @@ mod tests {
 
     fn from_task() -> Earlier {
         Earlier {
-            from: EarlierFrom::Task,
-            record: PathBuf::from("/trial/session-implement.jsonl"),
+            from: EarlierFrom::Task {
+                worker: WorkerName::new("builder").unwrap(),
+            },
+            record: PathBuf::from("/trial/session-builder.jsonl"),
         }
     }
 
@@ -371,24 +389,31 @@ mod tests {
 
         assert_eq!(
             SessionOrigin::Continues(earlier).refused("No conversation found"),
-            Some(SessionOrigin::Fresh(Some(FreshReason::CannotContinue {
+            Some(AfterRefusal::Fresh(FreshReason::CannotContinue {
                 run: run(12),
                 error: "No conversation found".to_string(),
-            }))),
+            })),
         );
     }
 
     #[test_log::test]
-    fn a_refused_copy_of_a_tasks_session_or_a_fresh_session_starts_from_nowhere_else() {
+    fn a_refused_copy_of_a_tasks_session_fails_the_run_naming_its_worker() {
+        assert_eq!(
+            SessionOrigin::Continues(from_task()).refused("No conversation found"),
+            Some(AfterRefusal::Fail(FailReason::RecordedSession {
+                worker: WorkerName::new("builder").unwrap(),
+                error: "No conversation found".to_string(),
+            })),
+        );
+    }
+
+    #[test_log::test]
+    fn a_fresh_session_has_no_earlier_session_to_be_refused() {
         let stale = SessionOrigin::Fresh(Some(FreshReason::Stale {
             run: run(3),
             after: TimeDelta::days(14),
         }));
-        for origin in [
-            SessionOrigin::Continues(from_task()),
-            SessionOrigin::Fresh(None),
-            stale,
-        ] {
+        for origin in [SessionOrigin::Fresh(None), stale] {
             assert_eq!(origin.refused("No conversation found"), None, "{origin:?}");
         }
     }

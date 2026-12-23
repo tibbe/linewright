@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::outputs::{OutputError, OutputName};
+use crate::pipeline::WorkerName;
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 use crate::work_settings::TimeoutSetting;
@@ -102,5 +103,16 @@ fn a_failed_request_to_github_is_worded_with_what_github_gave() {
             error: "502 Bad Gateway".into(),
         },
         "the request to GitHub failed: 502 Bad Gateway",
+    );
+}
+
+#[test_log::test]
+fn a_recorded_session_that_cannot_be_continued_is_worded_with_its_worker_and_the_error() {
+    reads(
+        &FailReason::RecordedSession {
+            worker: WorkerName::new("builder").unwrap(),
+            error: "No conversation found".into(),
+        },
+        "the recorded session of `builder` could not be continued: No conversation found",
     );
 }

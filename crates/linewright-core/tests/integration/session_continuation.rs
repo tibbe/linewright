@@ -13,13 +13,15 @@ use chrono::TimeDelta;
 use linewright_core::benchmarks::Benchmarks;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Number, ReviewState};
-use linewright_core::harness::{Purpose, SessionError, SessionRef};
+use linewright_core::harness::{HarnessKind, Purpose, SessionError, SessionRef};
 use linewright_core::name::Name;
+use linewright_core::runs::files::RunFiles;
 use linewright_core::runs::{Ending, Outcome, RunId, Runs};
 use linewright_core::session::{FreshReason, SessionOrigin};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target, Task};
 use linewright_core::testing::*;
 use linewright_core::transcript::{self, SessionRecord, StartedFrom, Written};
+use linewright_core::trial::Configuration;
 use serde_json::{Value, json};
 
 use crate::trial::{ran_trial_with, repository_files};
@@ -366,7 +368,7 @@ async fn task_sessions(dir: &Path) -> Vec<String> {
         .unwrap_or_else(|e| panic!("opening the task: {e}"))
         .sessions()
         .iter()
-        .map(|(worker, _)| worker.to_string())
+        .map(|(worker, _, _)| worker.to_string())
         .collect()
 }
 
@@ -479,5 +481,127 @@ async fn a_trial_goes_on_in_a_recorded_session_that_last_worked_over_14_days_bef
         copies,
         [RUN_1_TRANSCRIPT],
         "run 1's session last worked over 14 days before the trial's run"
+    );
+}
+
+/// The harness of each session the task in `dir` holds, by its worker.
+async fn task_harnesses(dir: &Path) -> Vec<(String, HarnessKind)> {
+    Task::open(dir)
+        .await
+        .unwrap_or_else(|e| panic!("opening the task: {e}"))
+        .sessions()
+        .iter()
+        .map(|(worker, harness, _)| (worker.to_string(), *harness))
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_task_keeps_the_harness_of_each_session_beside_its_transcript() {
+    let world = with_a_review_answered().await;
+
+    let task = captured(&world, 2, Target::Pipeline).await;
+
+    assert_eq!(
+        std::fs::read_to_string(task.join("sessions/builder/harness")).unwrap(),
+        "claude\n"
+    );
+    assert_eq!(
+        task_harnesses(&task).await,
+        [("builder".to_owned(), HarnessKind::Claude)]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_task_without_a_sessions_harness_takes_it_from_the_lines_of_its_transcript() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, Target::Pipeline).await;
+    std::fs::remove_file(task.join("sessions/builder/harness")).unwrap();
+
+    assert_eq!(
+        task_harnesses(&task).await,
+        [("builder".to_owned(), HarnessKind::Claude)]
+    );
+
+    std::fs::write(
+        task.join("sessions/builder/transcript.jsonl"),
+        "{\"conversation_id\":\"c3b66b04\"}\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        task_harnesses(&task).await,
+        [("builder".to_owned(), HarnessKind::Antigravity)]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trial_that_runs_a_worker_on_another_harness_than_its_recorded_session_is_refused() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, implement()).await;
+    let pipeline = repository_files(&world).await;
+    let configuration = Configuration::parse(
+        [(
+            "config.yaml".to_string(),
+            b"model: antigravity/gemini-4-neon\n".to_vec(),
+        )]
+        .into(),
+    )
+    .unwrap();
+    let harness = Arc::new(ScriptedHarness::default());
+    let under = tempfile::tempdir().unwrap();
+
+    let ran = ran_trial_with(
+        &task,
+        under.path(),
+        &pipeline,
+        Some(&configuration),
+        harness.clone(),
+    )
+    .await;
+
+    assert_eq!(
+        ran.refused(),
+        "its session of `builder` ran on claude, and the trial runs `builder` on antigravity"
+    );
+    assert_eq!(harness.turns(), []);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_trial_whose_recorded_session_the_harness_cannot_continue_fails_naming_the_worker() {
+    let world = with_a_review_answered().await;
+    let task = captured(&world, 2, implement()).await;
+    let pipeline = repository_files(&world).await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.on_stage("implement", |_| {
+        Err(SessionError::CannotContinue(
+            "No conversation found with session ID: 0e136eb8".into(),
+        ))
+    });
+    let under = tempfile::tempdir().unwrap();
+
+    let ran = ran_trial_with(&task, under.path(), &pipeline, None, harness.clone()).await;
+
+    assert_eq!(
+        ran.ended.as_ref().ok(),
+        Some(&Ending::Failed),
+        "{:?}",
+        ran.ended
+    );
+    let turns = harness.turns();
+    assert_eq!(
+        turns.len(),
+        1,
+        "no fresh session after the refusal: {turns:?}"
+    );
+    let recorded = RunFiles::new(&ran.out)
+        .read(run(1))
+        .unwrap()
+        .expect("the trial's run, the first of its own record");
+    assert_eq!(
+        recorded.state.reason(),
+        Some(
+            "the recorded session of `builder` could not be continued: No conversation found \
+             with session ID: 0e136eb8"
+        )
     );
 }
