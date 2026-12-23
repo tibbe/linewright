@@ -16,11 +16,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::TimeDelta;
+use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
+use crate::cost::{Figures, Money, RunCost, SessionCost, SessionSpend, TurnDollars};
+use crate::daily_cost::{self, Limit};
 use crate::database::Database;
 use crate::domain::{Number, Openness, Repo, Timestamp};
 use crate::engine::{self, LastTimes, Limits, Moved, ScheduleKey};
@@ -32,7 +33,7 @@ use crate::phrase::{Phrase, Status};
 use crate::pipeline::{EntryKey, StageName};
 use crate::session::{Earlier, SessionOrigin};
 use crate::session_env::OperatorEnv;
-use crate::status::Paint;
+use crate::status::{DayCostShown, Paint};
 use crate::transcript::Live;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
 
@@ -1518,6 +1519,51 @@ impl Runs {
     /// When the database fails.
     pub async fn worked(&self, run: RunId, number: SessionNumber, at: Timestamp) -> Result<()> {
         rows::worked(self.db.pool(), run, number, at).await
+    }
+
+    /// Records that a turn of the session `number` of run `run` ended at
+    /// `at`, having given `dollars` of its cost: the turn's own cost, beyond
+    /// what the record has of the session's turns before it where `dollars`
+    /// are the session's so far.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn turn_cost(
+        &self,
+        run: RunId,
+        number: SessionNumber,
+        at: Timestamp,
+        dollars: TurnDollars,
+    ) -> Result<()> {
+        let before = match dollars {
+            TurnDollars::OfTurn(_) => Money::ZERO,
+            TurnDollars::OfSessionSoFar(_) => {
+                rows::session_turn_costs(self.db.pool(), run, number).await?
+            }
+        };
+        rows::turn_cost(self.db.pool(), run, number, at, dollars.cost(before)).await
+    }
+
+    /// The day's cost of `day`: the sum of the dollar costs of the turns of
+    /// runs' sessions that ended in it.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn day_cost(&self, day: NaiveDate) -> Result<Money> {
+        let start = daily_cost::start_of(day);
+        rows::cost_between(self.db.pool(), start, daily_cost::start_of_next_day(start)).await
+    }
+
+    /// The day's cost as of `now`, out of `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails.
+    pub async fn day_cost_of(&self, limit: Limit, now: Timestamp) -> Result<DayCostShown> {
+        let spent = self.day_cost(daily_cost::day_of(now)).await?;
+        Ok(DayCostShown::of(spent, limit, now))
     }
 
     /// The latest session of `worker` in run `run` that later stages go on

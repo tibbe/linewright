@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::attachments;
 use crate::checks::CommitChecks;
-use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
+use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend, TurnDollars};
 use crate::domain::{Item, Number, Timestamp, label};
 use crate::engine::{
     self, Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState,
@@ -2347,6 +2347,10 @@ struct StageRecords {
     /// When the harness last reported a turn of the session started, until
     /// the record keeps it.
     turn_began: Arc<Mutex<Option<Timestamp>>>,
+    /// When each turn of the session that the harness reported ended with
+    /// figures ended, and what they gave of its dollar cost, until the
+    /// record keeps them.
+    turn_costs: Arc<Mutex<Vec<(Timestamp, TurnDollars)>>>,
     clock: Arc<dyn crate::clock::Clock>,
     /// What the session's timeout counted before this stage.
     counted: Duration,
@@ -2383,6 +2387,7 @@ impl StageRecords {
             ),
             origin: Mutex::new(origin.clone()),
             turn_began: Arc::new(Mutex::new(None)),
+            turn_costs: Arc::new(Mutex::new(Vec::new())),
             clock: run.shell.sessions.clock.clone(),
             counted,
             earlier: earlier.cloned(),
@@ -2431,7 +2436,8 @@ impl StageRecords {
     }
 
     /// The session worked until `at`: the record keeps the start of each
-    /// turn the harness reported, and that the session last worked then.
+    /// turn the harness reported, the end and the dollar cost of each that
+    /// ended with figures, and that the session last worked then.
     async fn worked(&self, at: Timestamp) -> Result<()> {
         let Some(number) = self.number() else {
             return Ok(());
@@ -2439,6 +2445,12 @@ impl StageRecords {
         let began = lock_set_whole(&self.turn_began).take();
         if let Some(began) = began {
             self.runs.turn_started(self.run, number, began).await?;
+        }
+        let costs = std::mem::take(&mut *lock_set_whole(&self.turn_costs));
+        for (ended_at, dollars) in costs {
+            self.runs
+                .turn_cost(self.run, number, ended_at, dollars)
+                .await?;
         }
         self.runs.worked(self.run, number, at).await
     }
@@ -2576,7 +2588,11 @@ impl RecordsSessions for StageRecords {
         });
         let (reports, stage, ended) =
             (self.reports.clone(), self.stage.clone(), self.ended.clone());
-        let (turn_began, clock) = (self.turn_began.clone(), self.clock.clone());
+        let (turn_began, turn_costs, clock) = (
+            self.turn_began.clone(),
+            self.turn_costs.clone(),
+            self.clock.clone(),
+        );
         Ok(Reporter::priced(move |report: Reported| {
             let mut stage = lock_set_whole(&stage);
             match &report {
@@ -2584,7 +2600,12 @@ impl RecordsSessions for StageRecords {
                     lock_set_whole(&turn_began).get_or_insert_with(|| clock.now());
                     stage.turn_started();
                 }
-                Reported::TurnEnded(spend) => stage.turn_ended(spend.clone()),
+                Reported::TurnEnded(spend) => {
+                    if let Some(dollars) = TurnDollars::of(spend) {
+                        lock_set_whole(&turn_costs).push((clock.now(), dollars));
+                    }
+                    stage.turn_ended(spend.clone());
+                }
                 Reported::Model(_) => {}
             }
             if let Some(reports) = lock_set_whole(&reports).as_mut() {

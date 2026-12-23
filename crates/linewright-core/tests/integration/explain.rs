@@ -419,6 +419,10 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_a_line() {
     Why::Hold(Hold::UsageLimit { harness: HarnessKind::Claude, resets_at: None }),
     "the claude usage limit, until no session waits for it"
 )]
+#[case::the_daily_cost_limit(
+    Why::Hold(Hold::DailyCost { until: at("2026-10-02T00:00:00Z") }),
+    "the daily cost limit, until 2026-10-02 00:00:00 UTC"
+)]
 #[case::the_environment(Why::Hold(Hold::Environment), "the environment, until it is built")]
 #[case::the_files(
     Why::Hold(Hold::Files),

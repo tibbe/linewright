@@ -12,6 +12,8 @@ use crate::access::providers::{
     Providers, SignUpDomains, SignUpOrgs,
 };
 use crate::benchmarks::{BenchmarkId, BenchmarkRunId, ConfigurationId, Repetitions, TaskId};
+use crate::cost::Money;
+use crate::daily_cost::Limit;
 use crate::domain::{Number, Repo, Timestamp};
 use crate::drain::Timeout;
 use crate::harness::{HarnessKind, Programs};
@@ -488,6 +490,10 @@ pub struct Settings {
     /// The ceiling on runs in flight [default: 4]
     #[arg(long, global = true)]
     pub max_runs: Option<String>,
+    /// The day's cost in US dollars, above 0, at which no run starts until
+    /// the next 00:00 UTC [default: none: no limit]
+    #[arg(long, global = true, value_name = "DOLLARS")]
+    pub max_daily_cost: Option<String>,
     /// The ceiling on trials and scorers of benchmark runs in flight
     /// [default: 1]
     #[arg(long, global = true)]
@@ -567,6 +573,8 @@ pub struct Config {
     pub ui: Option<Ui>,
     pub done_window: TimeDelta,
     pub max_runs: usize,
+    /// `None` without a daily cost limit.
+    pub max_daily_cost: Option<Limit>,
     pub max_trials: usize,
     pub work_dir: PathBuf,
     /// `model`, `effort`, `session-timeout` and `maintenance`, and where
@@ -623,6 +631,7 @@ impl Settings {
             (MANAGER, &self.manager),
             ("done-window", &self.done_window),
             ("max-runs", &self.max_runs),
+            (MAX_DAILY_COST, &self.max_daily_cost),
             ("max-trials", &self.max_trials),
             ("work-dir", &self.work_dir),
             ("model", &self.model),
@@ -708,6 +717,7 @@ const GOOGLE_SIGNUP_DOMAINS: &str = "google-signup-domains";
 const GITHUB_CLIENT_ID: &str = "github-client-id";
 const GITHUB_SIGNUP_ORGS: &str = "github-signup-orgs";
 const MANAGER: &str = "manager";
+const MAX_DAILY_COST: &str = "max-daily-cost";
 
 /// `ui-address`'s default.
 const UI_ADDRESS_DEFAULT: &str = "127.0.0.1:8081";
@@ -719,7 +729,7 @@ const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
 /// a dot is a key of the mapping named before the dot.
-const SETTINGS: [(&str, Form); 27] = [
+const SETTINGS: [(&str, Form); 28] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
     ("webhook-address", VALUE),
@@ -732,6 +742,7 @@ const SETTINGS: [(&str, Form); 27] = [
     (MANAGER, VALUE),
     ("done-window", VALUE),
     ("max-runs", VALUE),
+    (MAX_DAILY_COST, VALUE),
     ("max-trials", VALUE),
     ("work-dir", VALUE),
     session_entry(SessionSetting::Repository(RepositorySetting::Model)),
@@ -1460,6 +1471,12 @@ impl Config {
             ui,
             done_window: delta("done-window", "7d")?,
             max_runs: number("max-runs", "4")? as usize,
+            max_daily_cost: get(MAX_DAILY_COST)
+                .map(|limit| {
+                    dollars_above_zero(&limit)
+                        .map_err(|e| not_one(MAX_DAILY_COST, &limit, anyhow!(e)))
+                })
+                .transpose()?,
             max_trials: number("max-trials", "1")? as usize,
             work_dir,
             work,
@@ -1724,6 +1741,19 @@ fn parse_model(text: &str) -> Result<Model> {
 
 fn effort(text: &str) -> Result<Effort> {
     text.parse().map_err(|e: String| anyhow!("the setting {e}"))
+}
+
+/// `text` as an amount of US dollars above 0, as `max-daily-cost` takes
+/// it, such as `50` or `12.50`.
+/// An amount above 0 but below a micro-dollar is a micro-dollar.
+fn dollars_above_zero(text: &str) -> Result<Limit, String> {
+    let refused = || "it is a number of US dollars above 0, such as `50` or `12.50`".to_owned();
+    let dollars: f64 = text.trim().parse().map_err(|_| refused())?;
+    if dollars <= 0.0 {
+        return Err(refused());
+    }
+    let amount = Money::try_from(dollars).map_err(|_| refused())?;
+    Ok(Limit::new(amount).unwrap_or(Limit::LEAST))
 }
 
 fn session_timeout(text: &str) -> Result<Duration> {

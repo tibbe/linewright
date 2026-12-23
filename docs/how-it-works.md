@@ -87,6 +87,10 @@ until it ends. Most runs are about an item: an issue or a pull request.
   suite or workflow run that GitHub links to no one pull request, starts a run
   that has no item, such as one that files issues for a weekly sweep.
 - **A limit on work.** At most `max-runs` runs work at once.
+- **A limit on cost.** With `max-daily-cost` set, no run starts once the turns
+  of runs' sessions that ended during the UTC day cost that much, until the
+  next day begins at 00:00 UTC. The runs that work, and the failed runs that a
+  person resumes, go on. Trials and scorers of benchmark runs do not count.
 
 ## What starts a run
 

@@ -151,7 +151,11 @@ pub(crate) async fn sources_of(
     winding_up: &WindingUp,
 ) -> Sources {
     Sources {
-        serving: linewright_core::status::Serving { since, max_runs: 4 },
+        serving: linewright_core::status::Serving {
+            since,
+            max_runs: 4,
+            max_daily_cost: None,
+        },
         served: serving.served.clone(),
         polling: serving.polling.clone(),
         deliveries: None,

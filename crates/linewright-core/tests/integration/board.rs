@@ -394,6 +394,19 @@ fn paused() -> Scene {
     )
 }
 
+fn paused_by_the_daily_cost() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![],
+        vec![waits(
+            1,
+            Why::Hold(Hold::DailyCost {
+                until: at("2026-10-02T00:00:00Z"),
+            }),
+        )],
+    )
+}
+
 fn queued() -> Scene {
     Scene::of(
         vec![issue_with(|_| {})],
@@ -567,6 +580,12 @@ fn closed_without_merging() -> Scene {
     paused,
     Column::Ready,
     Some("paused until the environment is built · 2026-10-01 11:30:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::paused_by_the_daily_cost(
+    paused_by_the_daily_cost,
+    Column::Ready,
+    Some("paused until the next day begins · 2026-10-01 11:30:00 UTC"),
     Some(CardStatus::PausedOrQueued)
 )]
 #[case::queued(
@@ -2115,6 +2134,9 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
             WaitFor::Blocked(vec![Number(8), Number(7)]),
             WaitFor::Hold(claude_limit(Some(resets))),
             WaitFor::Hold(Hold::Environment),
+            WaitFor::Hold(Hold::DailyCost {
+                until: at("2026-10-02T00:00:00Z"),
+            }),
             WaitFor::Run(RunId::new(3).unwrap()),
             WaitFor::Hold(Hold::Drain),
             WaitFor::Blocked(vec![Number(7)]),
@@ -2154,6 +2176,7 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
                 named(Named::UsageLimit(HarnessKind::Claude)),
                 "2026-10-01 13:00:00 UTC".into()
             ),
+            (named(Named::DailyCost), "2026-10-02 00:00:00 UTC".into()),
             (named(Named::Environment), "the environment is built".into()),
             (
                 named(Named::Files),
@@ -2171,6 +2194,7 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
             .to_string(),
         "no session waits for the claude usage limit"
     );
+    assert_eq!(Named::DailyCost.words(), "The daily cost limit");
 }
 
 #[test_log::test]

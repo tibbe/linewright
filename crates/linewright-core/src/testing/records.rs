@@ -99,9 +99,9 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 /// Brings the database of `work_dir` back to the schema of the release
 /// before the syntax of groups, as though each run had started from
 /// `pipeline`, a pipeline file of that release's syntax, in place of its
-/// own, and with no `trial_sessions`, `run_stages_by_start` or what the
-/// entries' limits count, which a later release made: `serve`'s next start
-/// brings them to the syntax of groups again.
+/// own, and with no `trial_sessions`, `run_stages_by_start`, what the
+/// entries' limits count or the turns' costs, which a later release made:
+/// `serve`'s next start brings them to the syntax of groups again.
 pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
     let pool = back_door(work_dir).await;
     let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, files FROM run_files")
@@ -140,7 +140,8 @@ pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
         .await
         .unwrap();
     sqlx::query(
-        "DROP TABLE person_actions;
+        "DROP TABLE turn_costs;
+        DROP TABLE person_actions;
         DROP TABLE limit_refusals;
         ALTER TABLE runs DROP COLUMN entry_key;",
     )
@@ -957,6 +958,7 @@ pub async fn sources_before_polling(work_dir: RepoWorkDir) -> Sources {
         serving: Serving {
             since: clock.now(),
             max_runs: 4,
+            max_daily_cost: None,
         },
         served,
         polling,

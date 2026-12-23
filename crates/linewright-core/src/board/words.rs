@@ -76,6 +76,9 @@ pub fn waiting_for_line(wait: &WaitFor) -> Phrase {
             harness,
             resets_at: None,
         }) => format!("the {harness} usage limit, until no session waits for it").into(),
+        WaitFor::Hold(Hold::DailyCost { until }) => {
+            Phrase::from("the daily cost limit, until ").time(*until)
+        }
         WaitFor::Hold(Hold::Environment) => "the environment, until it is built".into(),
         WaitFor::Hold(Hold::Files) => {
             "the repository's files, until the default branch has files that Linewright can use"
@@ -94,6 +97,7 @@ pub fn ends(hold: Hold) -> Phrase {
         Hold::UsageLimit { harness, .. } => {
             format!("no session waits for the {harness} usage limit").into()
         }
+        Hold::DailyCost { .. } => "the next day begins".into(),
         Hold::Environment => "the environment is built".into(),
         Hold::Files => "the default branch has files that Linewright can use".into(),
     }

@@ -170,6 +170,7 @@ pub async fn config(work_dir: &Path) -> FactoryConfig {
 fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
     FactoryConfig {
         max_runs: 4,
+        max_daily_cost: None,
         done_window: chrono::TimeDelta::days(7),
         require_label: None,
         operator_env: crate::session_env::OperatorEnv::default(),
@@ -200,6 +201,26 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         winding_up: crate::winding_up::WindingUp::new(Arc::new(FakeClock::new())),
         commit: COMMIT,
     }
+}
+
+/// `amount` dollars.
+///
+/// # Panics
+///
+/// Where `amount` is negative or not finite.
+pub fn dollars(amount: f64) -> crate::cost::Money {
+    crate::cost::Usd::new(amount)
+        .expect("an amount of dollars")
+        .into()
+}
+
+/// A `max-daily-cost` of `amount` dollars.
+///
+/// # Panics
+///
+/// Where `amount` is not above zero.
+pub fn daily_limit(amount: f64) -> crate::daily_cost::Limit {
+    crate::daily_cost::Limit::new(dollars(amount)).expect("a limit above zero")
 }
 
 /// The `bash` on the path.

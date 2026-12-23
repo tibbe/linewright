@@ -79,6 +79,7 @@ where
         serving: status::Serving {
             since,
             max_runs: config.max_runs,
+            max_daily_cost: config.max_daily_cost,
         },
         served: links.served,
         polling: links.polling,
@@ -334,6 +335,7 @@ impl Starting {
     ) -> FactoryConfig {
         FactoryConfig {
             max_runs: config.max_runs,
+            max_daily_cost: config.max_daily_cost,
             done_window: config.done_window,
             require_label: config.require_label.clone(),
             operator_env: config.operator_env.clone(),

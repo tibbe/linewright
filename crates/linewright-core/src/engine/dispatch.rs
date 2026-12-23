@@ -66,6 +66,11 @@ pub enum Hold {
         harness: HarnessKind,
         resets_at: Option<Timestamp>,
     },
+    /// The day's cost has reached `max-daily-cost`, until the next day
+    /// begins at `until`.
+    DailyCost {
+        until: Timestamp,
+    },
     Environment,
     /// The repository has never had files that Linewright could use.
     Files,
@@ -75,14 +80,14 @@ impl Hold {
     /// Whether it keeps a run from going on after a wait or a resume, and
     /// not only from starting.
     pub fn holds_going_on(self) -> bool {
-        !matches!(self, Hold::Files)
+        !matches!(self, Hold::DailyCost { .. } | Hold::Files)
     }
 
     /// Whether it holds a run whose next step is `next`.
     pub fn applies(self, next: Next) -> bool {
         match self {
             Hold::UsageLimit { harness, .. } => next == Next::Session(harness),
-            Hold::Drain | Hold::Environment | Hold::Files => true,
+            Hold::Drain | Hold::DailyCost { .. } | Hold::Environment | Hold::Files => true,
         }
     }
 }

@@ -171,7 +171,18 @@ static MIGRATIONS: &[Migration] = &[
     session_origins::TIMES_AND_ORIGINS,
     Migration::Sql(OBSERVED_SETTLED),
     Migration::Sql(ENTRY_LIMITS),
+    Migration::Sql(TURN_COSTS),
 ];
+
+/// The dollar cost of each turn of a session of a run that ended with one,
+/// in whole micro-dollars, with when it ended.
+const TURN_COSTS: &str = "CREATE TABLE turn_costs (
+        run INTEGER NOT NULL,
+        session INTEGER NOT NULL,
+        ended_at TEXT NOT NULL,
+        micro_usd INTEGER NOT NULL CHECK (micro_usd >= 0)
+    ) STRICT;
+    CREATE INDEX turn_costs_by_end ON turn_costs (ended_at);";
 
 /// What the `on` entries' limits count: the key of the entry that started
 /// each run, NULL for each run that an earlier release kept, as no limit

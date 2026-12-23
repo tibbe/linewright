@@ -83,7 +83,8 @@ Open the web UI at the `https://` address provided by your operator.
   its **Item** page (or run `lw explain <number>` on the server). The page shows
   the item's current status (such as running CI checks or missing reviews) and a
   **Waiting for** table whenever an open blocking issue, the usage limit of the
-  harness its next session uses, or the `max-runs` limit delays the next run.
+  harness its next session uses, the daily cost limit, or the `max-runs` limit
+  delays the next run.
 - **Watch an agent or inspect a run:** Open **Runs** and select a run to view
   each stage's outcome, the issues and pull requests it created, and live agent
   transcripts.

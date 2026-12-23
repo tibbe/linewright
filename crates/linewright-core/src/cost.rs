@@ -83,7 +83,7 @@ impl TryFrom<f64> for Usd {
 
 /// An amount in whole micro-dollars, so that sums of it are exact in any
 /// order. It shows in dollars to the nearest cent, such as `"$42.18"`, and
-/// serializes as a number of dollars.
+/// serializes as, and parses from, a number of dollars.
 #[derive(
     Clone,
     Copy,
@@ -95,17 +95,31 @@ impl TryFrom<f64> for Usd {
     Ord,
     Hash,
     Serialize,
+    Deserialize,
     schemars::JsonSchema,
 )]
-#[serde(into = "f64")]
+#[serde(into = "f64", try_from = "f64")]
 pub struct Money(u64);
 
 impl Money {
     pub const ZERO: Money = Money(0);
 
+    /// The least amount above zero.
+    pub const MICRO: Money = Money(1);
+
     const MICROS_PER_DOLLAR: f64 = 1_000_000.0;
 
     const MICROS_PER_CENT: u64 = 10_000;
+
+    /// The amount of `micros` micro-dollars.
+    pub(crate) fn from_micros(micros: u64) -> Money {
+        Money(micros)
+    }
+
+    /// The amount in micro-dollars.
+    pub(crate) fn micros(self) -> u64 {
+        self.0
+    }
 }
 
 impl From<Usd> for Money {
@@ -127,6 +141,14 @@ impl From<Money> for f64 {
     )]
     fn from(money: Money) -> f64 {
         money.0 as f64 / Money::MICROS_PER_DOLLAR
+    }
+}
+
+impl TryFrom<f64> for Money {
+    type Error = String;
+
+    fn try_from(dollars: f64) -> Result<Money, String> {
+        Usd::try_from(dollars).map(Money::from)
     }
 }
 
@@ -291,6 +313,45 @@ impl TurnSpend {
             TurnSpend::OfTurn(turn) => TurnSpend::OfTurn(turn.priced()),
             TurnSpend::OfSessionSoFar(so_far) => TurnSpend::OfSessionSoFar(so_far.priced()),
             TurnSpend::None => TurnSpend::None,
+        }
+    }
+}
+
+/// What the end of a turn gave of its dollar cost: the dollars of the
+/// models that it gave a dollar cost for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnDollars {
+    /// That turn's alone.
+    OfTurn(Money),
+    /// The session's so far, the turns before it included.
+    OfSessionSoFar(Money),
+}
+
+impl TurnDollars {
+    /// What `spend` gives of its turn's dollar cost; `None` where it gives
+    /// no figures.
+    pub fn of(spend: &TurnSpend) -> Option<TurnDollars> {
+        let dollars = |figures: &Figures| {
+            figures
+                .0
+                .values()
+                .filter_map(|model| model.usd)
+                .map(Money::from)
+                .sum()
+        };
+        match spend {
+            TurnSpend::OfTurn(turn) => Some(TurnDollars::OfTurn(dollars(turn))),
+            TurnSpend::OfSessionSoFar(so_far) => Some(TurnDollars::OfSessionSoFar(dollars(so_far))),
+            TurnSpend::None => None,
+        }
+    }
+
+    /// The turn's own cost, where the session's turns before it are known
+    /// to have cost `before`.
+    pub fn cost(self, before: Money) -> Money {
+        match self {
+            TurnDollars::OfTurn(cost) => cost,
+            TurnDollars::OfSessionSoFar(so_far) => Money(so_far.0.saturating_sub(before.0)),
         }
     }
 }
@@ -683,6 +744,48 @@ mod tests {
         )])));
 
         assert_eq!(spend.figures(), None);
+    }
+
+    #[test_log::test]
+    fn a_turns_dollars_are_those_of_its_models_that_have_them() {
+        let mixed = figures(&[
+            ("opus", spent(tokens(1, 1, 0, 0), 0.25)),
+            ("sonnet", spent(tokens(1, 1, 0, 0), 0.5)),
+            (
+                "local",
+                Spend {
+                    tokens: Some(tokens(5, 6, 7, 8)),
+                    usd: None,
+                },
+            ),
+        ]);
+
+        assert_eq!(
+            TurnDollars::of(&TurnSpend::OfTurn(mixed.clone())),
+            Some(TurnDollars::OfTurn(Money::from(Usd::new(0.75).unwrap())))
+        );
+        assert_eq!(
+            TurnDollars::of(&TurnSpend::OfSessionSoFar(mixed)),
+            Some(TurnDollars::OfSessionSoFar(Money::from(
+                Usd::new(0.75).unwrap()
+            )))
+        );
+        assert_eq!(TurnDollars::of(&TurnSpend::None), None);
+    }
+
+    #[test_log::test]
+    fn a_turns_cost_is_its_own_or_what_the_session_spent_beyond_its_earlier_turns() {
+        let money = |dollars: f64| Money::from(Usd::new(dollars).unwrap());
+
+        assert_eq!(TurnDollars::OfTurn(money(0.5)).cost(money(2.0)), money(0.5));
+        assert_eq!(
+            TurnDollars::OfSessionSoFar(money(2.5)).cost(money(2.0)),
+            money(0.5)
+        );
+        assert_eq!(
+            TurnDollars::OfSessionSoFar(money(1.0)).cost(money(2.0)),
+            Money::ZERO
+        );
     }
 
     #[test_log::test]

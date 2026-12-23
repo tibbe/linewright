@@ -75,7 +75,7 @@ pub async fn overview(_: &Permit<Read>, sources: &Sources) -> Overview {
         tracing::warn!(error = format!("{e:#}"), "counting the working runs failed");
         0
     });
-    let linewright = api::linewright_of(sources, view.as_ref(), environment, working_runs);
+    let linewright = api::linewright_of(sources, view.as_ref(), environment, working_runs).await;
     Overview {
         server: ServerScreen { linewright, builds },
     }

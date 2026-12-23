@@ -357,7 +357,10 @@ them except `export` for machine-readable JSON):
   on a person, and active holds such as a drain or a harness's usage limit
   (one line per held harness, such as `claude usage limit: in force until
   TIME`). A usage limit holds only the runs, trials and scorers whose next
-  session uses that harness.
+  session uses that harness. With `max-daily-cost` set, `cost today: $SPENT of
+  $LIMIT` shows the day's cost, and once it reaches the limit, `; no run starts
+  until TIME` says when the next UTC day begins. To end that hold sooner,
+  restart `serve` with `max-daily-cost` unset or above the day's cost.
 - **Check why an item is not moving:** Run `lw explain <number>` to see an
   issue or pull request's status, active wait conditions, and recent runs.
 - **List runs:** Run `lw runs` for all runs, `lw runs <number>` for one item's

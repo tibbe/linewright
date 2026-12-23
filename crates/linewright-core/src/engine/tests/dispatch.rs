@@ -527,8 +527,35 @@ fn a_hold_keeps_runs_from_starting_naming_the_first_by_rank() {
     );
 }
 
+/// The daily cost limit, until the next day begins at 00:00 UTC.
+fn daily_cost() -> Hold {
+    Hold::DailyCost {
+        until: "2026-10-02T00:00:00Z".parse().unwrap(),
+    }
+}
+
 #[test_log::test]
-fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files() {
+fn the_daily_cost_limit_ranks_after_the_usage_limits_and_before_the_environment() {
+    let mut given = Given::new();
+    given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
+    given.observed = observed(&[(1, issue(&["ready-for-agent"]))]);
+    given.holds = vec![Hold::Files, Hold::Environment, daily_cost()];
+
+    assert_eq!(
+        whys(&given.dispatch()),
+        [(at(10, 0), Why::Hold(daily_cost()))]
+    );
+
+    given.holds = vec![daily_cost(), claude_limit()];
+
+    assert_eq!(
+        whys(&given.dispatch()),
+        [(at(10, 0), Why::Hold(claude_limit()))]
+    );
+}
+
+#[test_log::test]
+fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files_and_the_daily_cost() {
     let mut given = Given::new();
     let mut resumed = in_flight(2, 2, Some(9), None, false);
     resumed.failed = true;
@@ -558,9 +585,10 @@ fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files() 
         assert_eq!(given.dispatch().go_on, [], "{hold:?}");
     }
 
-    given.holds = vec![Hold::Files];
-
-    assert_eq!(given.dispatch().go_on, [id(1), id(2)]);
+    for hold in [Hold::Files, daily_cost()] {
+        given.holds = vec![hold];
+        assert_eq!(given.dispatch().go_on, [id(1), id(2)], "{hold:?}");
+    }
 }
 
 /// Two runs at waits that ended, the first on 7 and the second on 9, ready

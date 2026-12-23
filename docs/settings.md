@@ -56,6 +56,7 @@ In a trial, a configuration's settings override every layer.
 | `manager` | none | the identity that is always a manager: `google:EMAIL` or `github:LOGIN` |
 | `done-window` | `7d` | how long a finished item stays on the board |
 | `max-runs` | `4` | how many runs work at once; a run that waits does not count |
+| `max-daily-cost` | none: no limit | a number of US dollars above 0, such as `50` or `12.50`: once the turns of runs' sessions that ended since 00:00 UTC cost that much, no run starts until the next 00:00 UTC; working and resumed runs go on, and trials and scorers do not count |
 | `max-trials` | `1` | how many trials and scorers of benchmark runs are in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | where Linewright keeps its database, clones, transcripts, the environment and tasks |
 | `model` | required, for `serve` | a session setting: the harness and model of every session, as `HARNESS/MODEL`, such as `claude/opus` or `antigravity/gemini-4-neon`; the harnesses are `antigravity` and `claude` |
