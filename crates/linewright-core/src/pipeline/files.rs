@@ -363,7 +363,6 @@ fn agent_stages(stages: &[StageDraft]) -> Vec<AgentDraft<'_>> {
                 can,
                 next: next.as_ref(),
             }),
-            KindDraft::Wait { .. } => {}
             KindDraft::Group { .. } => {
                 agents.extend(agent_stages(stage.kind.stages().unwrap_or_default()));
             }

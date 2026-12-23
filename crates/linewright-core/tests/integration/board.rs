@@ -283,14 +283,6 @@ fn an_open_pull_request_closes_it_with_an_event_waiting() -> Scene {
     )
 }
 
-fn its_run_waits() -> Scene {
-    Scene::of(
-        vec![issue_with(|_| {})],
-        vec![run(1, 1, State::Waiting)],
-        vec![],
-    )
-}
-
 fn its_last_run_ended_done() -> Scene {
     Scene::of(vec![issue_with(|_| {})], vec![run(1, 1, done())], vec![])
 }
@@ -305,7 +297,6 @@ fn its_last_run_ended_done() -> Scene {
     an_open_pull_request_closes_it_with_an_event_waiting,
     Some(Column::InReview)
 )]
-#[case::in_review_by_its_waiting_run(its_run_waits, Some(Column::InReview))]
 #[case::no_row_fits(its_last_run_ended_done, None)]
 #[test_log::test]
 fn an_item_has_the_status_of_the_first_row_that_fits(
@@ -719,10 +710,6 @@ fn failed_and_started_before_the_merge() -> Scene {
     on_merged(failed(), AtStart::Open)
 }
 
-fn waits_after_the_merge() -> Scene {
-    on_merged(State::Waiting, after_the_merge())
-}
-
 fn ready_for_human_after_the_merge() -> Scene {
     let mut scene = on_merged(done(), after_the_merge());
     let ItemSeen::Pull(pull) = &mut scene.items[0] else {
@@ -747,11 +734,6 @@ fn ready_for_human_after_the_merge() -> Scene {
 )]
 #[case::failed_and_started_before_it_closed(
     failed_and_started_before_the_merge,
-    Column::Done,
-    Some("merged · 2026-10-01 11:45:00 UTC")
-)]
-#[case::its_run_waits(
-    waits_after_the_merge,
     Column::Done,
     Some("merged · 2026-10-01 11:45:00 UTC")
 )]
@@ -1043,48 +1025,6 @@ fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
     assert_eq!(
         scene.card(43).map(|(column, ..)| column),
         Some(Column::InReview)
-    );
-}
-
-/// With one run waiting on a pull request and another working on it, its
-/// card shows the stage of the run that works, not of the one that waits.
-#[test_log::test]
-fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() {
-    let at_wait = StageVisit {
-        kind: VisitKind::Wait,
-        ..visit("review", "2026-10-01T11:00:00Z", None, vec![])
-    };
-    let scene = Scene::of(
-        vec![
-            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
-            ItemSeen::Pull(pull(42, &[1])),
-        ],
-        vec![
-            Recorded {
-                pull: Some(Number(42)),
-                stages: StageVisits::new(vec![at_wait]),
-                ..run(1, 1, State::Waiting)
-            },
-            Recorded {
-                stages: StageVisits::new(vec![visit(
-                    "rework",
-                    "2026-10-01T11:50:00Z",
-                    None,
-                    vec![],
-                )]),
-                ..run(2, 42, State::Working { session: None })
-            },
-        ],
-        vec![],
-    );
-
-    assert_eq!(
-        scene.card(1),
-        Some((
-            Column::Working,
-            Some("rework · 10m".into()),
-            Some(CardStatus::InFlight)
-        ))
     );
 }
 
@@ -2067,7 +2007,7 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
             .map(|wait| board::waiting_for_line(wait).to_string())
             .collect::<Vec<_>>(),
         [
-            "run 3, until it ends or comes to a wait",
+            "run 3, until it ends",
             "#7 and #8, until they are closed",
             "the drain, until `serve` restarts",
             "the claude usage limit, until no session waits for it",
@@ -2155,7 +2095,7 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
                 Waited::Run {
                     run_id: RunId::new(3).unwrap()
                 },
-                "the run ends or comes to a wait".to_string()
+                "the run ends".to_string()
             ),
             (
                 Waited::Issue {

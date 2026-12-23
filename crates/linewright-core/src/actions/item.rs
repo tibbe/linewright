@@ -201,7 +201,7 @@ fn rows_of(wait: &WaitFor, read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
     match wait {
         WaitFor::Run(run_id) => vec![WaitRow {
             thing: Waited::Run { run_id: *run_id },
-            until: "the run ends or comes to a wait".into(),
+            until: "the run ends".into(),
         }],
         WaitFor::Blocked(blockers) => blockers
             .iter()

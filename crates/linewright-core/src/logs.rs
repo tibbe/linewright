@@ -17,8 +17,8 @@ use crate::trial::scorer;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "QueryString", into = "QueryString")]
 pub enum Which {
-    /// The run that works on the item, else the run that waits on it, else
-    /// its latest run that started a session.
+    /// The run that works on the item, else its latest run that started a
+    /// session.
     Item(Number),
     /// The run `id`, which must be a run on `item` when one is given.
     Run { id: RunId, item: Option<Number> },
@@ -125,7 +125,6 @@ impl Followed {
     pub fn live(&self) -> Live {
         match self.state {
             State::Working { session } => Live::InFlight { working: session },
-            State::Waiting => Live::InFlight { working: None },
             State::Done { .. } | State::Cancelled { .. } | State::Failed { .. } => Live::Ended,
         }
     }

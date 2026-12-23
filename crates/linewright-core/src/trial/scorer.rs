@@ -41,21 +41,12 @@ pub use copy::TrialCopy;
 /// The part of an output that holds its score.
 pub const SCORE: &str = "score.json";
 
-/// How a trial's run ended, of the endings a scorer scores.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scoreable {
-    Done,
-    /// It came to a wait.
-    Waiting,
-}
-
-/// The output of a trial that a scorer can score: its run ended done or
-/// came to a wait, and it was run from the task it is scored against.
+/// The output of a trial that a scorer can score: its run ended done, and
+/// it was run from the task it is scored against.
 #[derive(Clone, Debug)]
 pub struct ScoreableTrial {
     /// Absolute.
     dir: PathBuf,
-    outcome: Scoreable,
     /// The branch of the trial's last push that its commits hold, if any.
     pushed: Option<String>,
 }
@@ -67,9 +58,7 @@ pub enum ScoreRefusal {
     Unusable(std::io::Error),
     #[error("the output has no `{OUTCOME}` part")]
     NoOutcome,
-    #[error(
-        "the trial's outcome is `{0}`: only a trial whose run ended done or came to a wait is scored"
-    )]
+    #[error("the trial's outcome is `{0}`: only a trial whose run ended done is scored")]
     Outcome(String),
     #[error("the output has no `{TASK}` part, which names the run its task was captured from")]
     NoTask,
@@ -86,17 +75,16 @@ impl ScoreableTrial {
     ///
     /// # Errors
     ///
-    /// When the output's outcome is missing or other than done or waiting,
+    /// When the output's outcome is missing or other than done,
     /// its `task` part is missing or names a run other than `task`'s,
     /// it holds a score, or a part cannot be read.
     pub async fn open(dir: &Path, task: &Task) -> Result<ScoreableTrial, ScoreRefusal> {
         let dir = std::path::absolute(dir).map_err(ScoreRefusal::Unusable)?;
         let ended = read_part(&dir, OUTCOME)?.ok_or(ScoreRefusal::NoOutcome)?;
-        let outcome = match serde_json::from_value(serde_json::Value::String(ended.clone())) {
-            Ok(OutcomeName::Ended(Ending::Done)) => Scoreable::Done,
-            Ok(OutcomeName::Ended(Ending::Waiting)) => Scoreable::Waiting,
+        match serde_json::from_value(serde_json::Value::String(ended.clone())) {
+            Ok(OutcomeName::Ended(Ending::Done)) => {}
             Ok(_) | Err(_) => return Err(ScoreRefusal::Outcome(ended)),
-        };
+        }
         let named = read_part(&dir, TASK)?.ok_or(ScoreRefusal::NoTask)?;
         if named.parse::<RunId>() != Ok(task.run()) {
             return Err(ScoreRefusal::OtherRun {
@@ -129,19 +117,11 @@ impl ScoreableTrial {
                 break;
             }
         }
-        Ok(ScoreableTrial {
-            dir,
-            outcome,
-            pushed,
-        })
+        Ok(ScoreableTrial { dir, pushed })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
-    }
-
-    pub fn outcome(&self) -> Scoreable {
-        self.outcome
     }
 }
 

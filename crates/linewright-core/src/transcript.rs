@@ -1149,7 +1149,7 @@ pub enum Live {
     Ended,
     InFlight {
         /// The session its stage works in, from 1 among its sessions; `None`
-        /// at a wait, and before its stage's session starts.
+        /// before its stage's session starts.
         working: Option<usize>,
     },
 }

@@ -23,7 +23,7 @@ fn build() -> Source {
 }
 
 /// A done run whose group `build`, started before 2026-12-04, holds an
-/// agent stage and a group holding another, beside a wait; then two visits
+/// agent stage and a group holding another; then two visits
 /// to `review` that ended without a dollar cost. A working run is in its
 /// first visit, to `triage`.
 const RUNS: [&str; 2] = [
@@ -47,10 +47,7 @@ const RUNS: [&str; 2] = [
                                 "cost": {"opus": {"usd": 0.2}, "haiku": {"usd": 0.05}},
                                 "started_at": "2026-12-04T02:00:00Z",
                                 "ended_at": "2026-12-04T03:00:00Z"}
-                        ]},
-                    {"stage": "merge", "wait": true, "outcome": "done",
-                        "started_at": "2026-12-04T03:00:00Z",
-                        "ended_at": "2026-12-05T09:00:00Z"}
+                        ]}
                 ]},
             {"stage": "review", "outcome": "done",
                 "started_at": "2026-12-05T10:00:00Z", "ended_at": "2026-12-05T10:30:00Z"},

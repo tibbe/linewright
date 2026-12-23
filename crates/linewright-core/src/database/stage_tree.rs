@@ -61,7 +61,7 @@ const TABLE: &str = "CREATE TABLE run_stages_tree (
     CREATE INDEX run_stages_of_groups ON run_stages (run, parent);";
 
 /// The tables that name a run's visit beside `run_stages`.
-const BY_VISIT: [&str; 4] = [
+pub(super) const BY_VISIT: [&str; 4] = [
     "run_outputs",
     "run_writes",
     "run_output_ends",

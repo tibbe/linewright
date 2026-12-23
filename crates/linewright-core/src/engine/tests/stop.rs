@@ -110,34 +110,18 @@ fn what_the_runs_own_actions_closed_or_merged_stops_nothing() {
 }
 
 #[test_log::test]
-fn a_failed_run_is_stopped_by_no_one_and_a_waiting_one_is() {
+fn a_failed_run_is_stopped_by_no_one_and_a_working_one_is() {
     let failed = RunState {
         failed: true,
         ..on_7_with_8(1)
     };
-    let waiting = RunState {
-        at: At::Waiting {
-            position: position("ci", 1),
-            deadline: at(18, 0),
-            commit: commit(),
-        },
-        ..on_7_with_8(2)
-    };
     let closed = reads(&[1, 2], &[(7, closed())]);
 
-    assert_eq!(stopped(&[failed, waiting], &closed), [id(2)]);
+    assert_eq!(stopped(&[failed, on_7_with_8(2)], &closed), [id(2)]);
 }
 
 #[test_log::test]
 fn of_two_runs_on_an_item_only_the_one_that_started_before_it_closed_is_stopped() {
-    let waiting = RunState {
-        at: At::Waiting {
-            position: position("ci", 1),
-            deadline: at(18, 0),
-            commit: commit(),
-        },
-        ..on_7_with_8(1)
-    };
     let closed_before_it = HeldRead {
         closing: Closing::BeforeStart,
         ..open()
@@ -147,6 +131,6 @@ fn of_two_runs_on_an_item_only_the_one_that_started_before_it_closed_is_stopped(
         ((id(2), Number(7)), closed_before_it),
     ]);
 
-    assert_eq!(stopped(&[waiting, on_7_with_8(2)], &read), [id(1)]);
+    assert_eq!(stopped(&[on_7_with_8(1), on_7_with_8(2)], &read), [id(1)]);
     assert_eq!(stopped(&[on_7_with_8(2)], &read), []);
 }

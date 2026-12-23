@@ -5,7 +5,6 @@ mod groups;
 mod next;
 mod reason;
 mod stop;
-mod wait;
 
 use std::num::NonZeroU32;
 
@@ -19,7 +18,7 @@ use crate::store::events::{Actor, ItemState};
 
 /// A pipeline with every kind of stage: an issue is designed, then
 /// implemented; its pull request's checks are fixed in a loop of two
-/// rounds, and it merges once allowed. A review is reworked once the run on
+/// rounds, and it is readied to merge. A review is reworked once the run on
 /// its pull request lets go of it; merged docs, failed workflows, which skip
 /// while one is scouted, and a weekly schedule are scouted.
 const PIPELINE: &str = r#"
@@ -79,8 +78,9 @@ stages:
     start: ci
     stages:
       ci:
-        wait: checks
-        deadline: 6h
+        worker: w
+        prompt: p.md
+        result: r.json
         next:
           passed:
             then: end
@@ -97,8 +97,9 @@ stages:
       passed:
         then: ready
   ready:
-    wait: merge-allowed
-    deadline: 90m
+    worker: w
+    prompt: p.md
+    result: r.json
     next:
       allowed: {}
       behind: {}
@@ -157,12 +158,12 @@ fn position(name: &str, n: u32) -> Position {
     }
 }
 
-/// The commit that a run's wait in these tests is about.
+/// The head of a pull request in these tests.
 fn commit() -> CommitId {
     CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
 }
 
-/// A commit pushed onto a pull request after its wait started.
+/// A commit pushed onto a pull request after [`commit`].
 fn pushed_later() -> CommitId {
     CommitId::from("580ec58e05fc85d62e3ea36f2aae628cf4f4b84c")
 }

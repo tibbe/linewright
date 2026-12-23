@@ -43,7 +43,7 @@ const REPORTER: &str = "reporter";
 const DESIGNER: &str = "designer";
 
 /// The commit of the default branch that the seed's runs without an item
-/// and its waits for checks are about.
+/// are about.
 const SEED_COMMIT: &str = "5ff00348cb5a392276a772be09ca518186fc4e3e";
 
 /// How long the fake agent takes over each step of a session.
@@ -582,7 +582,9 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
 }
 
 /// Opens a ticket, and records in the database of `work_dir` a run on it
-/// that failed at `sketch` at 08:20, for a person to resume.
+/// that failed at `sketch` at 08:20, for a person to resume. A person then
+/// labels the ticket `ready-for-agent`, whose event waits for a place, and,
+/// once a person resumes the run, for the run to end.
 ///
 /// # Errors
 ///
@@ -617,7 +619,9 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
         })
         .await?;
     linewright_core::testing::runs::come_to(&runs, id, "sketch", at("08:05")?).await?;
-    runs.fail(id, &"it timed out after 15m", at("08:20")?).await
+    runs.fail(id, &"it timed out after 15m", at("08:20")?)
+        .await?;
+    store.label_as(MAINTAINER, ticket, label::READY_FOR_AGENT)
 }
 
 /// Merges two spec changes by the maintainer, and records in the database of
@@ -1073,14 +1077,12 @@ async fn flow_benchmark_run(benchmark_runs: &BenchmarkRuns, flow: BenchmarkId) -
 /// repetition, then task, then configuration.
 const TRIALS: [SeedTrial; 8] = [
     SeedTrial::Scored {
-        ending: Ending::Done,
         money: 0.42,
         seconds: 95,
         verdict: Verdict::Pass,
         leak: false,
     },
     SeedTrial::Scored {
-        ending: Ending::Done,
         money: 0.21,
         seconds: 61,
         verdict: Verdict::Pass,
@@ -1088,14 +1090,12 @@ const TRIALS: [SeedTrial; 8] = [
     },
     SeedTrial::Refused { seconds: 1 },
     SeedTrial::Scored {
-        ending: Ending::Waiting,
         money: 0.18,
         seconds: 48,
         verdict: Verdict::Pass,
         leak: false,
     },
     SeedTrial::Scored {
-        ending: Ending::Done,
         money: 0.39,
         seconds: 88,
         verdict: Verdict::Fail,
@@ -1116,8 +1116,8 @@ const TRIALS: [SeedTrial; 8] = [
 
 /// How a trial of the seed's benchmark run ended.
 enum SeedTrial {
+    /// Its run done, and its scorer scored it.
     Scored {
-        ending: Ending,
         money: f64,
         seconds: u64,
         verdict: Verdict,
@@ -1202,12 +1202,7 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
             .step(&trial, TrialChange::RunStarts, at)
             .await?;
         let (ending, money, seconds) = match *seeded {
-            SeedTrial::Scored {
-                ending,
-                money,
-                seconds,
-                ..
-            } => (ending, money, seconds),
+            SeedTrial::Scored { money, seconds, .. } => (Ending::Done, money, seconds),
             SeedTrial::Refused { seconds } => {
                 let time = Duration::from_secs(seconds);
                 let why = "it has no event".to_string();
@@ -1436,11 +1431,10 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
     let session = format!("sessions/issue-{}/20260301T160005Z-design", TASKS_ISSUE.0);
     let mut session_entry = json!({"dir": session, "worker": "designer", "cost": {}});
     extend(&mut session_entry, &ran())?;
-    let (outcome, ended_at) = match ending {
-        Ending::Done => ("done", Some("2026-03-01T16:09:40Z")),
-        Ending::Failed => ("failed", Some("2026-03-01T16:09:40Z")),
-        Ending::Cancelled => ("cancelled", Some("2026-03-01T16:09:40Z")),
-        Ending::Waiting => ("waiting", None),
+    let outcome = match ending {
+        Ending::Done => "done",
+        Ending::Failed => "failed",
+        Ending::Cancelled => "cancelled",
     };
     let mut record = json!({
         "id": run,
@@ -1451,7 +1445,7 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
         "pull": null,
         "outcome": outcome,
         "discarded": false,
-        "ended_at": ended_at,
+        "ended_at": "2026-03-01T16:09:40Z",
         "stages": [{
             "stage": "design",
             "round": 1,
@@ -2522,7 +2516,7 @@ struct SeedVisit<'a> {
     parent: Option<i64>,
     stage: &'a str,
     round: i64,
-    /// `agent`, `wait` or `group`.
+    /// `agent` or `group`.
     kind: &'a str,
     outcome: Option<&'a str>,
     started_at: &'a str,
@@ -2530,13 +2524,12 @@ struct SeedVisit<'a> {
 }
 
 impl SeedVisit<'_> {
-    /// Records it in `pool`'s database as a visit of run `run`, a wait's
-    /// about [`SEED_COMMIT`].
+    /// Records it in `pool`'s database as a visit of run `run`.
     async fn insert(&self, pool: &sqlx::SqlitePool, run: i64) -> Result<()> {
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run, visit, parent, stage, round, kind, outcome, started_at, ended_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(run)
         .bind(self.visit)
@@ -2544,7 +2537,6 @@ impl SeedVisit<'_> {
         .bind(self.stage)
         .bind(self.round)
         .bind(self.kind)
-        .bind((self.kind == "wait").then_some(SEED_COMMIT))
         .bind(self.outcome)
         .bind(self.started_at)
         .bind(self.ended_at)
@@ -2556,7 +2548,7 @@ impl SeedVisit<'_> {
 
 /// Records in the database of `work_dir` the runs [`LOOPED_RUNS`], with no
 /// item, each through `implement` into the loop `fix-checks`, around the
-/// wait `checks` and the agent stage `fix-ci`: the first left the loop in
+/// agent stages `checks` and `fix-ci`: the first left the loop in
 /// its second round for `review` and was done at 06:50, the second failed
 /// at `fix-ci` at 07:45, and the third works at `fix-ci` since 08:58. A
 /// schedule started each, from [`held_files`], so a start leaves the one
@@ -2607,7 +2599,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
-                    kind: "wait",
+                    kind: "agent",
                     outcome: Some("failed"),
                     started_at: "2026-03-02T06:10:00Z",
                     ended_at: Some("2026-03-02T06:15:00Z"),
@@ -2627,7 +2619,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 2,
-                    kind: "wait",
+                    kind: "agent",
                     outcome: Some("passed"),
                     started_at: "2026-03-02T06:30:00Z",
                     ended_at: Some("2026-03-02T06:40:00Z"),
@@ -2676,7 +2668,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
-                    kind: "wait",
+                    kind: "agent",
                     outcome: Some("failed"),
                     started_at: "2026-03-02T07:10:00Z",
                     ended_at: Some("2026-03-02T07:15:00Z"),
@@ -2725,7 +2717,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
-                    kind: "wait",
+                    kind: "agent",
                     outcome: Some("failed"),
                     started_at: "2026-03-02T08:55:00Z",
                     ended_at: Some("2026-03-02T08:58:00Z"),
@@ -2790,7 +2782,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
 
 /// The runs of the seed's pipeline that walked its stages before the clock
 /// starts: one that failed at `split` once its result went back, on the
-/// tracking issue #4, one that waits for checks on #8, and one cancelled at
+/// tracking issue #4, one done at `sketch` on #8, and one cancelled at
 /// `sketch` on #2.
 const WALKED_RUNS: [i64; 3] = [5, 6, 7];
 
@@ -2867,7 +2859,7 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
-    let [failed, waiting, cancelled] = WALKED_RUNS;
+    let [failed, sketched_8, cancelled] = WALKED_RUNS;
     let files = keep_seed_files(&pool, "seed", &seed_files()).await?;
     let runs = [
         (
@@ -2878,7 +2870,14 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
             Some("2026-03-02T08:10:02Z"),
             Some(not_accepted),
         ),
-        (waiting, 8, "waiting", "2026-03-02T08:20:00Z", None, None),
+        (
+            sketched_8,
+            8,
+            "done",
+            "2026-03-02T08:20:00Z",
+            Some("2026-03-02T08:25:00Z"),
+            None,
+        ),
         (
             cancelled,
             2,
@@ -2905,11 +2904,11 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         .insert(&pool)
         .await?;
     }
-    let waiting_sketcher = "sessions/issue-8/20260302T082000Z-sketch";
+    let sketcher_8 = "sessions/issue-8/20260302T082000Z-sketch";
     write_files(
         work_dir,
         [(
-            format!("{waiting_sketcher}/output.jsonl"),
+            format!("{sketcher_8}/output.jsonl"),
             transcript("2026-03-02T08:20:00Z", "The review asks for one more test.")?,
         )],
     )?;
@@ -2925,10 +2924,10 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
             (splitter, "splitter", "5a1e7c4e-0000-4000-8000-000000000002"),
         ),
         (
-            waiting,
+            sketched_8,
             0,
             (
-                waiting_sketcher,
+                sketcher_8,
                 "sketcher",
                 "5a1e7c4e-0000-4000-8000-000000000006",
             ),
@@ -2936,62 +2935,48 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
     ] {
         insert_session(&pool, run, seq, session, true).await?;
     }
-    let commit = SEED_COMMIT;
     let stages = [
         (
             failed,
-            ("sketch", None, Some(0)),
+            ("sketch", Some(0)),
             Some("sketched"),
             "2026-03-02T08:00:00Z",
             Some("2026-03-02T08:05:41Z"),
         ),
         (
             failed,
-            ("split", None, Some(1)),
+            ("split", Some(1)),
             None,
             "2026-03-02T08:06:00Z",
             Some("2026-03-02T08:10:02Z"),
         ),
         (
-            waiting,
-            ("sketch", None, Some(0)),
+            sketched_8,
+            ("sketch", Some(0)),
             Some("sketched"),
             "2026-03-02T08:20:00Z",
             Some("2026-03-02T08:25:00Z"),
         ),
         (
-            waiting,
-            ("checks", Some(commit), None),
-            None,
-            "2026-03-02T08:25:00Z",
-            None,
-        ),
-        (
             cancelled,
-            ("sketch", None, None),
+            ("sketch", None),
             None,
             "2026-03-02T08:30:00Z",
             Some("2026-03-02T08:31:00Z"),
         ),
     ];
     let mut visits = std::collections::HashMap::new();
-    for (run, (stage, wait_commit, session), outcome, started_at, ended_at) in stages {
+    for (run, (stage, session), outcome, started_at, ended_at) in stages {
         let visit: &mut i64 = visits.entry(run).or_default();
         *visit += 1;
         sqlx::query(
-            "INSERT INTO run_stages (run, visit, stage, round, kind, wait_commit, session, outcome,
-                    started_at, ended_at)
-             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO run_stages (run, visit, stage, round, kind, session, outcome, started_at,
+                    ended_at)
+             VALUES (?, ?, ?, 1, 'agent', ?, ?, ?, ?)",
         )
         .bind(run)
         .bind(*visit)
         .bind(stage)
-        .bind(if wait_commit.is_some() {
-            "wait"
-        } else {
-            "agent"
-        })
-        .bind(wait_commit)
         .bind(session)
         .bind(outcome)
         .bind(started_at)

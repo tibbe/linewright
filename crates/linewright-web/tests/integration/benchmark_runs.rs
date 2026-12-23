@@ -69,7 +69,7 @@ pub(super) async fn with_benchmark_run() -> Pages {
         ),
         (
             (1, 0, 1),
-            "state = 'scored', outcome = 'waiting', stages = '[]', money = 0.1, seconds = 10, \
+            "state = 'scored', outcome = 'done', stages = '[]', money = 0.1, seconds = 10, \
          correctness = 'fail', leak = 1, scorer_money = 0.02",
         ),
         (

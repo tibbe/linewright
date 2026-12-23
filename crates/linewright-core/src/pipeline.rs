@@ -14,7 +14,6 @@ mod walk;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 pub use files::{CONFIG_FILE, Contract, Files, FilesRead, check, lines};
 pub use names::{END, StageName, WorkerName};
@@ -134,15 +133,15 @@ impl Pipeline {
         self.routes.around(name)
     }
 
-    /// Where the outcome `outcome` of the agent stage or wait `name` leads;
-    /// `None` where it is no outcome of such a stage.
+    /// Where the outcome `outcome` of the agent stage `name` leads; `None`
+    /// where it is no outcome of such a stage.
     pub fn follow(&self, name: &StageName, outcome: &Outcome) -> Option<&Transition> {
         self.routes.follow(name, outcome)
     }
 
     /// Where a run that comes to the stage `name` from outside every group
     /// around it arrives: each of those groups entered and, for a group,
-    /// each group down to an agent stage or wait through their `start`;
+    /// each group down to an agent stage through their `start`;
     /// `None` where it is no stage.
     pub fn entering(&self, name: &StageName) -> Option<&Arrival> {
         self.routes.entering(name)
@@ -166,14 +165,13 @@ impl Pipeline {
         each_stage(&self.stages, &mut |name, stage| match stage {
             Stage::Agent(_) => targets.push((name, TargetKind::Agent)),
             Stage::Group(_) => targets.push((name, TargetKind::Group)),
-            Stage::Wait(_) => {}
         });
         targets
     }
 
     /// The workers of the agent stages that the stage `name` is or holds, at
-    /// any depth, each once, in the file's order: none for a wait, or a
-    /// name that is no stage.
+    /// any depth, each once, in the file's order: none for a name that is
+    /// no stage.
     pub fn workers_in(&self, name: &StageName) -> Vec<&WorkerName> {
         let mut stages: Vec<&Stage> = Vec::new();
         match self.stage(name) {
@@ -213,7 +211,7 @@ pub enum TargetKind {
     Group,
 }
 
-/// Where an outcome of an agent stage or a wait leads: the groups that it
+/// Where an outcome of an agent stage leads: the groups that it
 /// ends, then where the run arrives, or the end of the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transition {
@@ -235,7 +233,7 @@ impl Transition {
 }
 
 /// Where a run arrives: the next round of a loop that it may start, the
-/// groups that it enters, and the agent stage or wait that it comes to.
+/// groups that it enters, and the agent stage that it comes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
     new_round_of: Option<StageName>,
@@ -254,7 +252,7 @@ impl Arrival {
         &self.enters
     }
 
-    /// The agent stage or wait that it comes to.
+    /// The agent stage that it comes to.
     pub fn stage(&self) -> &StageName {
         &self.stage
     }
@@ -303,11 +301,10 @@ impl<S> Stages<S> {
     }
 }
 
-/// A stage: an agent stage, a wait, or a group of stages of its own.
+/// A stage: an agent stage, or a group of stages of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Agent(AgentStage),
-    Wait(WaitStage),
     Group(GroupStage),
 }
 
@@ -358,66 +355,6 @@ impl FilePath {
 impl fmt::Display for FilePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-/// A stage at which a run waits, with an entry of `next` for each of the
-/// wait's outcomes and no other.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WaitStage {
-    wait: WaitFor,
-    deadline: Duration,
-    next: Next,
-}
-
-impl WaitStage {
-    pub fn wait(&self) -> WaitFor {
-        self.wait
-    }
-
-    pub fn deadline(&self) -> Duration {
-        self.deadline
-    }
-
-    pub fn next(&self) -> &Next {
-        &self.next
-    }
-}
-
-/// What a run can wait for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WaitFor {
-    Checks,
-    MergeAllowed,
-}
-
-impl WaitFor {
-    pub const ALL: [WaitFor; 2] = [WaitFor::Checks, WaitFor::MergeAllowed];
-
-    /// Its name in a pipeline, such as `merge-allowed`.
-    pub fn name(self) -> &'static str {
-        match self {
-            WaitFor::Checks => "checks",
-            WaitFor::MergeAllowed => "merge-allowed",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<WaitFor> {
-        WaitFor::ALL.into_iter().find(|wait| wait.name() == name)
-    }
-
-    /// The outcomes that the wait ends with.
-    pub fn outcomes(self) -> [&'static str; 2] {
-        match self {
-            WaitFor::Checks => ["passed", "failed"],
-            WaitFor::MergeAllowed => ["allowed", "behind"],
-        }
-    }
-}
-
-impl fmt::Display for WaitFor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
     }
 }
 
@@ -570,7 +507,7 @@ impl EntryKey {
 /// item, or for a run without an item its entry, held by a run in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overlap {
-    /// It waits until that run ends or comes to a wait.
+    /// It waits until that run ends.
     #[default]
     Queue,
     /// It is dropped.

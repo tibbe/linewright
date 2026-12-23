@@ -14,37 +14,20 @@ fn run(at: At, failed: bool) -> RunState {
     }
 }
 
-fn waiting_at_ci() -> At {
-    At::Waiting {
-        position: position("ci", 1),
-        deadline: at(18, 0),
-        commit: commit(),
-    }
-}
-
 fn next(state: &RunState, happened: Happened) -> Option<StageName> {
-    next_stage(state, &pipeline(), happened, at(12, 0))
+    next_stage(state, &pipeline(), happened)
 }
 
 #[test_log::test]
-fn a_run_whose_wait_ends_into_an_agent_stage_next_works_there() {
+fn a_stage_that_ends_into_an_agent_stage_next_works_there() {
+    let making = At::Acting(After::Outcome {
+        position: position("ci", 1),
+        outcome: outcome("failed"),
+    });
+
     assert_eq!(
-        next(
-            &run(waiting_at_ci(), false),
-            Happened::WaitEnded(outcome("failed"))
-        ),
+        next(&run(making, false), Happened::OutputsMade),
         Some(stage("fix"))
-    );
-}
-
-#[test_log::test]
-fn a_run_whose_wait_ends_into_another_wait_has_no_session_next() {
-    assert_eq!(
-        next(
-            &run(waiting_at_ci(), false),
-            Happened::WaitEnded(outcome("passed"))
-        ),
-        None
     );
 }
 

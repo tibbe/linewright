@@ -134,24 +134,6 @@ pub async fn come_to(
     Ok(runs.arrive(run, &moved, &at_top(stage), at).await?.visit)
 }
 
-/// Records that run `run` came to the wait `stage`, outside every group,
-/// about `commit`, at `at`.
-///
-/// # Errors
-///
-/// As [`Runs::come_to_wait`].
-pub async fn come_to_wait(
-    runs: &Runs,
-    run: RunId,
-    stage: &str,
-    commit: &crate::git::CommitId,
-    at: crate::domain::Timestamp,
-) -> anyhow::Result<crate::runs::CameToWait> {
-    let moved = crate::engine::Moved::default();
-    runs.come_to_wait(run, &moved, &at_top(stage), commit, at)
-        .await
-}
-
 /// The group named `group`.
 fn group_name(group: &str) -> crate::pipeline::StageName {
     crate::pipeline::StageName::new(group).unwrap_or_else(|| panic!("`{group}` is no group's name"))

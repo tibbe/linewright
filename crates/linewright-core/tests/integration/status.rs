@@ -385,13 +385,9 @@ fn run(id: u64, item: u64, stage: &str, state: State) -> Recorded {
     run.stages = StageVisits::new(vec![StageVisit {
         stage: stage.to_owned(),
         round: NonZeroU32::MIN,
-        kind: if stage == "checks" {
-            VisitKind::Wait
-        } else {
-            VisitKind::Agent {
-                outputs: vec![],
-                cost: None,
-            }
+        kind: VisitKind::Agent {
+            outputs: vec![],
+            cost: None,
         },
         outcome: None,
         started_at: run.started_at,
@@ -401,7 +397,7 @@ fn run(id: u64, item: u64, stage: &str, state: State) -> Recorded {
 }
 
 /// A view in which #12's last run failed and #14 has `ready-for-human`,
-/// and the runs: run 5 works on #20 and run 4 waits on #21.
+/// and the runs: run 5 works on #20 and run 4 on #21.
 fn with_runs() -> (View, Vec<Recorded>) {
     let mut view = view();
     for item in [
@@ -422,7 +418,7 @@ fn with_runs() -> (View, Vec<Recorded>) {
     };
     let runs = vec![
         run(5, 20, "implement", State::Working { session: None }),
-        run(4, 21, "checks", State::Waiting),
+        run(4, 21, "checks", State::Working { session: None }),
         run(3, 12, "design", failed),
         run(2, 14, "triage", done),
     ];
@@ -457,10 +453,10 @@ fn after_the_facts_come_the_runs_in_flight_then_the_items_that_need_a_person_eac
             "serving since: 2026-10-01 11:00:00 UTC",
             "last poll: 2026-10-01 12:00:00 UTC",
             "next poll: 2026-10-01 12:01:00 UTC",
-            "working runs: 1 of 4",
+            "working runs: 2 of 4",
             "",
             "5: working — #20 implement, started 2026-10-01 10:00:00 UTC, ran 2h",
-            "4: waiting — #21 checks, started 2026-10-01 10:00:00 UTC, ran 2h",
+            "4: working — #21 checks, started 2026-10-01 10:00:00 UTC, ran 2h",
             "",
             "#12: needs a person, its last run failed — Issue 12",
             "#14: needs a person, it has the label `ready-for-human` — Issue 14",
@@ -475,7 +471,7 @@ fn the_runs_in_flight_and_the_items_that_need_a_person_are_in_the_json_and_read_
 
     let mut json = serde_json::to_value(&answer).unwrap();
 
-    assert_eq!(json["linewright"]["working_runs"], 1);
+    assert_eq!(json["linewright"]["working_runs"], 2);
     assert_eq!(json["runs"][0]["id"], 5);
     assert_eq!(
         json["needs_a_person"],

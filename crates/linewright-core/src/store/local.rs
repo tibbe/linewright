@@ -92,9 +92,6 @@ struct State {
     /// Fails the reads of a pull request and of its head alone
     /// ([`Store::pull`], [`Store::pull_head`], [`Store::head_checks`]).
     pulls_unreadable: Option<String>,
-    /// The head that [`Store::pull_head`] shows of each pull request whose
-    /// read lags its branch.
-    lagging_heads: BTreeMap<Number, git::CommitId>,
     /// The items that [`Store::any_item`] read, in the order of the reads.
     any_items_read: Vec<Number>,
     /// The reads of [`Store::any_item`] in flight.
@@ -628,7 +625,6 @@ impl LocalStore {
                 items_unreadable: None,
                 any_items_unreadable: None,
                 pulls_unreadable: None,
-                lagging_heads: BTreeMap::new(),
                 any_items_read: vec![],
                 any_items_in_flight: 0,
                 most_any_items_in_flight: 0,
@@ -1433,12 +1429,6 @@ impl LocalStore {
     /// of what changed and of items go on.
     pub fn fail_pull_reads(&self, reason: &str) {
         self.state().pulls_unreadable = Some(reason.into());
-    }
-
-    /// Has [`Store::pull_head`] show `head` as the head of `pr` from now
-    /// on, whatever its branch holds.
-    pub fn lag_pull_head(&self, pr: Number, head: &str) {
-        self.state().lagging_heads.insert(pr, head.into());
     }
 
     /// The items read whatever their kind ([`Store::any_item`]), in the
@@ -3517,15 +3507,6 @@ impl Store for LocalStore {
         self.requested();
         self.pull_readable()?;
         self.pull_view(number).await
-    }
-
-    async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
-        self.requested();
-        self.pull_readable()?;
-        if let Some(head) = self.state().lagging_heads.get(&number) {
-            return Ok(head.clone());
-        }
-        self.branch_head(number).await
     }
 
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {

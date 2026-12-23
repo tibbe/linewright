@@ -72,7 +72,6 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
         Outcome::Done => State::Done { at: ended_at },
         Outcome::Cancelled => State::Cancelled { at: ended_at },
         Outcome::Working => State::Working { session: None },
-        Outcome::Waiting => State::Waiting,
     };
     let mut run = Recorded::new(
         RunId::new(id).unwrap(),
@@ -211,41 +210,6 @@ fn a_working_issue_whose_sub_issue_has_a_card_shows_its_status_detail() {
     let shown = lines(&view, &recorded, &read);
 
     assert_eq!(shown[1], "status: Working — implement · 12m", "{shown:?}");
-}
-
-#[test_log::test]
-fn a_pull_request_with_a_working_and_a_waiting_run_shows_the_working_one_first() {
-    let read = ItemSeen::Pull(pull(43, &[42]));
-    let mut waiting = recorded(7, 42, "review", "2026-10-01T11:00:00Z", Outcome::Waiting);
-    waiting.pull = Some(Number(43));
-    waiting.stages = StageVisits::new(vec![StageVisit {
-        kind: VisitKind::Wait,
-        ..waiting.stages.top()[0].clone()
-    }]);
-    let working = recorded(8, 43, "rework", "2026-10-01T11:50:30Z", Outcome::Working);
-
-    let explanation = explain(&view(), &[waiting, working], &read, at(NOW));
-
-    assert_eq!(
-        render(&explanation, false).lines().collect::<Vec<_>>()[3..],
-        [
-            "closes: #42",
-            "run in flight: 8: working — #43 rework, started 2026-10-01 11:50:30 UTC, ran 10m",
-            "run in flight: 7: waiting — #42 review, started 2026-10-01 11:00:00 UTC, ran 1h 30s",
-        ]
-    );
-    let json = serde_json::to_value(&explanation).unwrap();
-    let ids: Vec<&serde_json::Value> = json["runs_in_flight"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|run| &run["id"])
-        .collect();
-    assert_eq!(ids, [8, 7]);
-    assert_eq!(
-        serde_json::from_value::<Explanation>(json).unwrap(),
-        explanation
-    );
 }
 
 #[test_log::test]
@@ -396,7 +360,7 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_a_line() {
 #[rstest]
 #[case::a_run_that_holds_it(
     Why::Held(Holder::Run(RunId::new(9).unwrap())),
-    "run 9, until it ends or comes to a wait"
+    "run 9, until it ends"
 )]
 #[case::one_open_issue(Why::Blocked(vec![Number(5)]), "#5, until it is closed")]
 #[case::two_open_issues(

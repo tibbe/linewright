@@ -94,7 +94,7 @@ pub struct Linewright {
     /// that does not build one.
     #[serde(default)]
     pub environment: Option<EnvironmentShown>,
-    /// The runs in flight that are not at a wait.
+    /// The runs in flight.
     #[serde(alias = "runs_in_flight")]
     pub working_runs: usize,
     pub max_runs: usize,
@@ -241,7 +241,7 @@ pub struct StatusSources<'a> {
     pub trials: TrialsInFlight,
     /// The deadline of the drain under way, if any.
     pub drain_deadline: Option<Timestamp>,
-    /// The runs in flight that are not at a wait.
+    /// The runs in flight.
     pub working_runs: usize,
     /// Set only with `max-daily-cost`.
     pub day_cost: Option<DayCostShown>,
@@ -300,7 +300,7 @@ pub fn linewright(sources: StatusSources<'_>) -> Linewright {
     }
 }
 
-/// The runs of `runs` in flight that are not at a wait.
+/// The runs of `runs` in flight.
 pub fn working_runs(runs: &[Recorded]) -> usize {
     runs.iter()
         .filter(|run| run.outcome() == runs::Outcome::Working)

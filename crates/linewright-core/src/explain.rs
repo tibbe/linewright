@@ -43,8 +43,7 @@ pub struct Explanation {
     /// The run that filed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filed_by: Option<RunId>,
-    /// Its runs in flight: the one that works on it first, then the one
-    /// that waits on it.
+    /// Its runs in flight, newest first.
     /// An older `serve`'s answer gives its one run in flight as
     /// `run_in_flight`, which reads as a list of it.
     #[serde(default, alias = "run_in_flight", deserialize_with = "one_or_more")]

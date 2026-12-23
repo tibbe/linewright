@@ -208,9 +208,6 @@ fn ran_default() -> serde_json::Value {
 /// The worker of a session whose record leaves it out.
 const WORKER: &str = "worker";
 
-/// The commit of a wait whose record leaves it out.
-const WAIT_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
 /// Keeps `record`, a run's record in the form a run's record file has, in
 /// the database of `work_dir` as Linewright keeps it, in place of any
 /// record of the same run. Where the record leaves a part out, it is kept as
@@ -219,11 +216,11 @@ const WAIT_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// run started from by their paths, are none; its item was open at its
 /// start; and `stage` stands for one stage, from the run's start to its
 /// end, with the outcome `done` where the run ended done, and none where
-/// the run's end ended it. A run's stage is in its first round and no wait
-/// where its record leaves them out, and a wait is about [`WAIT_COMMIT`]. A
-/// stage's `cost` is kept as the record gives it, and none where it leaves
-/// it out. A stage's `session` is the number, from 1 among the run's sessions, of the
-/// session it works in; the one stage of a working run that a `stage`
+/// the run's end ended it. A run's stage is in its first round where its
+/// record leaves it out. A stage's `cost` is kept as the record gives it,
+/// and none where it leaves it out. A stage's `session` is the number, from
+/// 1 among the run's sessions, of the session it works in; the one stage of
+/// a working run that a `stage`
 /// stands for works in its last session. A session given by its directory
 /// alone is of [`WORKER`], and ran with [`ran_default`]. The run keeps the
 /// operator's `session-env` and `session-pass-env` as a run that started
@@ -309,17 +306,15 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let mut visits = vec![];
     flatten_visits(&stages, None, &mut visits);
     for (visit, (stage, parent)) in visits.into_iter().enumerate() {
-        let wait = stage["wait"].as_bool().unwrap_or(false);
-        let visit_kind = match (stage["stages"].is_array(), wait) {
-            (true, _) => "group",
-            (false, true) => "wait",
-            (false, false) => "agent",
+        let visit_kind = if stage["stages"].is_array() {
+            "group"
+        } else {
+            "agent"
         };
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at,
-                    cost)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run, visit, parent, stage, round, kind, outcome, started_at, ended_at, cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(i64::try_from(visit + 1).unwrap())
@@ -327,7 +322,6 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         .bind(stage["stage"].as_str().unwrap_or_else(|| unusable("stage")))
         .bind(stage["round"].as_i64().unwrap_or(1))
         .bind(visit_kind)
-        .bind(wait.then(|| stage["wait_commit"].as_str().unwrap_or(WAIT_COMMIT)))
         .bind(stage["outcome"].as_str())
         .bind(stage["started_at"].as_str().unwrap_or(started_at))
         .bind(stage["ended_at"].as_str())

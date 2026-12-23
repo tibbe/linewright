@@ -201,11 +201,9 @@ mod tests {
                 TrialState::Scoring { run: ended("done") },
             ),
             (
-                "its run ended done or came to a wait",
+                "its run ended done",
                 BenchmarkRunState::Open,
-                TrialState::Ran {
-                    run: ended("waiting"),
-                },
+                TrialState::Ran { run: ended("done") },
             ),
             (
                 "its build or its run is running",
@@ -242,10 +240,7 @@ mod tests {
                 ("its score fails, with no leak", ("fail", Status::Failed)),
                 ("its score has a leak", ("leak", Status::Failed)),
                 ("its scorer is running", ("scoring", Status::InFlight)),
-                (
-                    "its run ended done or came to a wait",
-                    ("waiting", Status::Paused)
-                ),
+                ("its run ended done", ("waiting", Status::Paused)),
                 (
                     "its build or its run is running",
                     ("running", Status::InFlight)

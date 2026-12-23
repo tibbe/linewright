@@ -1,5 +1,5 @@
-//! What GitHub shows of a pull request's head that a wait for `checks`
-//! reads, besides the checks on it, to tell whether they have settled.
+//! What GitHub shows of a pull request's head besides the checks on it, to
+//! tell whether they have settled.
 
 use std::collections::BTreeSet;
 use std::future::Future;

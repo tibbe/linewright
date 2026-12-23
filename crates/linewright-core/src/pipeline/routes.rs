@@ -1,7 +1,7 @@
 //! Where each outcome of each stage leads, resolved from the draft of a
 //! pipeline: the groups that it ends, the round of a loop that it starts
-//! again and the groups that it enters on its way to an agent stage or a
-//! wait. A run and the check of an entry's paths follow the same routes.
+//! again and the groups that it enters on its way to an agent stage. A run
+//! and the check of an entry's paths follow the same routes.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,7 @@ use super::walk::{KindDraft, StageDraft};
 use super::{Arrival, Outcome, StageName, Then, Transition};
 
 /// The routes of a checked pipeline: one for each outcome of each agent
-/// stage and wait, and one into each stage from outside its groups.
+/// stage, and one into each stage from outside its groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Resolved {
     around: BTreeMap<StageName, Vec<StageName>>,
@@ -117,9 +117,9 @@ impl<'a> Routes<'a> {
         descend(placed.stage, enters, None)
     }
 
-    /// Where the outcome `outcome` of the agent stage or wait `name` leads:
-    /// `None` where it is no such stage, the stage has no such outcome, or
-    /// a group that it ends has none.
+    /// Where the outcome `outcome` of the agent stage `name` leads: `None`
+    /// where it is no such stage, the stage has no such outcome, or a group
+    /// that it ends has none.
     pub(super) fn follow(
         &self,
         name: &str,
@@ -184,9 +184,7 @@ impl<'a> Routes<'a> {
                         start: Some(start),
                         ..
                     } if start == to.as_str() => group.name.clone(),
-                    KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Group { .. } => {
-                        None
-                    }
+                    KindDraft::Agent { .. } | KindDraft::Group { .. } => None,
                 };
                 (group.kind.stages().unwrap_or_default(), again)
             }
@@ -214,7 +212,7 @@ fn descend(
 ) -> Result<Arrival, Stuck<'_>> {
     let name = stage.name.clone().ok_or(Stuck::Lost)?;
     match &stage.kind {
-        KindDraft::Agent { .. } | KindDraft::Wait { .. } => Ok(Arrival {
+        KindDraft::Agent { .. } => Ok(Arrival {
             new_round_of,
             enters,
             stage: name,

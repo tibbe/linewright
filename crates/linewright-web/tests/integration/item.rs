@@ -520,7 +520,7 @@ async fn waiting_for_is_a_table_of_a_row_for_each_thing_in_the_order_of_the_wait
     assert_eq!(
         waits_shown(&html),
         [
-            row("Run 7", "the run ends or comes to a wait"),
+            row("Run 7", "the run ends"),
             row("Fix the build #2", "the issue is closed"),
             row("#3", "the issue is closed"),
             row("The drain", "`serve` restarts"),

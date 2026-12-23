@@ -28,12 +28,14 @@ const REMOVING: &str = ".removing";
 const PLAN: &str = "removal.json";
 
 /// What a migration removed: how many records of each kind, the runs that
-/// are named as they go, and the paths of the work directory that belong to
-/// the removed records.
+/// are named as they go, the runs that it ended, and the paths of the work
+/// directory that belong to the removed records.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Removal {
     counts: BTreeMap<RecordKind, u64>,
     runs: Vec<RemovedRun>,
+    #[serde(default)]
+    ended: Vec<EndedRun>,
     paths: Vec<WorkDirPath>,
 }
 
@@ -50,6 +52,11 @@ impl Removal {
         self.runs.push(run);
     }
 
+    /// Names `run` as ended.
+    pub fn ended(&mut self, run: EndedRun) {
+        self.ended.push(run);
+    }
+
     /// Removes `path`, and what is under it, once the migration is
     /// committed.
     pub fn path(&mut self, path: WorkDirPath) {
@@ -57,7 +64,10 @@ impl Removal {
     }
 
     fn is_empty(&self) -> bool {
-        self.counts.is_empty() && self.runs.is_empty() && self.paths.is_empty()
+        self.counts.is_empty()
+            && self.runs.is_empty()
+            && self.ended.is_empty()
+            && self.paths.is_empty()
     }
 
     fn log(&self) {
@@ -74,6 +84,19 @@ impl Removal {
                 item = item.0,
                 "the upgrade removed run {run} of {item}, which {ended}"
             );
+        }
+        for EndedRun { run, item, end } in &self.ended {
+            match item {
+                Some(item) => tracing::warn!(
+                    run,
+                    item = item.0,
+                    "the upgrade {end} run {run} of {item}, as its pipeline has a wait"
+                ),
+                None => tracing::warn!(
+                    run,
+                    "the upgrade {end} run {run}, as its pipeline has a wait"
+                ),
+            }
         }
     }
 }
@@ -132,6 +155,33 @@ impl fmt::Display for RemovedEnd {
         f.write_str(match self {
             RemovedEnd::Waited => "waited",
             RemovedEnd::Failed => "had failed",
+        })
+    }
+}
+
+/// A run that a migration ended, as this release cannot go on with it,
+/// with its item, if it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EndedRun {
+    pub run: u64,
+    pub item: Option<Number>,
+    pub end: RunEnd,
+}
+
+/// How a migration ended an [`EndedRun`]: one in flight is cancelled, and
+/// one that had failed is discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum RunEnd {
+    Cancelled,
+    Discarded,
+}
+
+impl fmt::Display for RunEnd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RunEnd::Cancelled => "cancelled",
+            RunEnd::Discarded => "discarded",
         })
     }
 }

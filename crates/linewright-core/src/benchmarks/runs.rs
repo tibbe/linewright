@@ -375,12 +375,9 @@ pub struct TrialFigures {
 }
 
 impl TrialFigures {
-    /// Whether the scorer scores its run: done, or come to a wait.
+    /// Whether the scorer scores its run: done.
     fn scoreable(&self) -> bool {
-        matches!(
-            self.outcome,
-            OutcomeName::Ended(Ending::Done | Ending::Waiting)
-        )
+        self.outcome == OutcomeName::Ended(Ending::Done)
     }
 }
 
@@ -2036,7 +2033,7 @@ mod tests {
         let mut seen = vec![];
         for change in [
             TrialChange::RunStarts,
-            TrialChange::RunEnds(figures(Ending::Waiting)),
+            TrialChange::RunEnds(figures(Ending::Done)),
             TrialChange::ScorerStarts,
             TrialChange::Scored(score.clone()),
         ] {
@@ -2059,29 +2056,16 @@ mod tests {
         .await;
 
         let open = BenchmarkRunState::Open;
-        let waiting = figures(Ending::Waiting);
+        let done = figures(Ending::Done);
         assert_eq!(
             seen,
             [
                 (open, TrialState::Running),
+                (open, TrialState::Ran { run: done.clone() }),
+                (open, TrialState::Scoring { run: done.clone() }),
                 (
                     open,
-                    TrialState::Ran {
-                        run: waiting.clone()
-                    }
-                ),
-                (
-                    open,
-                    TrialState::Scoring {
-                        run: waiting.clone()
-                    }
-                ),
-                (
-                    open,
-                    TrialState::Ended(TrialEnd::Scored {
-                        run: waiting,
-                        score,
-                    })
+                    TrialState::Ended(TrialEnd::Scored { run: done, score })
                 ),
             ]
         );

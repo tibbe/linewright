@@ -162,7 +162,7 @@ impl schemars::JsonSchema for RunId {
     }
 }
 
-/// How a run ended, or that it is in flight: working, or at a wait.
+/// How a run ended, or that it is in flight, working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
@@ -170,16 +170,14 @@ pub enum Outcome {
     Failed,
     Cancelled,
     Working,
-    Waiting,
 }
 
 impl Outcome {
-    pub const ALL: [Outcome; 5] = [
+    pub const ALL: [Outcome; 4] = [
         Outcome::Done,
         Outcome::Failed,
         Outcome::Cancelled,
         Outcome::Working,
-        Outcome::Waiting,
     ];
 
     /// Its name, as in JSON.
@@ -189,7 +187,6 @@ impl Outcome {
             Outcome::Failed => "failed",
             Outcome::Cancelled => "cancelled",
             Outcome::Working => "working",
-            Outcome::Waiting => "waiting",
         }
     }
 
@@ -200,13 +197,12 @@ impl Outcome {
             Outcome::Failed => Status::Failed,
             Outcome::Cancelled => Status::Cancelled,
             Outcome::Working => Status::InFlight,
-            Outcome::Waiting => Status::Paused,
         }
     }
 
     /// Whether the run has not ended.
     pub fn in_flight(self) -> bool {
-        matches!(self, Outcome::Working | Outcome::Waiting)
+        self == Outcome::Working
     }
 
     fn parse(name: &str) -> Result<Outcome> {
@@ -223,7 +219,7 @@ impl fmt::Display for Outcome {
     }
 }
 
-/// Where a run stands: in flight, working or at a wait, or how it ended.
+/// Where a run stands: in flight, working, or how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Working {
@@ -232,7 +228,6 @@ pub enum State {
         /// say.
         session: Option<usize>,
     },
-    Waiting,
     Done {
         at: Timestamp,
     },
@@ -295,7 +290,6 @@ impl State {
             (Outcome::Working, None, None, AfterFailing::Kept) => {
                 State::Working { session: working }
             }
-            (Outcome::Waiting, None, None, AfterFailing::Kept) => State::Waiting,
             (Outcome::Done, Some(at), None, AfterFailing::Kept) => State::Done { at },
             (Outcome::Cancelled, Some(at), None, AfterFailing::Kept) => State::Cancelled { at },
             (Outcome::Failed, Some(at), Some(reason), then) => State::Failed { at, reason, then },
@@ -311,7 +305,6 @@ impl State {
     pub fn outcome(&self) -> Outcome {
         match self {
             State::Working { .. } => Outcome::Working,
-            State::Waiting => Outcome::Waiting,
             State::Done { .. } => Outcome::Done,
             State::Cancelled { .. } => Outcome::Cancelled,
             State::Failed { .. } => Outcome::Failed,
@@ -327,7 +320,7 @@ impl State {
     /// When the run ended; `None` in flight.
     pub fn ended_at(&self) -> Option<Timestamp> {
         match self {
-            State::Working { .. } | State::Waiting => None,
+            State::Working { .. } => None,
             State::Done { at } | State::Cancelled { at } | State::Failed { at, .. } => Some(*at),
         }
     }
@@ -336,10 +329,7 @@ impl State {
     pub fn reason(&self) -> Option<&str> {
         match self {
             State::Failed { reason, .. } => Some(reason),
-            State::Working { .. }
-            | State::Waiting
-            | State::Done { .. }
-            | State::Cancelled { .. } => None,
+            State::Working { .. } | State::Done { .. } | State::Cancelled { .. } => None,
         }
     }
 
@@ -485,24 +475,13 @@ pub struct Begin {
     pub at: Timestamp,
 }
 
-/// Where a run in flight is: the stage, the groups around it, and whether
-/// it waits there or works.
+/// Where a run in flight is: the stage, and the groups around it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub stage: String,
     /// The groups around the stage, outermost first, each with the round
     /// that the run is in there.
     pub frames: engine::Frames,
-    pub standing: Standing,
-}
-
-/// Whether a run works at a stage, or waits there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Standing {
-    Working,
-    /// At a wait about this commit, the head of the run's pull request when
-    /// it came there.
-    Waiting(CommitId),
 }
 
 /// A run that came to a stage: the visit of the stage, and those of the
@@ -511,15 +490,6 @@ pub enum Standing {
 pub struct Arrived {
     pub visit: Visit,
     pub entered: Vec<Visit>,
-}
-
-/// A run that came to a wait: the visits of the wait and of the groups that
-/// it entered on the way, and the runs that waited on its pull request,
-/// which its coming cancelled.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CameToWait {
-    pub arrived: Arrived,
-    pub cancelled: Vec<RunId>,
 }
 
 /// One time that a run came to a stage, by its place among them, from 1.
@@ -565,8 +535,8 @@ impl Output {
     }
 }
 
-/// A stage that a run came to, as the record keeps it: an agent stage, a
-/// wait, or a group with the visits of its own stages.
+/// A stage that a run came to, as the record keeps it: an agent stage, or a
+/// group with the visits of its own stages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StageVisit {
     pub stage: String,
@@ -594,7 +564,6 @@ pub enum VisitKind {
         #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
         cost: Option<Figures>,
     },
-    Wait,
     Group {
         /// The visits to its own stages, in order.
         stages: StageVisits,
@@ -607,25 +576,16 @@ impl StageVisit {
         matches!(self.kind, VisitKind::Group { .. })
     }
 
-    /// Whether it is a visit to a wait.
-    pub fn is_wait(&self) -> bool {
-        matches!(self.kind, VisitKind::Wait)
-    }
-
     /// What its turns cost, or for a group, the turns of every agent stage
-    /// under it; `None` where that is not known, and for a wait, which has
-    /// none.
+    /// under it; `None` where that is not known.
     pub fn cost(&self) -> Option<Figures> {
         match &self.kind {
             VisitKind::Agent { cost, .. } => cost.clone(),
-            VisitKind::Wait => None,
-            VisitKind::Group { stages } => stages
-                .0
-                .iter()
-                .filter(|visit| !visit.is_wait())
-                .try_fold(Figures::default(), |all, visit| {
+            VisitKind::Group { stages } => {
+                stages.0.iter().try_fold(Figures::default(), |all, visit| {
                     Some(all.plus(&visit.cost()?))
-                }),
+                })
+            }
         }
     }
 
@@ -634,7 +594,6 @@ impl StageVisit {
     pub fn outputs(&self) -> Vec<Output> {
         match &self.kind {
             VisitKind::Agent { outputs, .. } => outputs.clone(),
-            VisitKind::Wait => vec![],
             VisitKind::Group { stages } => stages.0.iter().flat_map(StageVisit::outputs).collect(),
         }
     }
@@ -666,7 +625,7 @@ impl StageVisits {
         rows.into_iter()
     }
 
-    /// The visits to agent stages and waits, in order, without the groups'.
+    /// The visits to agent stages, in order, without the groups'.
     pub fn leaves(&self) -> impl Iterator<Item = &StageVisit> {
         self.rows()
             .map(|(_, visit)| visit)
@@ -682,13 +641,13 @@ impl StageVisits {
             chain.push(last);
             match &last.kind {
                 VisitKind::Group { stages } => visits = &stages.0,
-                VisitKind::Agent { .. } | VisitKind::Wait => break,
+                VisitKind::Agent { .. } => break,
             }
         }
         chain
     }
 
-    /// The last visit to an agent stage or a wait, with its [`Visit`].
+    /// The last visit to an agent stage, with its [`Visit`].
     pub fn last_leaf(&self) -> Option<(Visit, &StageVisit)> {
         self.numbered()
             .filter(|(_, visit)| !visit.is_group())
@@ -849,9 +808,8 @@ pub struct InFlight {
     pub files: FilesId,
     /// The operator's `session-env` and `session-pass-env` as it started.
     pub operator_env: OperatorEnv,
-    /// Its stage, the time it came to it, and the stage's visit; `None`
-    /// before its first.
-    pub at: Option<(Visit, Position, Timestamp)>,
+    /// Its stage and the stage's visit; `None` before its first.
+    pub at: Option<(Visit, Position)>,
     /// The outcome of its stage, once the stage has ended: its outputs are
     /// made.
     pub stage_outcome: Option<String>,
@@ -870,8 +828,6 @@ pub struct InFlight {
 struct Beside {
     files: FilesId,
     result: Option<serde_json::Value>,
-    /// The commit of its last stage, where that is a wait.
-    wait_commit: Option<CommitId>,
     clone: Option<String>,
     taken: Option<CommitId>,
     operator_env: OperatorEnv,
@@ -894,15 +850,7 @@ impl InFlight {
                 Position {
                     stage: last.stage.clone(),
                     frames: frames_of(&chain)?,
-                    standing: if last.is_wait() {
-                        Standing::Waiting(beside.wait_commit.with_context(|| {
-                            format!("the wait of the run {} has no commit", run.id)
-                        })?)
-                    } else {
-                        Standing::Working
-                    },
                 },
-                last.started_at,
             )),
             _ => None,
         };
@@ -982,8 +930,6 @@ pub enum Ending {
     Done,
     Cancelled,
     Failed,
-    /// Its run came to a wait.
-    Waiting,
 }
 
 /// The outcome of a trial's run, as benchmark runs keep it, by its name in
@@ -1014,7 +960,6 @@ impl OutcomeName {
                 Ending::Done => "done",
                 Ending::Cancelled => "cancelled",
                 Ending::Failed => "failed",
-                Ending::Waiting => "waiting",
             },
             OutcomeName::Unended(Unended::Interrupted) => "interrupted",
         }
@@ -1027,7 +972,6 @@ impl OutcomeName {
                 Ending::Done => Status::Done,
                 Ending::Failed => Status::Failed,
                 Ending::Cancelled => Status::Cancelled,
-                Ending::Waiting => Outcome::Waiting.status(),
             },
             OutcomeName::Unended(Unended::Interrupted) => Status::Cancelled,
         }
@@ -1243,8 +1187,7 @@ impl Runs {
     /// Records that run `run` came to the agent stage at `to`, at `at`,
     /// working there, having moved there by `moved`: it ends the groups
     /// that `moved` ends, with the outcome of the stage that ended them, and
-    /// enters those it enters, all at once. A run comes to a wait by
-    /// [`Runs::come_to_wait`].
+    /// enters those it enters, all at once.
     ///
     /// # Errors
     ///
@@ -1280,26 +1223,6 @@ impl Runs {
     /// `None` where that is not known.
     pub async fn stage_cost(&self, run: RunId, visit: Visit, cost: Option<&Figures>) -> Result<()> {
         rows::stage_cost(self.db.pool(), run, visit, cost).await
-    }
-
-    /// Records that run `run` came to the wait at `to`, about `commit`, at
-    /// `at`, having moved there by `moved` as [`Runs::arrive`] says, and, in
-    /// the same transaction, that every other run waiting on its pull
-    /// request was cancelled at `at`.
-    ///
-    /// # Errors
-    ///
-    /// Where `run` is not in flight, its open groups do not fit `moved` and
-    /// `to`, or the record cannot be written.
-    pub async fn come_to_wait(
-        &self,
-        run: RunId,
-        moved: &Moved,
-        to: &engine::Position,
-        commit: &CommitId,
-        at: Timestamp,
-    ) -> Result<CameToWait> {
-        rows::come_to_wait(self.db.pool(), run, moved, to, commit, at).await
     }
 
     /// Records that run `run` holds the pull request `pull`.
@@ -1624,16 +1547,9 @@ impl Runs {
         rows::resuming(self.db.pool()).await
     }
 
-    /// Records that the resuming run `run` goes on at `at`, working, or
-    /// waiting where it failed at a wait. A run that goes on at a wait comes
-    /// to it as [`Runs::come_to_wait`] says, and the runs that this cancels
-    /// are given.
-    pub async fn resume(
-        &self,
-        run: RunId,
-        at: Timestamp,
-    ) -> Result<Result<Vec<RunId>, NotResuming>> {
-        rows::resume(self.db.pool(), run, at).await
+    /// Records that the resuming run `run` goes on, working.
+    pub async fn resume(&self, run: RunId) -> Result<Result<(), NotResuming>> {
+        rows::resume(self.db.pool(), run).await
     }
 
     /// Records that the failed run `run`, kept or resuming, was discarded.
@@ -1647,7 +1563,7 @@ impl Runs {
         rows::as_it_goes_on(self.db.pool(), self.work_dir(), run).await
     }
 
-    /// How many runs are in flight and not at a wait.
+    /// How many runs are in flight.
     pub async fn working(&self) -> Result<usize> {
         rows::working(self.db.pool()).await
     }
@@ -1833,7 +1749,6 @@ impl Recorded {
     pub fn live(&self) -> Live {
         match self.state {
             State::Working { session } => Live::InFlight { working: session },
-            State::Waiting => Live::InFlight { working: None },
             State::Done { .. } | State::Cancelled { .. } | State::Failed { .. } => Live::Ended,
         }
     }
@@ -1946,7 +1861,7 @@ pub struct Run {
     /// where that is inside groups, the outermost of them.
     pub stage: Option<String>,
     pub started_at: Timestamp,
-    /// From its start to its end, waits included, or so far.
+    /// From its start to its end, or so far.
     pub duration_seconds: i64,
     /// The stages it went through, in order.
     pub stages: Vec<StageListed>,
@@ -1986,7 +1901,6 @@ pub struct StageListed {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ListedKind {
     Agent,
-    Wait,
     Group {
         /// The stages under it that the run came to, in order.
         stages: Vec<StageListed>,
@@ -2007,7 +1921,6 @@ impl StageListed {
             round: visit.round,
             kind: match &visit.kind {
                 VisitKind::Agent { .. } => ListedKind::Agent,
-                VisitKind::Wait => ListedKind::Wait,
                 VisitKind::Group { stages } => ListedKind::Group {
                     stages: StageListed::all(stages.top()),
                 },
@@ -2100,16 +2013,13 @@ pub fn newest_first(runs: &mut [&Recorded]) {
     runs.sort_by_key(|run| std::cmp::Reverse((run.started_at, run.id)));
 }
 
-/// The runs in flight among `recorded` that are on `item`: those that work
-/// on it, then those that wait on it, each newest first.
+/// The runs in flight among `recorded` that are on `item`, newest first.
 pub fn in_flight_on(recorded: &[Recorded], item: Number) -> Vec<&Recorded> {
     let mut runs: Vec<&Recorded> = recorded
         .iter()
         .filter(|run| run.on(item) && run.outcome().in_flight())
         .collect();
     newest_first(&mut runs);
-    let waits = |run: &&Recorded| run.outcome() == Outcome::Waiting;
-    runs.sort_by_key(waits);
     runs
 }
 
@@ -2120,7 +2030,7 @@ pub(crate) fn render_run(run: &Run, paint: Paint) -> String {
     let outcome = match run.outcome {
         Outcome::Failed => paint.red(word),
         Outcome::Working => paint.bold(word),
-        Outcome::Done | Outcome::Cancelled | Outcome::Waiting => word.into(),
+        Outcome::Done | Outcome::Cancelled => word.into(),
     };
     format!("{}: {outcome} — {}", run.id, describe_run(run))
 }
@@ -2230,9 +2140,7 @@ mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
     use crate::testing::at;
-    use crate::testing::runs::{
-        at_top, begun, come_to, come_to_wait, in_groups, labeled, moving, ran,
-    };
+    use crate::testing::runs::{at_top, begun, come_to, in_groups, labeled, moving, ran};
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
@@ -2240,11 +2148,6 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("opening the database: {e:#}")),
         )
-    }
-
-    /// The commit that a wait in these tests is about.
-    fn wait_commit() -> CommitId {
-        CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
     }
 
     fn figures() -> Figures {
@@ -2276,14 +2179,14 @@ mod tests {
 
     #[test_log::test]
     fn a_group_with_no_agent_stage_costs_nothing() {
-        let waits = visit_of(
+        let empty = visit_of(
             "checking",
             VisitKind::Group {
-                stages: StageVisits::new(vec![visit_of("checks", VisitKind::Wait)]),
+                stages: StageVisits::default(),
             },
         );
 
-        assert_eq!(waits.cost().map(|cost| cost.all()), Some(Spend::ZERO));
+        assert_eq!(empty.cost().map(|cost| cost.all()), Some(Spend::ZERO));
     }
 
     #[test_log::test]
@@ -2754,10 +2657,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
-        come_to_wait(&runs, run, "checks", &wait_commit(), time)
-            .await
-            .unwrap();
-        assert_eq!(live().await, Live::InFlight { working: None });
         runs.done(run, time).await.unwrap();
         assert_eq!(live().await, Live::Ended);
     }
@@ -3018,7 +2917,7 @@ mod tests {
         .unwrap();
         let in_loop = engine::Frame::first(&StageName::new("fix-checks").unwrap());
         let checks = runs
-            .come_to_wait(
+            .arrive(
                 run,
                 &Moved {
                     ends: 0,
@@ -3028,12 +2927,10 @@ mod tests {
                     stage: StageName::new("checks").unwrap(),
                     frames: engine::Frames::new(vec![in_loop]),
                 },
-                &wait_commit(),
                 at("2026-10-14T12:20:00Z"),
             )
             .await
             .unwrap()
-            .arrived
             .visit;
         runs.hold_pull(run, Number(50)).await.unwrap();
         runs.keep_clone(run, Some("stage-design-AbC123"))
@@ -3106,7 +3003,7 @@ mod tests {
                 }),
                 Some(Number(50)),
                 Some("linewright/42-gadgets"),
-                State::Waiting,
+                State::Working { session: None },
             )
         );
         assert_eq!(
@@ -3130,7 +3027,10 @@ mod tests {
                         stages: StageVisits::new(vec![StageVisit {
                             stage: "checks".to_owned(),
                             round: NonZeroU32::MIN,
-                            kind: VisitKind::Wait,
+                            kind: VisitKind::Agent {
+                                outputs: vec![],
+                                cost: None,
+                            },
                             outcome: None,
                             started_at: at("2026-10-14T12:20:00Z"),
                             ended_at: None,
@@ -3212,9 +3112,7 @@ mod tests {
                         frames: engine::Frames::new(vec![engine::Frame::first(
                             &StageName::new("fix-checks").unwrap()
                         )]),
-                        standing: Standing::Waiting(wait_commit()),
                     },
-                    at("2026-10-14T12:20:00Z")
                 )),
                 stage_outcome: None,
                 stage_cost: None,
@@ -3250,28 +3148,18 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        come_to_wait(
-            &runs,
-            run,
-            "checks",
-            &wait_commit(),
-            at("2026-10-14T12:01:00Z"),
-        )
-        .await
-        .unwrap();
-        runs.fail(
-            run,
-            &"the checks did not finish within 6h: no check has appeared",
-            at("2026-10-14T18:01:00Z"),
-        )
-        .await
-        .unwrap();
+        come_to(&runs, run, "checks", at("2026-10-14T12:01:00Z"))
+            .await
+            .unwrap();
+        runs.fail(run, &"it timed out after 30m", at("2026-10-14T18:01:00Z"))
+            .await
+            .unwrap();
         let failed = runs.get(run).await.unwrap().unwrap();
         assert_eq!(
             failed.state,
             State::Failed {
                 at: at("2026-10-14T18:01:00Z"),
-                reason: "the checks did not finish within 6h: no check has appeared".to_owned(),
+                reason: "it timed out after 30m".to_owned(),
                 then: AfterFailing::Kept,
             }
         );
@@ -3286,7 +3174,7 @@ mod tests {
         );
 
         assert_eq!(
-            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
+            runs.resume(run).await.unwrap(),
             Err(NotResuming),
             "a run goes on only once a person asked to resume it"
         );
@@ -3296,16 +3184,10 @@ mod tests {
                 .unwrap(),
             Ok(at("2026-10-14T19:00:00Z"))
         );
-        assert_eq!(
-            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
-            Ok(vec![])
-        );
+        assert_eq!(runs.resume(run).await.unwrap(), Ok(()));
         let resumed = runs.get(run).await.unwrap().unwrap();
-        assert_eq!(resumed.state, State::Waiting);
-        assert_eq!(
-            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
-            Err(NotResuming)
-        );
+        assert_eq!(resumed.state, State::Working { session: None });
+        assert_eq!(runs.resume(run).await.unwrap(), Err(NotResuming));
 
         runs.fail(run, &"again", at("2026-10-15T12:00:00Z"))
             .await
@@ -3322,13 +3204,7 @@ mod tests {
                 then: AfterFailing::Discarded,
             }
         );
-        assert_eq!(
-            reopened
-                .resume(run, at("2026-10-15T13:00:00Z"))
-                .await
-                .unwrap(),
-            Err(NotResuming)
-        );
+        assert_eq!(reopened.resume(run).await.unwrap(), Err(NotResuming));
         assert_eq!(
             reopened.discard(run).await.unwrap(),
             Err(NotFailed::Discarded)
@@ -3419,52 +3295,6 @@ mod tests {
         );
     }
 
-    #[test_log::test(tokio::test)]
-    async fn a_run_that_comes_to_a_wait_on_a_pull_request_cancels_the_run_that_waited_on_it() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let earlier = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        runs.hold_pull(earlier, Number(8)).await.unwrap();
-        let elsewhere = begun(&runs, Some(9), "2026-10-14T12:00:00Z").await;
-        runs.hold_pull(elsewhere, Number(10)).await.unwrap();
-        for run in [earlier, elsewhere] {
-            let came = come_to_wait(
-                &runs,
-                run,
-                "checks",
-                &wait_commit(),
-                at("2026-10-14T12:01:00Z"),
-            )
-            .await
-            .unwrap();
-            assert_eq!(came.cancelled, [], "no other run waits on its pull request");
-        }
-        let later = begun(&runs, Some(8), "2026-10-14T12:30:00Z").await;
-        runs.hold_pull(later, Number(8)).await.unwrap();
-
-        let came = come_to_wait(
-            &runs,
-            later,
-            "ready",
-            &wait_commit(),
-            at("2026-10-14T13:00:00Z"),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(came.cancelled, [earlier]);
-        assert_eq!(came.arrived.visit, Visit::new(1).unwrap());
-        let state = async |run| runs.get(run).await.unwrap().unwrap().state;
-        assert_eq!(state(later).await, State::Waiting);
-        assert_eq!(
-            state(earlier).await,
-            State::Cancelled {
-                at: at("2026-10-14T13:00:00Z")
-            }
-        );
-        assert_eq!(state(elsewhere).await, State::Waiting);
-    }
-
     /// Has run `run` come into the loop `fix-checks` at `implement`, at
     /// `at`, and end that stage there with `done`.
     async fn done_in_a_loop(runs: &Runs, run: RunId, at: Timestamp) {
@@ -3517,90 +3347,6 @@ mod tests {
             (Some("done".to_owned()), Some(at("2026-10-14T12:02:00Z")))
         );
         assert_eq!(the_loop(&runs, cancelled).await, (None, None));
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_failed_run_resumed_at_a_wait_cancels_the_run_that_waited_on_its_pull_request() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let failed = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        runs.hold_pull(failed, Number(8)).await.unwrap();
-        come_to_wait(
-            &runs,
-            failed,
-            "checks",
-            &wait_commit(),
-            at("2026-10-14T12:01:00Z"),
-        )
-        .await
-        .unwrap();
-        runs.fail(failed, &"late", at("2026-10-14T18:01:00Z"))
-            .await
-            .unwrap();
-        let waiting = begun(&runs, Some(8), "2026-10-14T19:00:00Z").await;
-        runs.hold_pull(waiting, Number(8)).await.unwrap();
-        come_to_wait(
-            &runs,
-            waiting,
-            "ready",
-            &wait_commit(),
-            at("2026-10-14T19:01:00Z"),
-        )
-        .await
-        .unwrap();
-        let state = async |run| runs.get(run).await.unwrap().unwrap().state;
-        runs.ask_resume(failed, at("2026-10-14T20:00:00Z"))
-            .await
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(
-            runs.resume(failed, at("2026-10-14T20:00:00Z"))
-                .await
-                .unwrap(),
-            Ok(vec![waiting])
-        );
-
-        assert_eq!(state(failed).await, State::Waiting);
-        assert_eq!(
-            state(waiting).await,
-            State::Cancelled {
-                at: at("2026-10-14T20:00:00Z")
-            }
-        );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn the_record_refuses_a_second_run_waiting_on_one_pull_request() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let mut waiting = Vec::new();
-        for item in [7, 8] {
-            let run = begun(&runs, Some(item), "2026-10-14T12:00:00Z").await;
-            runs.hold_pull(run, Number(8)).await.unwrap();
-            waiting.push(run);
-        }
-        come_to_wait(
-            &runs,
-            waiting[0],
-            "checks",
-            &wait_commit(),
-            at("2026-10-14T12:01:00Z"),
-        )
-        .await
-        .unwrap();
-
-        let refused = sqlx::query("UPDATE runs SET outcome = 'waiting' WHERE id = ?")
-            .bind(waiting[1].row().unwrap())
-            .execute(runs.database().pool())
-            .await;
-
-        let refusal = refused.expect_err("a second waiting run").to_string();
-        assert!(refusal.contains("UNIQUE constraint failed"), "{refusal}");
-        assert_eq!(
-            runs.get(waiting[1]).await.unwrap().unwrap().state,
-            State::Working { session: None }
-        );
     }
 
     #[test_log::test(tokio::test)]

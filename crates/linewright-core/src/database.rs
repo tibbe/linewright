@@ -21,6 +21,7 @@ mod clean_names;
 mod group_syntax;
 mod model_harnesses;
 mod moves;
+mod no_waits;
 mod numbered_runs;
 mod operator_env_column;
 pub(crate) mod removal;
@@ -172,6 +173,8 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_SETTLED),
     Migration::Sql(ENTRY_LIMITS),
     Migration::Sql(TURN_COSTS),
+    no_waits::RECORDS,
+    no_waits::TRIAL_OUTPUTS,
 ];
 
 /// The dollar cost of each turn of a session of a run that ended with one,

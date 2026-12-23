@@ -726,7 +726,7 @@ mod tests {
             (
                 key(1, 0),
                 TrialState::Ended(TrialEnd::Scored {
-                    run: trial(Ending::Waiting, Some(0.1), 10),
+                    run: trial(Ending::Done, Some(0.1), 10),
                     score: ScoreFigures {
                         correctness: Verdict::Fail,
                         leak: true,
@@ -833,7 +833,7 @@ mod tests {
                  unscored: 1\n\
              trial 1 of columns under as-is (1/1/1): pass, run done, cost $0.30, took 1m 30s, scorer's cost $0.05\n\
              trial 1 of columns under short (2/1/1): no score. The run's outcome: failed, run failed, cost none, took 30s\n\
-             trial 1 of lanes under as-is (1/2/1): leak, run waiting, cost $0.10, took 10s, scorer's cost none\n\
+             trial 1 of lanes under as-is (1/2/1): leak, run done, cost $0.10, took 10s, scorer's cost none\n\
              trial 1 of lanes under short (2/2/1): no score. it gave up, run done, cost $0.20, took 20s\n\
              trial 1 of rows under as-is (1/3/1): cancelled\n\
              trial 1 of rows under short (2/3/1): cancelled, run cancelled, cost $0.04, took 15s\n\

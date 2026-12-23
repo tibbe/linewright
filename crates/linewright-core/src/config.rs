@@ -132,8 +132,7 @@ pub enum Command {
         json: bool,
     },
     /// Show the transcript of the run that works on issue or pull request
-    /// #N, else of the run that waits on it, else of its latest run that
-    /// started a session.
+    /// #N, else of its latest run that started a session.
     Logs {
         #[command(flatten)]
         which: Which,

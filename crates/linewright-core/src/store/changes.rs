@@ -397,7 +397,7 @@ impl Happened {
     }
 }
 
-/// A pull request, with what an event or a wait is derived from.
+/// A pull request, with what an event is derived from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorePull {
     /// Its comments and reviews: the latest hundred at most; its threads:
