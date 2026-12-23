@@ -60,7 +60,7 @@ In a benchmark trial, a configuration's settings override every layer.
 | `max-daily-cost` | none (unlimited) | Positive USD amount (such as `50` or `12.50`). Once completed session turns for runs since 00:00 UTC reach this limit, no new runs start until the next 00:00 UTC. Active and resumed runs continue, and benchmark trials and scorers do not count. |
 | `max-trials` | `1` | Maximum number of benchmark trials and scorers in flight at once |
 | `work-dir` | `linewright/` under the user's data directory | Directory for the database, clones, transcripts, environment, and benchmark tasks |
-| `model` | required for `lw serve` | Session setting: harness and model as `HARNESS/MODEL` (such as `claude/opus` or `antigravity/gemini-4-neon`). Supported harnesses are `antigravity` and `claude`. |
+| `model` | required for `lw serve` | Session setting: harness and model as `HARNESS/MODEL` (such as `claude/opus`, `antigravity/gemini-4-neon` or `codex/gpt-5.5`). Supported harnesses are `antigravity`, `claude` and `codex`. |
 | `effort` | `medium` | Session setting: `low`, `medium`, `high`, `xhigh`, or `max`. Models that lack the chosen level use their nearest supported level (breaking ties downward); models without effort levels receive none. |
 | `session-timeout` | `6h` | Session setting: maximum active working time per worker session across all its stages in a run (time between stages does not count) |
 | `session-env` | none | Session setting: mapping of literal environment variables set in every session |
@@ -85,6 +85,8 @@ Credentials come only from environment variables, never from flags or files.
 | `ANTHROPIC_API_KEY` | Anthropic API key passed to Claude Code sessions |
 | `GEMINI_API_KEY` | Gemini API key passed to Antigravity sessions (used for authentication unless `AGY_ADC_AUTH` is set) |
 | `AGY_ADC_AUTH` | When set, Antigravity sessions authenticate with Google Cloud Application Default Credentials |
+| `CODEX_API_KEY` | API key passed to Codex sessions, which sign in with it over `OPENAI_API_KEY` |
+| `OPENAI_API_KEY` | OpenAI API key passed to Codex sessions (used for authentication unless `CODEX_API_KEY` is set) |
 | `LINEWRIGHT_SESSION_GITHUB_TOKEN` | GitHub token passed to sessions instead of Linewright's own token |
 | `LINEWRIGHT_WEBHOOK_SECRET` | Secret used to verify webhook signatures; when set, `lw serve` listens for webhook deliveries |
 | `LINEWRIGHT_GOOGLE_CLIENT_SECRET` | Client secret for `google-client-id` |
@@ -106,7 +108,8 @@ and `session-pass-env`. Each session inherits them from its worker
   Code settings. Sessions using a model without effort levels receive no
   `CLAUDE_CODE_EFFORT_LEVEL`. Antigravity sessions receive `--model` and
   `--effort` flags on `agy`, omitting `--effort` for models without effort
-  levels (such as Orchestrator models). Linewright does not set a model or
+  levels (such as Orchestrator models). Codex sessions start their thread on
+  the model and each turn at the effort. Linewright does not set a model or
   effort for a session's sub-agents.
 - **`session-pass-env`.** The operator's setting lists which host variables
   sessions are allowed to receive. The repository's setting (in `config.yaml`

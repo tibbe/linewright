@@ -170,7 +170,8 @@ entry whose event and filter match starts a run.
 
 A worker is an agent configuration defined under `workers`. Each agent stage
 runs in a session of its worker using the harness specified by its `model`:
-Claude Code for `claude/`, or Google Antigravity's `agy` for `antigravity/`. A
+Claude Code for `claude/`, Google Antigravity's `agy` for `antigravity/`, or
+OpenAI Codex for `codex/`. A
 worker has one session per run, so later stages using the same worker continue
 in that session with everything the earlier stages learned.
 
@@ -183,7 +184,8 @@ new session is independent: it gets a full `session-timeout`, and its cost and
 transcript cover only its own turns. Each harness copies a session using its
 native conversation-forking feature, preserving prompts, agent messages, and
 tool calls with their results. On Antigravity, Linewright forks the
-conversation through `agy acp`.
+conversation through `agy acp`. Linewright cannot yet copy a Codex session, so
+a Codex session continues no earlier run's session and starts fresh.
 
 A session starts fresh instead—with no prior context—when the worker has no
 earlier session on the item, when the earlier session used a different harness,
@@ -201,7 +203,9 @@ lives in the repository itself (such as `AGENTS.md`, `CLAUDE.md`, and
 `.claude/`). Auto-memory is always off. On Antigravity, a session runs `agy`
 headless with all tool calls approved and never pauses for plan review; see
 [Run sessions on Google Antigravity](running.md#run-sessions-on-google-antigravity)
-for authentication details.
+for authentication details. On Codex, each turn runs `codex app-server` with
+every approval accepted, no sandbox, and its questions for a person declined;
+see [Run sessions on OpenAI Codex](running.md#run-sessions-on-openai-codex).
 
 A session receives only the environment variables it needs: basic shell
 variables, its own harness variables, and any variables allowed by
@@ -212,8 +216,9 @@ dollar cost. On Claude Code, the dollar amount comes from Claude Code's own
 estimate. When a harness reports token counts without dollar costs (as
 Antigravity does), Linewright estimates the cost from its built-in pricing
 catalog using standard API rates. Models absent from the catalog record no
-dollar cost. These estimates may differ from your actual billing, such as under
-a subscription plan.
+dollar cost. Linewright does not yet record a Codex session's tokens or cost.
+These estimates may differ from your actual billing, such as under a
+subscription plan.
 
 ## The environment
 

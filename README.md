@@ -5,8 +5,10 @@ coding agents turn it into working software.
 
 A single pipeline file in your repository defines the steps your work goes
 through. A GitHub event, such as labeling an issue or merging a spec change,
-starts a pipeline run. [Claude Code](https://code.claude.com) or
-[Google Antigravity](https://antigravity.google) agents carry out each stage.
+starts a pipeline run. [Claude Code](https://code.claude.com),
+[Google Antigravity](https://antigravity.google) or
+[OpenAI Codex](https://developers.openai.com/codex) agents carry out each
+stage.
 The starter pipeline turns a merged spec change or an issue into a pull
 request, then responds to finished checks, reviews, comments, and conflicts
 until the pull request merges.
@@ -29,14 +31,15 @@ until the pull request merges.
 ## Requirements
 
 - `git` 2.45 or later, `bash`, and a supported agent harness on `PATH`:
-  [Claude Code](https://code.claude.com) (`claude`) or
-  [Google Antigravity](https://antigravity.google) (`agy`)
+  [Claude Code](https://code.claude.com) (`claude`),
+  [Google Antigravity](https://antigravity.google) (`agy`) or
+  [OpenAI Codex](https://developers.openai.com/codex) (`codex`)
 - your project's toolchain, so agents can build and test the repository
 - a GitHub account for Linewright with write access to the repository, and a
   token for that account
 - credentials for your chosen harness (such as `ANTHROPIC_API_KEY` or an
-  existing Claude Code login, or `GEMINI_API_KEY`, Google Cloud ADC, or an
-  Antigravity login)
+  existing Claude Code login, `GEMINI_API_KEY`, Google Cloud ADC, or an
+  Antigravity login, or `CODEX_API_KEY`, `OPENAI_API_KEY`, or a Codex login)
 
 ## Quick start
 
