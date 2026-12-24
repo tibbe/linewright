@@ -71,9 +71,11 @@ tar -xzf /tmp/sccache.tar.gz -C /usr/local/libexec --strip-components=1 "$name/s
 rm /tmp/sccache.tar.gz
 EOF
 COPY --chmod=755 deploy/sccache /usr/local/bin/sccache
+COPY --chmod=755 deploy/entrypoint /usr/local/bin/entrypoint
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:/opt/check-tools/bin:$PATH \
-    RUSTC_WRAPPER=sccache SCCACHE_DIR=/var/cache/sccache
+    RUSTC_WRAPPER=sccache SCCACHE_DIR=/var/cache/sccache \
+    SCCACHE_IDLE_TIMEOUT=0 SCCACHE_CACHE_SIZE=50G
 ENV LINEWRIGHT_SESSION_PASS_ENV=RUSTUP_HOME,CARGO_HOME,CARGO_BUILD_JOBS,RUSTC_WRAPPER,SCCACHE_DIR,PLAYWRIGHT_BROWSERS_PATH,NODE_PATH
 RUN install -d -o linewright -g "$(id -g linewright)" \
     "$RUSTUP_HOME" "$CARGO_HOME" "$CARGO_HOME/registry" "$SCCACHE_DIR" /data
@@ -92,3 +94,5 @@ COPY --link --from=claude /claude /usr/local/bin/claude
 ARG CLAUDE_CODE_VERSION
 RUN claude --version | grep -qF "${CLAUDE_CODE_VERSION} "
 COPY --link --from=base /usr/local/bin/lw /usr/local/bin/lw
+ENTRYPOINT ["tini", "--", "/usr/local/bin/entrypoint"]
+CMD ["serve"]
