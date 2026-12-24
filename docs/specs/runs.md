@@ -205,8 +205,9 @@ agent, such as installing dependencies needed on the clone's branch.
   `maintenance` is empty, nothing runs.
 - **Timing.** The command runs once immediately after Linewright creates the
   clone, on the clone's checked-out branch.
-- **Background processes.** Any processes the maintenance command leaves running
-  terminate once the run finishes with the clone.
+- **Background processes.** Linewright terminates the processes the maintenance
+  command leaves running once the run finishes with the clone
+  ([Isolation](sessions.md#isolation)).
 - **Output.** Linewright records the command's output with the transcript of the
   stage session for which the clone was created ([Transcripts](#transcripts)).
 

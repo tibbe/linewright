@@ -105,7 +105,9 @@ pass-through variables listed below, and the variables set by Linewright.
     created by Linewright
     ([GitHub isolation](benchmarks.md#github-isolation));
   - harness settings required by the rules under
-    [Session capabilities](#session-capabilities), such as the shell.
+    [Session capabilities](#session-capabilities), such as the shell;
+  - `LINEWRIGHT_*` variables identifying the processes of each turn,
+    environment build and maintenance command ([Isolation](#isolation)).
 
 | Variables | Purpose |
 | --- | --- |
@@ -126,10 +128,10 @@ pass-through variables listed below, and the variables set by Linewright.
 - **Precedence.** A variable set by Linewright replaces any passed variable of
   the same name from the table above or `session-pass-env`, and a value from
   `session-env` replaces a passed value.
-- **Reserved variables.** Setting any variable in `session-env` that Linewright
-  may set is invalid ([Configuration](operation.md#configuration)), except for
-  `GH_CONFIG_DIR`: in trial and scorer sessions, Linewright's value replaces
-  the value from `session-env`.
+- **Reserved variables.** Any `LINEWRIGHT_*` variable, or any other variable
+  that Linewright may set except `GH_CONFIG_DIR`, is invalid in `session-env`
+  ([Configuration](operation.md#configuration)). In trial and scorer sessions,
+  Linewright's `GH_CONFIG_DIR` replaces any value from `session-env`.
 - **Literal values.** `session-env` values are literal strings: `$` performs no
   variable expansion, and an empty string sets the variable to empty.
 - **Invalid names and values.** Any `session-env` name or value that an
@@ -145,10 +147,11 @@ pass-through variables listed below, and the variables set by Linewright.
   | Proxy variables | The password in the URL, both as written and percent-decoded |
   | Variables from which the harness reads request headers | Each header's value, both in full and—when opening with a scheme, as in `Authorization: Bearer …`—without the scheme |
 
-- **Excluded Linewright credentials.** `session-pass-env` never passes
-  Linewright's GitHub tokens, the webhook secret or identity-provider client
-  secrets. Prefix patterns skip those variables, and specifying any of them
-  explicitly is invalid ([Configuration](operation.md#configuration)).
+- **Excluded Linewright variables.** `session-pass-env` never passes `GH_TOKEN`,
+  `GITHUB_TOKEN` or any `LINEWRIGHT_*` variable. Prefix patterns skip those
+  variables. Specifying `GH_TOKEN`, `GITHUB_TOKEN`, or any name or pattern
+  starting with `LINEWRIGHT_` in `session-pass-env` is invalid
+  ([Configuration](operation.md#configuration)).
 - **Startup log.** At startup, Linewright logs the names (never the values) of
   variables in Linewright's environment that sessions do not receive, along
   with the variable names set by `session-env` for the whole pipeline.
@@ -170,9 +173,9 @@ run, much as a container starts from an image.
   unused on disk until a setup command is set again.
 - **Environment builds.** Running the setup command is a build of the
   environment, not a run. A build succeeds when the setup command exits with
-  status 0 within `setup.timeout`; otherwise it fails. Any processes left
-  running by a build end when the build ends, and Linewright keeps only the
-  build's files.
+  status 0 within `setup.timeout`; otherwise it fails. Linewright terminates
+  the processes left running by a build when the build ends
+  ([Isolation](#isolation)) and keeps only the build's files.
 - **Run clones.** A run's clone is a copy of the environment with the run's
   branch checked out, sharing disk space with the environment where the
   filesystem allows.
@@ -266,9 +269,14 @@ observe of each other rather than sandboxing the host, because sessions share
 the host and its OS user account. Anything a session accesses outside its clone
 is not isolated.
 
-Whenever a turn ends, regardless of how it ends, Linewright terminates every
-process started during that turn, including processes that left the turn's
-process group or process session.
+- **Turn processes.** Whenever a turn ends, regardless of how it ends,
+  Linewright terminates the processes started during that turn.
+- **Detached and orphaned processes.** Linewright terminates the processes of a
+  turn, an environment build ([Environment](#environment)) or a maintenance
+  command ([Maintenance](runs.md#maintenance)) even after they leave their
+  process group or process session. On macOS, Linewright cannot terminate an
+  orphaned process if the process's environment lacks those `LINEWRIGHT_*`
+  variables or macOS hides that environment.
 
 ## Out of scope
 
