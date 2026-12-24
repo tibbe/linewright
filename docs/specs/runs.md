@@ -248,8 +248,10 @@ the turn ends. The prompt itself tells the agent what work to do.
 - **Built-in prompts.** The files under `prompts/` contain the messages
   Linewright sends to a session in its own words; they belong to Linewright and
   are not copied into repositories. Linewright sends the files below to run
-  sessions (and the files in [Scoring](benchmarks.md#scoring) to scorers),
-  filling in each placeholder as listed.
+  sessions (along with any harness prompt under
+  [Harnesses](sessions.md#harnesses), and the files in
+  [Scoring](benchmarks.md#scoring) to scorers), filling in each placeholder as
+  listed.
 
   | File | Sent when | Placeholders |
   | --- | --- | --- |

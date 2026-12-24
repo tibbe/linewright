@@ -44,6 +44,11 @@ Each harness runs its unmodified program in headless mode.
   model, breaking ties toward the lower level. When a model has no effort
   setting (such as Antigravity's orchestrator models), the harness omits
   `effort`.
+- **Harness prompts.** When `prompts/HARNESS.md` exists for a session's harness
+  (such as [`prompts/claude.md`](prompts/claude.md)), Linewright supplies it
+  through the first mechanism the harness supports without replacing its
+  built-in prompt: appending to the system prompt, setting the developer prompt,
+  or prepending to the session's first prompt.
 - **Antigravity authentication.** An Antigravity session authenticates using the
   first available mechanism: Google Cloud Application Default Credentials when
   `AGY_ADC_AUTH` is set, `GEMINI_API_KEY` (selecting the Gemini API provider)
@@ -72,6 +77,9 @@ restricts everything else that costs the work nothing.
 - **Shell.** Agent commands run in `bash` when the harness lets Linewright set
   the shell, regardless of the operator's shell. Otherwise, the harness chooses
   the shell.
+- **Command timeouts.** When a harness limits a foreground command's default or
+  maximum timeout below `session-timeout` and lets Linewright set that limit,
+  Linewright raises the limit to `session-timeout`.
 - **Installed harness.** Every session runs the harness installed by the
   operator and never updates it, whether in the background or on an agent's
   command.
