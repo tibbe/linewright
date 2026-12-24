@@ -330,6 +330,7 @@ pub(crate) fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
     let var = |name| std::env::var_os(name).unwrap_or_default();
     let mut logged = Vec::new();
     for arg in invoked.args {
+        let arg = scenario::logged_arg(&arg.to_string_lossy());
         logged.extend_from_slice(&line(&[arg.as_bytes()]));
     }
     logged.push(b'\n');
