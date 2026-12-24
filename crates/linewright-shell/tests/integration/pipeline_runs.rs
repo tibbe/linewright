@@ -110,8 +110,8 @@ fn schema_sent(prompt: &str) -> serde_json::Value {
         .unwrap_or_else(|| panic!("no json fence: {prompt}"));
     assert!(
         before.ends_with(
-            "If you start work in the background, the stage does not end until that work\n\
-             ends. You then continue, and your last message after that is the result.\n\n"
+            "matches this JSON Schema, and nothing else. Put no text and no code fence\n\
+             around it.\n\n"
         ),
         "{prompt}"
     );
