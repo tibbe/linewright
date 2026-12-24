@@ -121,11 +121,7 @@ fn reports_of(session: &mut SessionSpec) -> Arc<Mutex<Vec<Reported>>> {
 
 /// The arguments of each turn the fake in `dir` took.
 fn turn_args(dir: &Path) -> Vec<Vec<String>> {
-    std::fs::read_to_string(dir.join("args.log"))
-        .unwrap()
-        .split_terminator("\n\n")
-        .map(|turn| turn.lines().map(str::to_string).collect())
-        .collect()
+    linewright_core::testing::scenario::logged_args(dir)
 }
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {

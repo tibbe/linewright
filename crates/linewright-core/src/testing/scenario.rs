@@ -1,7 +1,7 @@
 //! What the fake `claude` does, read from `<the fake's path>.json`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,8 +57,9 @@ pub enum Step {
     Stream(Vec<Value>),
     /// The text on standard error.
     Stderr(String),
-    /// Appends its arguments, one per line and then a blank line, to
-    /// `dir/args.log`, `TMPDIR=…` to `dir/tmpdir.log`, `$CLAUDE_CODE_SHELL` to
+    /// Appends its arguments, each as [`logged_arg`] gives it on a line of
+    /// its own, and then a blank line, to `dir/args.log`, which
+    /// [`logged_args`] reads, `TMPDIR=…` to `dir/tmpdir.log`, `$CLAUDE_CODE_SHELL` to
     /// `dir/shell.log` and the turn as a [`LoggedTurn`] line to
     /// `dir/turns.jsonl`, and writes the environment it was spawned with as
     /// `NAME=value` lines over `dir/env.log`.
@@ -128,6 +129,44 @@ pub struct LoggedTurn {
     pub dir: PathBuf,
     /// What it read on its standard input.
     pub prompt: String,
+}
+
+/// `arg` as `args.log` has it on its line: with each backslash, line feed
+/// and carriage return escaped by a backslash, so that an argument of
+/// several lines keeps to one.
+pub fn logged_arg(arg: &str) -> String {
+    arg.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+/// The arguments of each turn that the fake logged to `dir/args.log`, each
+/// as the fake was given it.
+pub fn logged_args(dir: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(dir.join("args.log"))
+        .unwrap()
+        .split_terminator("\n\n")
+        .map(|turn| turn.split('\n').map(unescaped).collect())
+        .collect()
+}
+
+/// `line` with what [`logged_arg`] escaped put back.
+fn unescaped(line: &str) -> String {
+    let mut arg = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            arg.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => arg.push('\n'),
+            Some('r') => arg.push('\r'),
+            Some(escaped) => arg.push(escaped),
+            None => arg.push(c),
+        }
+    }
+    arg
 }
 
 /// How often Claude Code's retry watchdog retries a request the usage limit
