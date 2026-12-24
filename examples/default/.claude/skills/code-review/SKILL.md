@@ -85,14 +85,14 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 ### 4. Spawn the sub-agents in parallel
 
 Issue the sub-agent calls together, in the foreground, and collect the
-reports they return. Tell each sub-agent it must not write to the issue
-tracker.
+reports they return.
 
 The **reporting rule**, for every sub-agent:
 
 > Report every issue you find, including ones you are uncertain about or
 > consider low-severity. Your job is coverage. The agent that applies the
-> findings checks each one.
+> findings checks each one. Do not change files, write to the issue tracker,
+> or build or run the code.
 
 **Standards sub-agent prompt** should include:
 
