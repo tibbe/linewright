@@ -1,12 +1,20 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
 /// The root of the checkout of Linewright the tests are built from.
 pub fn repository() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    static REPOSITORY: LazyLock<PathBuf> = LazyLock::new(|| {
+        PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR")
+                .expect("CARGO_MANIFEST_DIR is set when running tests under Cargo"),
+        )
         .ancestors()
         .nth(2)
         .expect("the crate is in `crates/` under the root")
+        .to_path_buf()
+    });
+    &REPOSITORY
 }
 
 /// Writes each of `files`, a path under `dir` and what it holds.

@@ -51,12 +51,12 @@ RUN ln -s "$NODE_PATH/playwright/cli.js" /usr/local/bin/playwright \
     && apt-get install -y --no-install-recommends fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 deploy/playwright-cli /usr/local/bin/playwright-cli
-ARG SCCACHE_VERSION=0.18.0 TARGETARCH
+ARG SCCACHE_VERSION=0.22.0 TARGETARCH
 RUN <<EOF
 set -eu
 case "$TARGETARCH" in
-amd64) target=x86_64 sha=45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89 ;;
-arm64) target=aarch64 sha=2b3284d5da3b46a47dc4229e75bb7b88ac4aa99c8d754fb7d2f84997e5a4354a ;;
+amd64) target=x86_64 sha=4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c ;;
+arm64) target=aarch64 sha=cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0 ;;
 *) echo "sccache: no release for $TARGETARCH" >&2; exit 1 ;;
 esac
 name="sccache-v$SCCACHE_VERSION-$target-unknown-linux-musl"
