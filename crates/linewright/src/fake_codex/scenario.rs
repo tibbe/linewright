@@ -51,7 +51,18 @@ pub fn turn_id(n: usize) -> String {
     format!("019b6f00-0000-7000-9000-{n:012}")
 }
 
-/// The ID the fake gives a sub-agent's thread, which it keeps no turn of.
+/// The ID the fake gives the `n`th sub-agent it spawns, from 1.
+pub fn sub_agent_thread(n: usize) -> String {
+    format!("019b6f00-0000-7000-c000-{n:012}")
+}
+
+/// The ID the fake gives the turn of the `n`th sub-agent it spawns, from 1.
+pub fn sub_agent_turn(n: usize) -> String {
+    format!("019b6f00-0000-7000-d000-{n:012}")
+}
+
+/// The ID of a thread other than the turn's that a scenario's steps may
+/// tell items in, which the fake neither keeps nor spawns.
 pub const SUB_AGENT_THREAD: &str = "019b6f00-0000-7000-a000-000000000001";
 
 /// What the fake appends to the path it was invoked by to name the file of
@@ -212,6 +223,30 @@ pub enum Step {
         usage: Usage,
         #[serde(default)]
         thread: Option<String>,
+    },
+    /// Tells `item` of the turn started, in the turn's thread, or in
+    /// `thread` where it is given.
+    Started {
+        item: Value,
+        #[serde(default)]
+        thread: Option<String>,
+    },
+    /// Tells `item` of the turn completed, in the turn's thread, or in
+    /// `thread` where it is given.
+    Completed {
+        item: Value,
+        #[serde(default)]
+        thread: Option<String>,
+    },
+    /// Spawns a sub-agent of `role`, sent `prompt`, in a thread of its own,
+    /// [`sub_agent_thread`] of its number, as a `collabAgentToolCall` of the
+    /// turn's thread that completes once the thread has started, and
+    /// carries out `steps` in a turn of that thread, which then completes.
+    SubAgent {
+        #[serde(default)]
+        role: Option<String>,
+        prompt: String,
+        steps: Vec<Step>,
     },
     /// Each message as one JSON line on standard output.
     Stream(Vec<Value>),
