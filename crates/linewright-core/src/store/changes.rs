@@ -487,6 +487,7 @@ pub enum Mergeable {
 
 /// Whether a pull request's merge is allowed, and if not why
 /// (<https://docs.github.com/en/graphql/reference/enums#mergestatestatus>).
+/// Whether the pull request is a draft is [`PullFieldsJson::is_draft`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeState {
     /// Behind its base, which the repository requires it not to be.
@@ -496,7 +497,6 @@ pub enum MergeState {
     Clean,
     /// In conflict with its base.
     Dirty,
-    Draft,
     /// Allowed, with hooks of the repository's that have not passed.
     HasHooks,
     /// Allowed, with checks that have not passed.

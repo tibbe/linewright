@@ -1875,7 +1875,7 @@ impl LocalStore {
         let (mergeable, merge_state) = match &pull.mergeability {
             Mergeability::Conflicting => (Mergeable::Conflicting, MergeState::Dirty),
             Mergeability::Unknown => (Mergeable::Unknown, MergeState::Unknown),
-            Mergeability::Draft => (Mergeable::Mergeable, MergeState::Draft),
+            Mergeability::Draft => (Mergeable::Mergeable, MergeState::Clean),
             Mergeability::Behind => (Mergeable::Mergeable, MergeState::Behind),
             Mergeability::Blocked { .. } => (Mergeable::Mergeable, MergeState::Blocked),
             Mergeability::Clean => (Mergeable::Mergeable, MergeState::Clean),
