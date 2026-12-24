@@ -218,7 +218,10 @@ async fn a_first_turn_answers_the_last_message_of_the_thread_it_started() {
         })
     );
     assert_eq!(turns(dir.path())[0].prompt, "Triage #1.");
-    assert_eq!(turns(dir.path())[0].dir, dir.path().join("repo"));
+    assert_eq!(
+        turns(dir.path())[0].dir,
+        std::fs::canonicalize(dir.path().join("repo")).unwrap()
+    );
     assert_eq!(
         record_lines(dir.path()),
         [json!({"thread_id": thread_id(1), "turn_id": turn_id(1)})]
