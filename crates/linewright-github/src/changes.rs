@@ -189,6 +189,10 @@ enum GqlMergeable {
 }
 
 /// <https://docs.github.com/en/graphql/reference/enums#mergestatestatus>
+///
+/// A stray `DRAFT`, which GitHub has deprecated ("Use PullRequest.isDraft
+/// instead"), reads as `Unknown`: it says nothing of whether the pull request
+/// merges, and `isDraft` says whether it is a draft.
 #[derive(Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum GqlMergeState {
@@ -196,7 +200,6 @@ enum GqlMergeState {
     Blocked,
     Clean,
     Dirty,
-    Draft,
     HasHooks,
     Unstable,
     #[serde(other)]
@@ -581,7 +584,6 @@ impl GqlStorePull {
             GqlMergeState::Blocked => MergeState::Blocked,
             GqlMergeState::Clean => MergeState::Clean,
             GqlMergeState::Dirty => MergeState::Dirty,
-            GqlMergeState::Draft => MergeState::Draft,
             GqlMergeState::HasHooks => MergeState::HasHooks,
             GqlMergeState::Unstable => MergeState::Unstable,
             GqlMergeState::Unknown => MergeState::Unknown,
