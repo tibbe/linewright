@@ -8,6 +8,7 @@
 
 pub mod scenario;
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use scenario::{
     KeptThread, KeptTurn, RECEIVED_SUFFIX, STAGE_VARIABLE, Scenario, Step, THREADS_SUFFIX, Threads,
-    thread_id, turn_id,
+    Usage, thread_id, turn_id,
 };
 use serde_json::{Value, json};
 
@@ -77,6 +78,7 @@ pub fn main() -> anyhow::Result<()> {
         lines: Box::new(std::io::stdin().lock().lines()),
         opened: None,
         next_request: 0,
+        usage: BTreeMap::new(),
     };
     server.serve()
 }
@@ -110,6 +112,9 @@ struct Server {
     lines: Box<dyn Iterator<Item = std::io::Result<String>>>,
     opened: Option<Opened>,
     next_request: u64,
+    /// What the requests of each thread it does not keep, such as a
+    /// sub-agent's, have used.
+    usage: BTreeMap<String, Usage>,
 }
 
 type Answer = Result<Value, (i64, String)>;
@@ -192,13 +197,14 @@ impl Server {
             .unwrap_or_else(|| otherwise.into())
     }
 
-    /// Keeps a new thread in `threads` on `model`, holding `turns`, opened
-    /// as `how` says, and gives its ID.
+    /// Keeps a new thread in `threads` on `model`, holding `turns` that
+    /// used `usage`, opened as `how` says, and gives its ID.
     fn open_new(
         &mut self,
         mut threads: Threads,
         model: &str,
         turns: Vec<KeptTurn>,
+        usage: Usage,
         how: HowOpened,
     ) -> Result<String, (i64, String)> {
         let id = thread_id(threads.0.len() + 1);
@@ -207,6 +213,7 @@ impl Server {
             KeptThread {
                 model: model.to_string(),
                 turns,
+                usage,
             },
         );
         threads.write(&self.threads).map_err(|e| internal(&e))?;
@@ -220,7 +227,13 @@ impl Server {
     fn start(&mut self, params: &Value) -> Answer {
         let threads = self.kept().map_err(|e| internal(&e))?;
         let model = self.model(params, "gpt-5.5");
-        let id = self.open_new(threads, &model, vec![], HowOpened::Started)?;
+        let id = self.open_new(
+            threads,
+            &model,
+            vec![],
+            Usage::default(),
+            HowOpened::Started,
+        )?;
         Ok(thread_opened(&id, &model, params, None, &[]))
     }
 
@@ -234,6 +247,12 @@ impl Server {
             ));
         };
         let model = self.scenario.model.clone().unwrap_or(thread.model.clone());
+        if let Some(last) = thread.turns.last() {
+            // Codex tells a resumed thread's usage restored, under its last
+            // turn: <https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/token_usage_replay.rs>.
+            // The fake keeps no last request apart, and tells all as it.
+            token_usage(id, &last.id, thread.usage, thread.usage).map_err(|e| internal(&e))?;
+        }
         self.opened = Some(Opened {
             id: id.to_string(),
             how: HowOpened::Resumed,
@@ -267,7 +286,8 @@ impl Server {
             turns.truncate(at + 1);
         }
         let model = self.model(params, &forked.model);
-        let id = self.open_new(threads, &model, turns.clone(), HowOpened::Forked)?;
+        let usage = forked.usage;
+        let id = self.open_new(threads, &model, turns.clone(), usage, HowOpened::Forked)?;
         Ok(thread_opened(&id, &model, params, Some(from), &turns))
     }
 
@@ -394,6 +414,21 @@ impl Server {
                         "phase": null,
                     }),
                 )?;
+            }
+            Step::TokenUsage { usage, thread } => {
+                let thread = thread.unwrap_or_else(|| turn.thread.clone());
+                let mut threads = self.kept()?;
+                let total = if let Some(kept) = threads.0.get_mut(&thread) {
+                    kept.usage = kept.usage.plus(usage);
+                    let total = kept.usage;
+                    threads.write(&self.threads)?;
+                    total
+                } else {
+                    let total = self.usage.entry(thread.clone()).or_default();
+                    *total = total.plus(usage);
+                    *total
+                };
+                token_usage(&thread, &turn.id, usage, total)?;
             }
             Step::Stream(messages) => {
                 for message in messages {
@@ -541,6 +576,33 @@ fn item(turn: &InTurn, thread: &str, item: &Value) -> anyhow::Result<()> {
     notify(
         "item/completed",
         &json!({"item": item, "threadId": thread, "turnId": turn.id, "completedAtMs": at}),
+    )
+}
+
+/// Tells a request of the turn `turn` in `thread` used `last`, the thread's
+/// requests having used `total`.
+fn token_usage(thread: &str, turn: &str, last: Usage, total: Usage) -> anyhow::Result<()> {
+    let breakdown = |usage: Usage| {
+        json!({
+            "inputTokens": usage.input,
+            "cachedInputTokens": usage.cached_input,
+            "cacheWriteInputTokens": usage.cache_write_input,
+            "outputTokens": usage.output,
+            "reasoningOutputTokens": usage.reasoning_output,
+            "totalTokens": usage.input + usage.output,
+        })
+    };
+    notify(
+        "thread/tokenUsage/updated",
+        &json!({
+            "threadId": thread,
+            "turnId": turn,
+            "tokenUsage": {
+                "last": breakdown(last),
+                "total": breakdown(total),
+                "modelContextWindow": 272_000,
+            },
+        }),
     )
 }
 
