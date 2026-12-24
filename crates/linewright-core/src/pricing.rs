@@ -132,10 +132,34 @@ const GEMINI: &[(&str, Rates)] = &[
     ),
 ];
 
+// OpenAI's standard API rates, with 30-minute cache writes, from
+// <https://developers.openai.com/api/docs/pricing> as of 2026-12-24, for the
+// models Codex 0.180.0 lists (<https://developers.openai.com/codex/app-server#models>),
+// by the names it gives them. GPT-5.5 lists no
+// cache-write rate: its cache writes cost input. Each model charges more for
+// a request whose prompt is over its short context (272,000 tokens for
+// GPT-5.5), which a session's summed tokens cannot tell apart: each has its
+// short-context rates here.
+const OPENAI: &[(&str, Rates)] = &[
+    ("gpt-6.3-astra", Rates::per_million(8.0, 40.0, 10.0, 0.40)),
+    ("gpt-6.2-sol", Rates::per_million(2.0, 10.0, 2.50, 0.10)),
+    ("gpt-6.2-astra", Rates::per_million(8.0, 40.0, 10.0, 0.40)),
+    ("gpt-6.1-terra", Rates::per_million(1.0, 5.0, 1.25, 0.05)),
+    ("gpt-6.1-sol", Rates::per_million(2.0, 10.0, 2.50, 0.10)),
+    ("gpt-6-astra", Rates::per_million(10.0, 50.0, 12.50, 1.0)),
+    ("gpt-6-sol", Rates::per_million(2.0, 10.0, 2.50, 0.20)),
+    ("gpt-6-luna", Rates::per_million(0.10, 0.50, 0.125, 0.01)),
+    ("gpt-5.6-sol", Rates::per_million(5.0, 30.0, 6.25, 0.50)),
+    ("gpt-5.6-terra", Rates::per_million(2.0, 12.0, 2.50, 0.20)),
+    ("gpt-5.6-luna", Rates::per_million(0.20, 1.20, 0.25, 0.02)),
+    ("gpt-5.5", Rates::per_million(5.0, 30.0, 5.0, 0.50)),
+];
+
 /// The catalog's estimate of what `tokens` of `model` cost, by the model's
-/// name as its harness gives it. A dated snapshot (`-20250929`), a bracketed
-/// variant (`[1m]`) and an effort level (`-high`) at the end of the name
-/// count as the model itself. `None` for a model the catalog lacks.
+/// name as its harness gives it. A dated snapshot (`-20250929` or
+/// `-2026-11-30`), a bracketed variant (`[1m]`) and an effort level
+/// (`-high`) at the end of the name count as the model itself. `None` for
+/// a model the catalog lacks.
 pub fn estimate(model: &str, tokens: Tokens) -> Option<Usd> {
     rates(model).and_then(|rates| rates.cost(tokens))
 }
@@ -150,15 +174,27 @@ fn rates(model: &str) -> Option<Rates> {
     CLAUDE
         .iter()
         .chain(GEMINI)
+        .chain(OPENAI)
         .find(|(name, _)| *name == model)
         .map(|&(_, rates)| rates)
 }
 
-/// `model` without a trailing `-YYYYMMDD`.
+/// `model` without a trailing date: Anthropic's `-YYYYMMDD` or OpenAI's
+/// `-YYYY-MM-DD`.
 fn strip_date(model: &str) -> &str {
-    match model.rsplit_once('-') {
-        Some((name, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => name,
-        _ => model,
+    let digits =
+        |part: &str, len: usize| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = model.rsplitn(4, '-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(day), Some(month), Some(year), Some(name))
+            if digits(year, 4) && digits(month, 2) && digits(day, 2) =>
+        {
+            name
+        }
+        _ => match model.rsplit_once('-') {
+            Some((name, date)) if digits(date, 8) => name,
+            _ => model,
+        },
     }
 }
 
@@ -211,8 +247,53 @@ mod tests {
         );
     }
 
+    #[test_log::test]
+    fn an_openai_model_is_priced_by_its_rates() {
+        let cost = dollars(
+            "gpt-5.6-sol",
+            tokens(2_000_000, 1_000_000, 1_000_000, 1_000_000),
+        )
+        .unwrap();
+
+        assert!(
+            (cost - (10.0 + 30.0 + 6.25 + 0.50)).abs() < 1e-9,
+            "GPT-5.6 Sol costs $5 input, $30 output, $6.25 cache write and $0.50 cache read \
+             a million tokens, not {cost}"
+        );
+    }
+
+    #[rstest]
+    #[case("gpt-6.3-astra")]
+    #[case("gpt-6.2-sol")]
+    #[case("gpt-6.2-astra")]
+    #[case("gpt-6.1-terra")]
+    #[case("gpt-6.1-sol")]
+    #[case("gpt-6-astra")]
+    #[case("gpt-6-sol")]
+    #[case("gpt-6-luna")]
+    #[case("gpt-5.6-sol")]
+    #[case("gpt-5.6-terra")]
+    #[case("gpt-5.6-luna")]
+    #[case("gpt-5.5")]
+    #[test_log::test]
+    fn each_model_codex_lists_is_priced(#[case] model: &str) {
+        let cost = dollars(model, tokens(1000, 2000, 3000, 4000));
+
+        assert!(cost.is_some_and(|cost| cost > 0.0), "{model}: {cost:?}");
+    }
+
+    #[test_log::test]
+    fn an_openai_models_cache_writes_without_a_rate_of_their_own_cost_input() {
+        assert_eq!(
+            dollars("gpt-5.5", tokens(0, 0, 1_000_000, 0)),
+            Some(5.0),
+            "GPT-5.5 lists no cache-write rate, and costs $5 input a million tokens"
+        );
+    }
+
     #[rstest]
     #[case::a_dated_snapshot("claude-sonnet-4-5-20250929", "claude-sonnet-4-5")]
+    #[case::an_openai_dated_snapshot("gpt-5.5-2026-11-30", "gpt-5.5")]
     #[case::a_bracketed_variant("claude-opus-4-6[1m]", "claude-opus-4-6")]
     #[case::an_effort_level("claude-opus-5-5-high", "claude-opus-5-5")]
     #[case::an_extra_high_effort_level("gemini-4-neon-xhigh", "gemini-4-neon")]
@@ -227,6 +308,7 @@ mod tests {
     #[rstest]
     #[case::an_unknown_model("claude-judge-1")]
     #[case::a_composite_model("gemini-pro-orchestrator")]
+    #[case::an_unknown_openai_model("gpt-4-turbo")]
     #[case::an_empty_name("")]
     #[test_log::test]
     fn a_model_the_catalog_lacks_has_no_estimate(#[case] model: &str) {
