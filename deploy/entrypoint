@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${1:-}" = serve ]; then
+  sccache --start-server
+fi
+exec lw "$@"

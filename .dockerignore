@@ -4,6 +4,7 @@
 !crates/
 !rust-toolchain.toml
 !linewright.yaml
+!deploy/entrypoint
 !deploy/sccache
 !deploy/playwright/package.json
 !deploy/playwright/package-lock.json
