@@ -386,7 +386,10 @@ how the work turned out.
   run's clone ([Clones and branches](runs.md#clones-and-branches)). Changes the
   scorer makes to its copy do not alter the trial output.
 - **Scorer prompt.** Linewright fills the placeholders below in its built-in
-  prompt [`prompts/scorer.md`](prompts/scorer.md) and sends it to the scorer:
+  prompt [`prompts/scorer.md`](prompts/scorer.md), appends
+  [`prompts/parts/result.md`](prompts/parts/result.md) with Linewright's
+  [`prompts/scorer.schema.json`](prompts/scorer.schema.json) as `{{schema}}`
+  ([Contract](runs.md#contract)), and sends the prompt to the scorer:
 
   | Placeholder | Value |
   | --- | --- |
@@ -394,7 +397,6 @@ how the work turned out.
   | `{{target}}` | The task's target: "the stage NAME" (where `NAME` is the stage's name) or "the whole pipeline" |
   | `{{criteria}}` | The task's criteria |
   | `{{trial}}` | [`prompts/parts/trial-output.md`](prompts/parts/trial-output.md), with `{{outcome}}`, `{{sessions}}` and `{{writes}}` set to the paths of the outcome, session records and writes inside the scorer's copy |
-  | `{{schema}}` | Linewright's [`prompts/scorer.schema.json`](prompts/scorer.schema.json), as a single JSON Schema |
 
 - **Scorer result.** The scorer's session ends with a result matching
   [`prompts/scorer.schema.json`](prompts/scorer.schema.json), which Linewright
