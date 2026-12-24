@@ -35,8 +35,8 @@ pub use translator::Translator;
 
 use crate::protocol::{
     ApiKeyLogin, ApiKeyType, ApprovalPolicy, ClientInfo, InitializeParams, SandboxMode, TextInput,
-    TextType, ThreadOpened, ThreadResumeParams, ThreadStartParams, TurnStartParams, TurnStarted,
-    method,
+    TextType, ThreadForkParams, ThreadOpened, ThreadResumeParams, ThreadStartParams,
+    TurnStartParams, TurnStarted, method,
 };
 use crate::turn::{Completed, Follower, broken_off, classify};
 
@@ -124,13 +124,19 @@ enum Session<'a> {
     Start,
     /// The thread of the ID, which Codex keeps.
     Resume(&'a str),
+    /// A fork of the thread of `last`, the last of the turns a copy of a
+    /// session's record holds, `copied`, through that turn.
+    Fork {
+        last: &'a TurnLine,
+        copied: &'a [TurnLine],
+    },
 }
 
 impl Session<'_> {
     fn started_by(self) -> StartedBy {
         match self {
             Session::Start => StartedBy::Brief,
-            Session::Resume(_) => StartedBy::FollowUp,
+            Session::Resume(_) | Session::Fork { .. } => StartedBy::FollowUp,
         }
     }
 }
@@ -141,6 +147,22 @@ impl Session<'_> {
 struct TurnLine {
     thread_id: String,
     turn_id: String,
+}
+
+impl TurnLine {
+    /// The line, ended, that the record keeps.
+    fn line(&self) -> String {
+        let line = serde_json::to_string(self).expect("a turn's line serializes");
+        format!("{line}\n")
+    }
+}
+
+/// The turns of Codex sessions that the record `from` holds, in order,
+/// skipping each line that is not a [`TurnLine`].
+fn turn_lines(from: &str) -> Vec<TurnLine> {
+    from.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 /// The file, in a session's record, of its turns, one [`TurnLine`] to a
@@ -161,8 +183,23 @@ async fn append(path: &Path, text: &str) {
 }
 
 /// How a turn's conversation ended: the thread and the end of its turn, or
-/// the error that broke it off.
-type Conversed = Result<(String, Completed), json_rpc::Error>;
+/// what broke it off.
+type Conversed = Result<(String, Completed), Broken>;
+
+/// What broke a turn's conversation off.
+enum Broken {
+    /// The connection to `codex app-server` failed.
+    Connection(json_rpc::Error),
+    /// Codex refused to fork the copy of a session, or forked it other than
+    /// as asked, for the reason given, and no turn ran.
+    CannotContinue(String),
+}
+
+impl From<json_rpc::Error> for Broken {
+    fn from(error: json_rpc::Error) -> Broken {
+        Broken::Connection(error)
+    }
+}
 
 impl Codex {
     /// A turn of `session`, sent `prompt`, with all it keeps and answers
@@ -260,13 +297,17 @@ impl Codex {
         follower.end_output();
         match conversed {
             Ok((thread, completed)) => classify(thread, completed, follower.log.tail()),
-            Err(error) => Err(broken_off(&error, exited.as_ref(), follower.log.tail())),
+            Err(Broken::CannotContinue(why)) => Err(SessionError::CannotContinue(why)),
+            Err(Broken::Connection(error)) => {
+                Err(broken_off(&error, exited.as_ref(), follower.log.tail()))
+            }
         }
     }
 
     /// Signs in with `key`, if any, opens the thread of `session`, starts a
     /// turn in it sent `prompt`, keeping a line of it in the session's
-    /// record, and follows it until it completes.
+    /// record after those of any copy it forked, and follows it until it
+    /// completes.
     async fn converse(
         &self,
         connection: &mut Connection,
@@ -323,6 +364,12 @@ impl Codex {
                     .call(method::THREAD_RESUME, json!(params), follower)
                     .await?
             }
+            Session::Fork { last, copied } => {
+                let opened = self.fork(connection, follower, last, cwd, model).await?;
+                let copied: String = copied.iter().map(TurnLine::line).collect();
+                append(&spec.record.join(TURN_LINES), &copied).await;
+                opened
+            }
         };
         spec.report.report(Reported::Model(opened.model));
         let thread = opened.thread.id;
@@ -342,11 +389,60 @@ impl Codex {
             thread_id: thread.clone(),
             turn_id: started.turn.id.clone(),
         };
-        let line = serde_json::to_string(&line).expect("a turn's line serializes");
-        append(&spec.record.join(TURN_LINES), &format!("{line}\n")).await;
+        append(&spec.record.join(TURN_LINES), &line.line()).await;
         follower.turn = Some(started.turn.id);
         let completed = connection.listen(follower).await?;
         Ok((thread, completed))
+    }
+
+    /// The thread Codex forks from the thread of `last`, through its turn.
+    ///
+    /// # Errors
+    ///
+    /// [`Broken::CannotContinue`] where Codex refuses the fork, or where
+    /// its answer shows that the fork kept turns after that one, and
+    /// [`Broken::Connection`] where the connection fails otherwise.
+    async fn fork(
+        &self,
+        connection: &mut Connection,
+        follower: &mut Follower<'_>,
+        last: &TurnLine,
+        cwd: String,
+        model: String,
+    ) -> Result<ThreadOpened, Broken> {
+        let params = ThreadForkParams {
+            thread_id: last.thread_id.clone(),
+            last_turn_id: last.turn_id.clone(),
+            cwd,
+            model,
+            approval_policy: ApprovalPolicy::Never,
+            sandbox: SandboxMode::DangerFullAccess,
+        };
+        let opened: ThreadOpened = connection
+            .call(method::THREAD_FORK, json!(params), follower)
+            .await
+            .map_err(|error| match error {
+                json_rpc::Error::Refused {
+                    method,
+                    code,
+                    message,
+                } => Broken::CannotContinue(format!(
+                    "{} refused {method}: {code} {message}",
+                    self.0.program.name
+                )),
+                other @ (json_rpc::Error::Io { .. }
+                | json_rpc::Error::Ended { .. }
+                | json_rpc::Error::Malformed { .. }) => Broken::Connection(other),
+            })?;
+        if let Some(kept) = opened.thread.turns.last()
+            && kept.id != last.turn_id
+        {
+            return Err(Broken::CannotContinue(format!(
+                "{} forked the thread {} through the turn {}, not through the turn {}",
+                self.0.program.name, last.thread_id, kept.id, last.turn_id
+            )));
+        }
+        Ok(opened)
     }
 
     /// `codex`'s command in the session's directory and environment, and
@@ -413,20 +509,48 @@ impl Harness for Codex {
         self.turn(spec, Session::Start, &spec.prompt).await
     }
 
+    /// A copy of a session goes on in a fork of the thread of the last
+    /// turn it holds, through that turn, so that a copy truncated to an
+    /// earlier turn forks there.
+    ///
     /// # Errors
     ///
-    /// [`SessionError::CannotContinue`] for any copy of a session.
+    /// [`SessionError::CannotContinue`] for a copy that cannot be read,
+    /// that holds no turn of a Codex session, or that Codex does not fork
+    /// through its last turn.
     async fn resume(
         &self,
         spec: &SessionSpec,
         from: &SessionRef,
         prompt: &str,
     ) -> Result<Turn, SessionError> {
-        match from {
-            SessionRef::Id(thread) => self.turn(spec, Session::Resume(thread), prompt).await,
-            SessionRef::Record(_) => Err(SessionError::CannotContinue(
-                "Codex cannot continue a copy of a session yet".into(),
-            )),
-        }
+        let copy = match from {
+            SessionRef::Id(thread) => {
+                return self.turn(spec, Session::Resume(thread), prompt).await;
+            }
+            SessionRef::Record(copy) => copy,
+        };
+        let earlier = tokio::fs::read_to_string(copy).await.map_err(|e| {
+            SessionError::CannotContinue(format!(
+                "reading the copy of the session {}: {e}",
+                copy.display()
+            ))
+        })?;
+        let copied = turn_lines(&earlier);
+        let Some(last) = copied.last() else {
+            return Err(SessionError::CannotContinue(format!(
+                "the copy of the session {} holds no turn of a Codex session",
+                copy.display()
+            )));
+        };
+        self.turn(
+            spec,
+            Session::Fork {
+                last,
+                copied: &copied,
+            },
+            prompt,
+        )
+        .await
     }
 }

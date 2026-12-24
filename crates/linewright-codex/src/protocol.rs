@@ -17,6 +17,7 @@ pub mod method {
     pub const LOGIN: &str = "account/login/start";
     pub const THREAD_START: &str = "thread/start";
     pub const THREAD_RESUME: &str = "thread/resume";
+    pub const THREAD_FORK: &str = "thread/fork";
     pub const TURN_START: &str = "turn/start";
 
     pub const TURN_STARTED: &str = "turn/started";
@@ -91,7 +92,20 @@ pub struct ThreadResumeParams {
     pub sandbox: SandboxMode,
 }
 
-/// The answer to `thread/start` and to `thread/resume`.
+/// A fork of the thread `thread_id` into a new thread, which keeps its
+/// turns through `last_turn_id`, inclusive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadForkParams {
+    pub thread_id: String,
+    pub last_turn_id: String,
+    pub cwd: String,
+    pub model: String,
+    pub approval_policy: ApprovalPolicy,
+    pub sandbox: SandboxMode,
+}
+
+/// The answer to `thread/start`, to `thread/resume` and to `thread/fork`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadOpened {
     pub thread: Thread,
@@ -102,6 +116,12 @@ pub struct ThreadOpened {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
+    /// The thread's turns, in order, where the answer shows them: the
+    /// answers to `thread/resume` and `thread/fork` do, and others hold
+    /// none, as the schema's `v2/Thread` says:
+    /// <https://developers.openai.com/codex/app-server#threads>.
+    #[serde(default)]
+    pub turns: Vec<TurnId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,7 +396,7 @@ const SERVER_NOTIFICATIONS: &str = "ServerNotification";
 const SERVER_REQUESTS: &str = "ServerRequest";
 
 /// Each method, the list of its kind, and the definition of its params.
-const METHODS: [(&str, &str, Option<&str>); 16] = [
+const METHODS: [(&str, &str, Option<&str>); 17] = [
     (
         method::INITIALIZE,
         CLIENT_REQUESTS,
@@ -397,6 +417,11 @@ const METHODS: [(&str, &str, Option<&str>); 16] = [
         method::THREAD_RESUME,
         CLIENT_REQUESTS,
         Some("v2/ThreadResumeParams"),
+    ),
+    (
+        method::THREAD_FORK,
+        CLIENT_REQUESTS,
+        Some("v2/ThreadForkParams"),
     ),
     (
         method::TURN_START,
@@ -483,6 +508,14 @@ fn structs() -> Vec<(Shape, Defined)> {
         (
             shape::<ThreadOpened>(),
             Defined::At("v2/ThreadResumeResponse"),
+        ),
+        (
+            shape::<ThreadForkParams>(),
+            Defined::At("v2/ThreadForkParams"),
+        ),
+        (
+            shape::<ThreadOpened>(),
+            Defined::At("v2/ThreadForkResponse"),
         ),
         (shape::<Thread>(), Defined::At("v2/Thread")),
         (

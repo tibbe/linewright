@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use linewright::fake_codex::scenario::{
-    KeptTurn, SUB_AGENT_THREAD, Scenario, Step, Threads, received, thread_id, turn_id,
+    KeptThread, KeptTurn, SUB_AGENT_THREAD, Scenario, Step, THREADS_SUFFIX, Threads, received,
+    thread_id, turn_id,
 };
 use linewright_codex::Codex;
 use linewright_core::harness::{
@@ -32,7 +33,7 @@ fn codex(program: &Path) -> Codex {
 }
 
 /// Codex as `program`, as [`codex`] is, telling the time on `clock`.
-fn codex_on(program: &Path, clock: Arc<FakeClock>) -> Codex {
+pub(crate) fn codex_on(program: &Path, clock: Arc<FakeClock>) -> Codex {
     Codex(HarnessSettings {
         program: HarnessProgram {
             harness: HarnessKind::Codex,
@@ -73,7 +74,7 @@ fn said(text: &str) -> Step {
 }
 
 /// An answer of `result`, which completes the turn.
-fn answering(result: &Value) -> Vec<Step> {
+pub(crate) fn answering(result: &Value) -> Vec<Step> {
     vec![said(&result.to_string()), Step::Complete]
 }
 
@@ -142,7 +143,7 @@ fn environment(dir: &Path) -> String {
 }
 
 /// The params of each request of `method` the fake in `dir` read.
-fn requests(dir: &Path, method: &str) -> Vec<Value> {
+pub(crate) fn requests(dir: &Path, method: &str) -> Vec<Value> {
     received(&dir.join("codex"))
         .into_iter()
         .filter(|message| message["method"] == method && message.get("id").is_some())
@@ -385,25 +386,238 @@ async fn a_turn_of_a_thread_codex_does_not_keep_ends_with_codexs_refusal() {
     );
 }
 
+/// The fake `codex` in `dir`, answering `triaged` to a thread's first turn,
+/// `reviewed` to a turn in a thread it resumed and `implemented` to one in a
+/// thread it forked, as `fork_ignores_last_turn_id` says.
+fn conversing(dir: &Path, fork_ignores_last_turn_id: bool) -> Codex {
+    running(
+        dir,
+        &Scenario {
+            turn: answering(&json!({"outcome": "triaged"})),
+            resumed: Some(answering(&json!({"outcome": "reviewed"}))),
+            forked: Some(answering(&json!({"outcome": "implemented"}))),
+            fork_ignores_last_turn_id,
+            ..Scenario::default()
+        },
+    )
+}
+
+/// The line a record keeps of the turn `turn` of the thread `thread`.
+pub(crate) fn line_of(thread: &str, turn: &str) -> Value {
+    json!({"thread_id": thread, "turn_id": turn})
+}
+
+/// A session that took two turns, sent `Triage #1.` and then `Review #1.`,
+/// kept by the fake in `dir` as a resumed thread keeps them
+/// ([`a_later_turn_resumes_the_thread_of_the_earlier_by_its_id`]), whose
+/// record's first `lines` lines are copied to `copy.jsonl` in `dir`.
+fn two_turns_copied(dir: &Path, lines: usize) -> std::path::PathBuf {
+    let turn = |n, prompt: &str, outcome: &str| KeptTurn {
+        id: turn_id(n),
+        prompt: prompt.into(),
+        messages: vec![json!({ "outcome": outcome }).to_string()],
+    };
+    let threads = Threads(
+        [(
+            thread_id(1),
+            KeptThread {
+                model: "gpt-5.5".into(),
+                turns: vec![
+                    turn(1, "Triage #1.", "triaged"),
+                    turn(2, "Review #1.", "reviewed"),
+                ],
+            },
+        )]
+        .into(),
+    );
+    let mut kept = dir.join("codex").into_os_string();
+    kept.push(THREADS_SUFFIX);
+    threads.write(Path::new(&kept)).unwrap();
+    let copied: String = (1..=lines)
+        .map(|n| format!("{}\n", line_of(&thread_id(1), &turn_id(n))))
+        .collect();
+    let copy = dir.join("copy.jsonl");
+    std::fs::write(&copy, copied).unwrap();
+    copy
+}
+
+/// The prompts of the turns of the thread `id` that the fake in `dir`
+/// keeps.
+fn prompts_of(dir: &Path, id: &str) -> Vec<String> {
+    Threads::of(&dir.join("codex")).0[id]
+        .turns
+        .iter()
+        .map(|turn| turn.prompt.clone())
+        .collect()
+}
+
 #[test_log::test(tokio::test)]
-async fn a_copy_of_a_session_cannot_be_continued_yet() {
+async fn a_copy_of_a_session_goes_on_in_a_fork_of_its_thread_holding_every_turn() {
     let dir = tempfile::tempdir().unwrap();
-    let harness = turning(dir.path(), answering(&json!({})));
+    let harness = conversing(dir.path(), false);
+    let copy = two_turns_copied(dir.path(), 2);
+    let session = session(&dir.path().join("trial"));
+
+    let turn = harness
+        .resume(&session, &SessionRef::Record(copy), "Implement #1.")
+        .await
+        .unwrap();
+
+    assert_eq!(turn.message, r#"{"outcome":"implemented"}"#);
+    assert_eq!(turn.session, thread_id(2));
+    let [forked] = requests(dir.path(), "thread/fork").try_into().unwrap();
+    assert_eq!(forked["threadId"], thread_id(1));
+    assert_eq!(forked["lastTurnId"], turn_id(2));
+    assert_eq!(
+        prompts_of(dir.path(), &turn.session),
+        ["Triage #1.", "Review #1.", "Implement #1."]
+    );
+    assert_eq!(
+        prompts_of(dir.path(), &thread_id(1)),
+        ["Triage #1.", "Review #1."],
+        "the thread it forked from is left as it was"
+    );
+    assert_eq!(
+        record_lines(&session.record),
+        [
+            line_of(&thread_id(1), &turn_id(1)),
+            line_of(&thread_id(1), &turn_id(2)),
+            line_of(&thread_id(2), &turn_id(3)),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_record_truncated_to_an_earlier_turn_forks_after_that_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), false);
+    let copy = two_turns_copied(dir.path(), 1);
+    let session = session(&dir.path().join("trial"));
+
+    let turn = harness
+        .resume(&session, &SessionRef::Record(copy), "Implement #1.")
+        .await
+        .unwrap();
+
+    let [forked] = requests(dir.path(), "thread/fork").try_into().unwrap();
+    assert_eq!(forked["lastTurnId"], turn_id(1));
+    assert_eq!(
+        prompts_of(dir.path(), &turn.session),
+        ["Triage #1.", "Implement #1."]
+    );
+    assert_eq!(
+        prompts_of(dir.path(), &thread_id(1)),
+        ["Triage #1.", "Review #1."]
+    );
+    assert_eq!(
+        record_lines(&session.record),
+        [
+            line_of(&thread_id(1), &turn_id(1)),
+            line_of(&thread_id(2), &turn_id(3)),
+        ]
+    );
+}
+
+/// What `harness` ends with going on from a copy in `dir` that holds
+/// `copied`, if any, as the session `session`.
+async fn continued_from(
+    harness: &Codex,
+    session: &SessionSpec,
+    dir: &Path,
+    copied: Option<&str>,
+) -> SessionError {
+    let copy = dir.join("copy.jsonl");
+    if let Some(copied) = copied {
+        std::fs::write(&copy, copied).unwrap();
+    }
+    harness
+        .resume(session, &SessionRef::Record(copy), "Implement #1.")
+        .await
+        .unwrap_err()
+}
+
+#[rstest::rstest]
+#[case::holding_no_codex_turn(
+    Some("{\"conversation_id\":\"c-1\"}\n"),
+    "holds no turn of a Codex session"
+)]
+#[case::that_cannot_be_read(None, "reading the copy")]
+#[test_log::test(tokio::test)]
+async fn a_copy_without_a_turn_to_fork_after_starts_no_codex(
+    #[case] copied: Option<&str>,
+    #[case] why: &str,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), false);
+    let mut session = session(&dir.path().join("trial"));
+    let reports = reports_of(&mut session);
+
+    let error = continued_from(&harness, &session, dir.path(), copied).await;
+
+    assert!(
+        matches!(&error, SessionError::CannotContinue(reason) if reason.contains(why)),
+        "{error:?}"
+    );
+    assert_eq!(received(&dir.path().join("codex")), Vec::<Value>::new());
+    assert!(reports.lock().unwrap().is_empty(), "no turn started");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_copy_of_a_thread_codex_refuses_to_fork_cannot_be_continued_with_codexs_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), false);
+    let unknown = "019b0000-0000-7000-8000-000000000000";
+    let session = session(&dir.path().join("trial"));
+
+    let error = continued_from(
+        &harness,
+        &session,
+        dir.path(),
+        Some(&format!("{}\n", line_of(unknown, &turn_id(1)))),
+    )
+    .await;
+
+    let SessionError::CannotContinue(reason) = error else {
+        panic!("expected CannotContinue, got {error:?}");
+    };
+    assert_eq!(
+        reason,
+        format!(
+            "{} refused thread/fork: -32600 no rollout found for thread id {unknown}",
+            dir.path().join("codex").display()
+        )
+    );
+    assert_eq!(requests(dir.path(), "turn/start"), Vec::<Value>::new());
+    assert!(!session.record.join("transcript.jsonl").exists());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_fork_that_kept_turns_after_the_copys_last_cannot_be_continued() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = conversing(dir.path(), true);
+    let copy = two_turns_copied(dir.path(), 1);
+    let session = session(&dir.path().join("trial"));
 
     let error = harness
-        .resume(
-            &session(dir.path()),
-            &SessionRef::Record(dir.path().join("copy")),
-            "Implement #1.",
-        )
+        .resume(&session, &SessionRef::Record(copy), "Implement #1.")
         .await
         .unwrap_err();
 
-    let SessionError::CannotContinue(why) = error else {
-        panic!("expected the copy not to be continued, got {error:?}");
+    let SessionError::CannotContinue(reason) = error else {
+        panic!("expected CannotContinue, got {error:?}");
     };
-    assert_eq!(why, "Codex cannot continue a copy of a session yet");
-    assert_eq!(received(&dir.path().join("codex")), Vec::<Value>::new());
+    assert_eq!(
+        reason,
+        format!(
+            "{} forked the thread {} through the turn {}, not through the turn {}",
+            dir.path().join("codex").display(),
+            thread_id(1),
+            turn_id(2),
+            turn_id(1),
+        )
+    );
+    assert_eq!(requests(dir.path(), "turn/start"), Vec::<Value>::new());
+    assert!(!session.record.join("transcript.jsonl").exists());
 }
 
 #[test_log::test(tokio::test)]

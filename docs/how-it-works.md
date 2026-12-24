@@ -184,8 +184,8 @@ new session is independent: it gets a full `session-timeout`, and its cost and
 transcript cover only its own turns. Each harness copies a session using its
 native conversation-forking feature, preserving prompts, agent messages, and
 tool calls with their results. On Antigravity, Linewright forks the
-conversation through `agy acp`. Linewright cannot yet copy a Codex session, so
-a Codex session continues no earlier run's session and starts fresh.
+conversation through `agy acp`, and on Codex, it forks the thread through
+`codex app-server`.
 
 A session starts fresh instead—with no prior context—when the worker has no
 earlier session on the item, when the earlier session used a different harness,

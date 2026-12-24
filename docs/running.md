@@ -175,8 +175,8 @@ Sessions run without approvals or a sandbox: Linewright accepts every approval
 Codex asks for, and declines its questions for a person. Codex runs commands in
 the shell it chooses. Linewright does not yet record a Codex session's tokens
 or cost. When Codex stops a turn for its usage limit, the session fails.
-Linewright cannot yet copy a Codex session: a run that would continue a copy of
-an earlier Codex session starts a fresh session and records the reason.
+Linewright copies a Codex session by forking its thread through `thread/fork`,
+and leaves the thread it forked from as it was.
 
 ## Run it in a container
 
