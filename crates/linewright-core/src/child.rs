@@ -90,8 +90,9 @@ fn is_executable(path: &Path) -> bool {
 /// [`crate::contain`]). The wrapper runs `program`'s absolute path, so the
 /// `PATH` given to the command does not decide which program runs. It takes
 /// `program`'s arguments, environment, an `env_clear` included, working
-/// directory and standard streams as `program`'s own command would, and
-/// starts with [`ContainedCommand::spawn`].
+/// directory and standard streams as `program`'s own command would, the
+/// program's output and error relayed as [`Contained`] says, and starts with
+/// [`ContainedCommand::spawn`].
 ///
 /// The wrapper runs in a process group of its own, as [`command`]'s
 /// programs do, but is not killed on drop: [`Contained`] ends it.
@@ -125,6 +126,13 @@ impl DerefMut for ContainedCommand {
 /// the wrapper back from ending it. The socket closes when this is dropped,
 /// or `serve` ends however it ends, and the wrapper then ends the program
 /// and everything it started.
+///
+/// Piped, `stdout` and `stderr` carry every byte the program wrote to its
+/// standard output and error, and end once the program and everything the
+/// wrapper reaches have ended, even while a process beyond the wrapper's
+/// reach holds the program's streams. `stdin` is the program's own. The
+/// wrapper ends only once each of `stdout` and `stderr` is read to its end
+/// or dropped.
 pub struct Contained {
     wrapper: Child,
     control: UnixStream,

@@ -1245,6 +1245,109 @@ async fn the_wrapper_runs_the_program_found_and_not_one_of_the_name_on_the_given
     assert!(!other.path().join("args.log").exists());
 }
 
+/// A process outside the wrapper's tree can hold the program's streams only
+/// by opening them anew, which `/proc/PID/fd`
+/// (<https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html>) offers on
+/// Linux alone.
+#[cfg(target_os = "linux")]
+#[test_log::test(tokio::test)]
+async fn the_wrapper_s_output_ends_with_every_byte_while_a_process_beyond_its_reach_holds_the_program_s()
+ {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let held = Turnstile::new(dir.path().join("held"));
+    let lines: Vec<String> = (0..2000).map(|n| format!("line {n}")).collect();
+    let turn = [
+        Step::WriteProcessId(dir.path().join("program.pid")),
+        Step::Say("ready".into()),
+        Step::WaitFor(held.path().into()),
+    ]
+    .into_iter()
+    .chain(lines.iter().cloned().map(Step::Say))
+    .chain([Step::Stderr("last words\n".into()), Step::Exit(0)])
+    .collect();
+    let program = linewright_core::child::Located::on_search_path(
+        fake_claude_turning(dir.path(), turn).to_str().unwrap(),
+        std::ffi::OsStr::new(""),
+    )
+    .unwrap();
+    let mut command =
+        linewright_core::child::contained(Path::new(env!("CARGO_BIN_EXE_lw")), &program);
+    command
+        .args(["-p"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().await.unwrap();
+    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
+    let mut stderr = child.stderr.take().unwrap();
+    let mut ready = String::new();
+    stdout.read_line(&mut ready).await.unwrap();
+    let pid = std::fs::read_to_string(dir.path().join("program.pid")).unwrap();
+    let open = |fd| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(format!("/proc/{}/fd/{fd}", pid.trim()))
+            .unwrap()
+    };
+    let _holders = (open(1), open(2));
+
+    held.turn();
+    let (mut out, mut err) = (String::new(), String::new());
+    let (read_out, read_err) = tokio::join!(
+        stdout.read_to_string(&mut out),
+        stderr.read_to_string(&mut err)
+    );
+    read_out.unwrap();
+    read_err.unwrap();
+
+    assert_eq!(ready, "ready\n");
+    assert_eq!(
+        out,
+        lines
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    );
+    assert_eq!(err, "last words\n");
+    assert!(child.wait().await.unwrap().success());
+}
+
+#[test_log::test(tokio::test)]
+async fn the_wrapper_keeps_the_order_of_its_program_s_output_and_error_when_its_own_are_one_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let turn = (0..200)
+        .flat_map(|n| {
+            [
+                Step::Say(format!("out {n}")),
+                Step::Stderr(format!("err {n}\n")),
+            ]
+        })
+        .collect();
+    let program = linewright_core::child::Located::on_search_path(
+        fake_claude_turning(dir.path(), turn).to_str().unwrap(),
+        std::ffi::OsStr::new(""),
+    )
+    .unwrap();
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut command =
+        linewright_core::child::contained(Path::new(env!("CARGO_BIN_EXE_lw")), &program);
+    command
+        .args(["-p"])
+        .stdin(std::process::Stdio::null())
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer);
+
+    let mut child = command.spawn().await.unwrap();
+    child.wait().await.unwrap();
+    let mut written = String::new();
+    std::io::Read::read_to_string(&mut reader, &mut written).unwrap();
+
+    let expected: String = (0..200).map(|n| format!("out {n}\nerr {n}\n")).collect();
+    assert_eq!(written, expected);
+}
+
 #[test_log::test(tokio::test)]
 async fn a_harness_that_fails_to_start_is_an_infrastructure_failure_naming_why() {
     let dir = tempfile::tempdir().unwrap();
@@ -1780,7 +1883,6 @@ async fn what_a_session_started_ends_once_its_turn_is_dropped() {
 
 /// Claude Code's background commands share its standard output, and a turn
 /// reads that output to its end.
-#[cfg(target_os = "linux")]
 #[test_log::test(tokio::test)]
 async fn a_process_a_session_left_holding_its_output_does_not_hold_the_turn() {
     let dir = tempfile::tempdir().unwrap();
