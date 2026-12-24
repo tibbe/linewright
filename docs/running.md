@@ -266,7 +266,7 @@ host variable to agent sessions:
 | Java | `JAVA_HOME` |
 | Claude Code on Amazon Bedrock | `AWS_*` (and add secret variables such as `AWS_SECRET_ACCESS_KEY` or `AWS_BEARER_TOKEN_BEDROCK` to `secrets`) |
 | Claude Code on Google Vertex AI | `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS` |
-| Other Claude Code flags | Variable names such as `DISABLE_TELEMETRY` or `BASH_DEFAULT_TIMEOUT_MS`, or use a [managed settings file](https://code.claude.com/docs/en/managed-settings) |
+| Other Claude Code flags | Variable names such as `DISABLE_TELEMETRY`, or use a [managed settings file](https://code.claude.com/docs/en/managed-settings) |
 
 To set fixed non-secret values directly, use `session-env`:
 

@@ -103,6 +103,7 @@ fn session_on(dir: &Path, clock: Arc<FakeClock>) -> SessionSpec {
             Duration::from_hours(1),
             HarnessKind::Codex,
         ),
+        session_timeout: Duration::from_hours(1),
         report: Reporter::new(|_| {}),
     }
 }

@@ -15,6 +15,7 @@ use crate::trial::TrialCopy;
 
 /// Each file of Linewright's own prompts, by its path under `prompts/`.
 pub const FILES: &[(&str, &str)] = &[
+    ("claude.md", CLAUDE),
     ("follow-ups/result-error.md", RESULT_ERROR),
     ("follow-ups/usage-limit-reset.md", USAGE_LIMIT_RESET),
     ("parts/attachment-invalid-url.md", ATTACHMENT_INVALID_URL),
@@ -84,6 +85,9 @@ const UNKNOWN_THREAD: &str = include_str!("../prompts/parts/unknown-thread.md");
 const UNKNOWN_THREAD_ANY: &str = include_str!("../prompts/parts/unknown-thread-any.md");
 const UNKNOWN_TYPE: &str = include_str!("../prompts/parts/unknown-type.md");
 const SCORER: &str = include_str!("../prompts/scorer.md");
+
+/// `prompts/claude.md` as sent: Claude Code's harness prompt.
+pub const CLAUDE: &str = include_str!("../prompts/claude.md");
 
 /// The scorer's result schema.
 pub const SCORER_SCHEMA: &str = include_str!("../prompts/scorer.schema.json");

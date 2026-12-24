@@ -1142,6 +1142,7 @@ impl<'a> Opened<'a> {
             environment: settings.environment.clone(),
             gh,
             waits,
+            session_timeout: settings.session_timeout.value,
             report,
         };
         (spec, attachments)

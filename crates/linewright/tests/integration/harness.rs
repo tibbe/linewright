@@ -158,6 +158,7 @@ fn scorer_session(dir: &Path) -> SessionSpec {
             Duration::from_secs(30),
             HarnessKind::Claude,
         ),
+        session_timeout: Duration::from_mins(30),
         report: Reporter::new(|_| {}),
     }
 }
@@ -887,6 +888,32 @@ async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_s
         session_variable(&env, "CLAUDE_CODE_EFFORT_LEVEL"),
         Some("high")
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn every_turn_appends_the_harness_prompt_and_sets_bash_timeouts_to_the_session_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = scorer_session(dir.path());
+    let harness = harness_done(dir.path());
+
+    let turn = harness.start(&session).await.unwrap();
+    harness
+        .resume(&session, &SessionRef::Id(turn.session), "Answer again.")
+        .await
+        .unwrap();
+
+    let turns = turn_args(dir.path());
+    assert_eq!(turns.len(), 2);
+    for args in turns {
+        assert_eq!(
+            flag_value(&args, "--append-system-prompt"),
+            Some(linewright_core::prompts::CLAUDE)
+        );
+        assert_eq!(
+            settings(&args)["env"],
+            json!({"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"})
+        );
+    }
 }
 
 #[test_log::test(tokio::test)]

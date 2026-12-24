@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use linewright_core::child;
@@ -13,6 +14,7 @@ use linewright_core::harness::{
     GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionRef, SessionSpec,
     Turn, TurnLog, UsageLimit, Variables,
 };
+use linewright_core::prompts;
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
 use linewright_core::store::TOKEN_VARIABLES;
@@ -71,6 +73,16 @@ const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
 /// (2.1.339, 2.1.341):
 /// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
 const ACCOUNT_DIALOG: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+/// How long a foreground Bash command runs by default before it times out
+/// and moves to the background, in milliseconds:
+/// <https://code.claude.com/docs/en/env-vars>. It goes in the settings, as
+/// a repository's settings `env` replaces a value from the process
+/// environment, as a prototype of Claude Code 2.1.352 found (#2342).
+const BASH_DEFAULT_TIMEOUT: &str = "BASH_DEFAULT_TIMEOUT_MS";
+/// The most a foreground Bash command may ask to run before it times out,
+/// in milliseconds, set as [`BASH_DEFAULT_TIMEOUT`] is:
+/// <https://code.claude.com/docs/en/env-vars>.
+const BASH_MAX_TIMEOUT: &str = "BASH_MAX_TIMEOUT_MS";
 /// Claude Code's namespaces, whose variables every session is given.
 const PASSED: [&str; 2] = ["ANTHROPIC_*", "CLAUDE_*"];
 /// The variables Claude Code reads a credential from, of those in
@@ -152,7 +164,7 @@ impl Own {
 }
 
 /// Claude Code's settings that Linewright sets for a session itself.
-const SETTINGS: [&str; 8] = [
+const SETTINGS: [&str; 10] = [
     SHELL,
     NO_UPDATES,
     EFFORT,
@@ -161,6 +173,8 @@ const SETTINGS: [&str; 8] = [
     USAGE_LIMIT_RECHECK,
     BACKGROUND_WAIT_CEILING,
     ACCOUNT_DIALOG,
+    BASH_DEFAULT_TIMEOUT,
+    BASH_MAX_TIMEOUT,
 ];
 
 /// Claude Code's program.
@@ -762,7 +776,14 @@ impl InTurnWait {
 /// `clone` is the clone's real path, as Claude Code matches `CLAUDE.md`
 /// files by their absolute paths:
 /// <https://code.claude.com/docs/en/memory#exclude-specific-claude-md-files>.
-fn isolation_args(clone: &Path, model: &Model, effort: Option<Effort>) -> [String; 4] {
+///
+/// The Bash timeouts are both `session_timeout`, whatever Claude Code's own.
+fn isolation_args(
+    clone: &Path,
+    model: &Model,
+    effort: Option<Effort>,
+    session_timeout: Duration,
+) -> [String; 4] {
     let mut excludes = Vec::new();
     for dir in clone.ancestors().skip(1) {
         let pattern = escape_glob(dir.to_string_lossy().trim_end_matches('/'));
@@ -783,6 +804,8 @@ fn isolation_args(clone: &Path, model: &Model, effort: Option<Effort>) -> [Strin
         "skillOverrides": BTreeMap::from(UNUSED_SKILLS.map(|skill| (skill, "off"))),
         "permissions": { "deny": UNUSED_TOOLS },
         "model": model.name().as_str(),
+        "env": BTreeMap::from([BASH_DEFAULT_TIMEOUT, BASH_MAX_TIMEOUT]
+            .map(|name| (name, session_timeout.as_millis().to_string()))),
     });
     if let Some(effort) = effort.filter(|effort| *effort != Effort::Max) {
         settings["effortLevel"] = effort.name().into();
@@ -914,8 +937,19 @@ impl ClaudeCode {
                 "--verbose",
                 "--permission-mode",
                 "bypassPermissions",
+                // On every launch: the system prompt a resumed session has
+                // recorded loses the text once the session is compacted, as
+                // a prototype of Claude Code 2.1.352 found (#2342). Docs:
+                // <https://code.claude.com/docs/en/cli-reference>.
+                "--append-system-prompt",
+                prompts::CLAUDE,
             ])
-            .args(isolation_args(&clone, &spec.model, spec.effort))
+            .args(isolation_args(
+                &clone,
+                &spec.model,
+                spec.effort,
+                spec.session_timeout,
+            ))
             .args(session.args())
             .current_dir(&spec.dir)
             .env_clear()
