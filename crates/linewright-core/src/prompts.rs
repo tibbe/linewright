@@ -167,8 +167,8 @@ pub fn facts(facts: &Facts) -> String {
 /// `prompts/scorer.md`, filled in for a trial of `target`, such as "the
 /// stage triage", against `criteria`, with the trial's output in `trial`
 /// and the scorer's result `schema` as JSON with an indent of two spaces and
-/// its `$ref`s as they are. It ends with the scorer's own result
-/// instructions.
+/// its `$ref`s as they are, then a blank line and [`result`] for the
+/// `schema`, as a stage's prompt ends.
 pub fn scorer(
     facts: &Facts,
     target: &str,
@@ -184,16 +184,16 @@ pub fn scorer(
             ("writes", &trial.writes().display().to_string()),
         ],
     );
-    fill(
+    let prompt = fill(
         SCORER,
         &[
             ("facts", self::facts(facts).trim_end()),
             ("target", target),
             ("criteria", criteria.trim_end()),
             ("trial", trial.trim_end()),
-            ("schema", &schema_text(schema)),
         ],
-    )
+    );
+    ending_with_result(&prompt, schema)
 }
 
 /// A repository's prompt `text`, with `{{facts}}` filled from `facts`, and
@@ -214,6 +214,11 @@ pub fn stage(
             ("event", &json::render(event)),
         ],
     );
+    ending_with_result(&prompt, schema)
+}
+
+/// `prompt`, then a blank line and [`result`] for `schema`.
+fn ending_with_result(prompt: &str, schema: &Value) -> String {
     format!("{}\n\n{}", prompt.trim_end(), result(schema))
 }
 
@@ -491,17 +496,18 @@ mod tests {
     }
 
     #[test_log::test]
-    fn the_scorers_prompt_ends_with_its_own_result_instructions_and_its_schema() {
+    fn the_scorers_prompt_ends_with_the_result_part_for_its_schema() {
         let prompt = scorer_prompt("It is labelled.");
 
-        assert!(prompt.contains("End with your result."), "{prompt}");
-        assert!(prompt.contains("your turn does not end"), "{prompt}");
-        assert!(!prompt.contains("the stage does not end"), "{prompt}");
-        assert!(!prompt.contains("End the stage"), "{prompt}");
         assert!(!prompt.contains("{{"), "{prompt}");
         assert!(
             prompt.ends_with(
-                r##"
+                r##"say why.
+
+End with your result. Your last message is the result: one JSON object that
+matches this JSON Schema, and nothing else. Put no text and no code fence
+around it.
+
 ```json
 {
   "properties": {
@@ -541,12 +547,9 @@ mod tests {
 
         assert_eq!(
             result(&schema),
-            r##"End the stage with your result. Your last message is the result: one JSON
-object that matches this JSON Schema, and nothing else. Put no text and no code
-fence around it.
-
-If you start work in the background, the stage does not end until that work
-ends. You then continue, and your last message after that is the result.
+            r##"End with your result. Your last message is the result: one JSON object that
+matches this JSON Schema, and nothing else. Put no text and no code fence
+around it.
 
 ```json
 {
