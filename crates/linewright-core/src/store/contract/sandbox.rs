@@ -339,6 +339,13 @@ impl Sandbox {
         .await
     }
 
+    /// Pushes to `opened`'s branch a workflow whose one job, named `name`,
+    /// prints `line` and fails, and returns the commit pushed.
+    ///
+    /// # Panics
+    ///
+    /// When the workflow cannot print `line` so that it shows whole only as
+    /// output, as `failing_workflow` states.
     pub async fn fail_check(&self, opened: &Opened, name: &str, line: &str) -> Result<String> {
         let branch = &opened.branch.name;
         let clone = self.clone(branch).await?;
@@ -401,28 +408,65 @@ impl Sandbox {
 }
 
 /// The text of a GitHub Actions workflow that runs on push, whose one job is
-/// named `name`, prints `line` and fails. A line of two or more characters is
-/// split across two step `env` values, so the job's log holds it whole only as
-/// the step's output, not in the workflow or in the values GitHub shows.
+/// named `name`, prints `line` and fails. The line is split across two step
+/// `env` values, so neither the text nor `name` holds it whole.
+///
+/// # Panics
+///
+/// When `line` has fewer than two characters, which no split keeps out of
+/// both halves; when `line` or `name` holds `${{`, which GitHub evaluates in
+/// an `env` value or a job's name
+/// (<https://docs.github.com/en/actions/reference/workflows-and-actions/expressions>);
+/// when `line` holds NUL, which a bash variable cannot hold; when one of its
+/// lines starts with `::` after any leading whitespace, or holds `##[`, which
+/// the runner reads as a workflow command
+/// (<https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands>);
+/// or when the rest of the text or `name` holds `line` whole.
 fn failing_workflow(name: &str, line: &str) -> String {
-    let middle = line.char_indices().nth(line.chars().count() / 2);
-    let (head, tail) = line.split_at(middle.map_or(line.len(), |(at, _)| at));
-    let (name, head, tail) = (yaml_quoted(name), yaml_quoted(head), yaml_quoted(tail));
-    format!(
+    assert!(
+        line.chars().nth(1).is_some(),
+        "a failing workflow prints a line of at least two characters, not {line:?}"
+    );
+    assert!(
+        !line.contains("${{") && !name.contains("${{"),
+        "a failing workflow cannot be named {name:?} and print {line:?}: GitHub evaluates `${{{{`"
+    );
+    assert!(
+        !line.contains('\0'),
+        "a failing workflow cannot print {line:?}: a bash variable cannot hold NUL"
+    );
+    assert!(
+        !line
+            .split(['\n', '\r'])
+            .any(|piece| piece.trim_start().starts_with("::") || piece.contains("##[")),
+        "a failing workflow cannot print {line:?}: the runner reads it as a workflow command"
+    );
+    let (middle, _) = line
+        .char_indices()
+        .nth(line.chars().count() / 2)
+        .expect("a line of two or more characters has a middle one");
+    let (head, tail) = line.split_at(middle);
+    let (quoted_name, head, tail) = (yaml_quoted(name), yaml_quoted(head), yaml_quoted(tail));
+    let text = format!(
         r#"on: push
 jobs:
   failing:
-    name: {name}
+    name: {quoted_name}
     runs-on: ubuntu-latest
     steps:
       - env:
           HEAD: {head}
           TAIL: {tail}
         run: |
-          echo "$HEAD$TAIL"
+          printf '%s\n' "$HEAD$TAIL"
           exit 1
 "#
-    )
+    );
+    assert!(
+        !text.contains(line) && !name.contains(line),
+        "a failing workflow named {name:?} cannot print {line:?}: its text holds the line whole\n{text}"
+    );
+    text
 }
 
 /// `value` as a YAML double-quoted scalar that reads back as `value`. JSON
@@ -570,6 +614,8 @@ pub fn undoes_the_close_before_its_one_reopening(
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use serde_json::Value;
 
     use super::failing_workflow;
@@ -588,38 +634,105 @@ jobs:
           HEAD: "Fai"
           TAIL: "led."
         run: |
-          echo "$HEAD$TAIL"
+          printf '%s\n' "$HEAD$TAIL"
           exit 1
 "#
         );
     }
 
     #[test_log::test]
-    fn a_failing_workflow_reads_back_any_name_and_line_without_holding_the_line_whole() {
+    fn a_failing_workflow_reads_back_any_name_and_line_and_prints_the_line_unchanged() {
         let name = "contract-\"failing\": #1\nnäme\u{7f}\u{2028}end";
-        let line = "Fäiled: \"it\" # broke\nhere\u{7f}\u{85}\u{2028}\u{fffe}.";
-        let text = failing_workflow(name, line);
-        let workflow: Value = serde_saphyr::from_str(&text).expect("the workflow parses");
-        let jobs = workflow["jobs"].as_object().expect("jobs is a map");
-        assert_eq!(jobs.len(), 1, "{text}");
-        let job = jobs.values().next().expect("one job");
-        assert_eq!(job["name"], name);
-        assert_eq!(job["runs-on"], "ubuntu-latest");
-        let steps = job["steps"].as_array().expect("steps is a list");
-        assert_eq!(steps.len(), 1, "{text}");
-        let env = &steps[0]["env"];
-        let (head, tail) = (
-            env["HEAD"].as_str().expect("HEAD is a string"),
-            env["TAIL"].as_str().expect("TAIL is a string"),
-        );
-        assert_eq!(format!("{head}{tail}"), line);
-        assert_ne!(head, line);
-        assert_ne!(tail, line);
-        assert_eq!(steps[0]["run"], "echo \"$HEAD$TAIL\"\nexit 1\n");
-        assert!(!text.contains(line), "{text}");
-        assert!(
-            !text.contains(['\u{85}', '\u{2028}', '\u{2029}']),
-            "a YAML 1.1 parser reads a line break in {text:?}"
-        );
+        for line in [
+            "Fäiled: \"it\" # broke\nhere\u{7f}\u{85}\u{2028}\u{fffe}.",
+            "-neE",
+        ] {
+            let text = failing_workflow(name, line);
+            let workflow: Value = serde_saphyr::from_str(&text).expect("the workflow parses");
+            let jobs = workflow["jobs"].as_object().expect("jobs is a map");
+            assert_eq!(jobs.len(), 1, "{text}");
+            let job = jobs.values().next().expect("one job");
+            assert_eq!(job["name"], name);
+            assert_eq!(job["runs-on"], "ubuntu-latest");
+            let steps = job["steps"].as_array().expect("steps is a list");
+            assert_eq!(steps.len(), 1, "{text}");
+            let env = &steps[0]["env"];
+            let (head, tail) = (
+                env["HEAD"].as_str().expect("HEAD is a string"),
+                env["TAIL"].as_str().expect("TAIL is a string"),
+            );
+            assert_eq!(format!("{head}{tail}"), line);
+            assert_ne!(head, line);
+            assert_ne!(tail, line);
+            assert!(!text.contains(line), "{text}");
+            assert!(
+                !text.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+                "a YAML 1.1 parser reads a line break in {text:?}"
+            );
+            let run = steps[0]["run"].as_str().expect("run is a string");
+            // A step with no `shell` runs as `bash -e {0}`:
+            // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsshell
+            let ran = Command::new("bash")
+                .args(["-e", "-c", run])
+                .env_clear()
+                .env("HEAD", head)
+                .env("TAIL", tail)
+                .output()
+                .expect("bash runs");
+            assert_eq!(ran.status.code(), Some(1), "{line:?}: {ran:?}");
+            assert_eq!(
+                String::from_utf8(ran.stdout).expect("the output is UTF-8"),
+                format!("{line}\n"),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "two characters")]
+    fn a_failing_workflow_rejects_a_one_character_line() {
+        failing_workflow("contract-failing", "x");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "${{")]
+    fn a_failing_workflow_rejects_a_line_holding_an_expression() {
+        failing_workflow("contract-failing", "the ${{ github.sha }}");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "workflow command")]
+    fn a_failing_workflow_rejects_a_line_the_runner_reads_as_a_workflow_command() {
+        failing_workflow("contract-failing", "::error::Failed.");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "workflow command")]
+    fn a_failing_workflow_rejects_a_line_with_a_later_line_the_runner_reads_as_a_command() {
+        failing_workflow("contract-failing", "Failed.\n  ##[group]here");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "NUL")]
+    fn a_failing_workflow_rejects_a_line_holding_nul() {
+        failing_workflow("contract-failing", "Fai\0led.");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "GitHub evaluates")]
+    fn a_failing_workflow_rejects_a_name_holding_an_expression() {
+        failing_workflow("contract-${{ github.sha }}", "Failed.");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "holds the line whole")]
+    fn a_failing_workflow_rejects_a_line_its_text_holds_whole() {
+        failing_workflow("contract-failing", "exit 1");
+    }
+
+    #[test_log::test]
+    #[should_panic(expected = "holds the line whole")]
+    fn a_failing_workflow_rejects_a_line_its_name_holds_whole() {
+        failing_workflow("contract-failing-printed", "printed");
     }
 }
