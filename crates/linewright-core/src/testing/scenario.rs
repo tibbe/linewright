@@ -81,6 +81,8 @@ pub enum Step {
     Ring(PathBuf),
     /// Writes its process group's ID to the file.
     WriteProcessGroup(PathBuf),
+    /// Writes its own process ID to the file.
+    WriteProcessId(PathBuf),
     /// Starts a process in a session of its own that sleeps 300 s, and
     /// writes that process's PID to `pid`.
     LeaveInOwnSession { pid: PathBuf },
