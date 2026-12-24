@@ -31,15 +31,16 @@ pub mod protocol;
 mod translator;
 mod turn;
 mod usage;
+mod usage_limit;
 
 pub use translator::Translator;
 
 use crate::protocol::{
-    ApiKeyLogin, ApiKeyType, ApprovalPolicy, ClientInfo, InitializeParams, SandboxMode, TextInput,
-    TextType, ThreadForkParams, ThreadOpened, ThreadResumeParams, ThreadStartParams,
-    TurnStartParams, TurnStarted, method,
+    ApiKeyLogin, ApiKeyType, ApprovalPolicy, ClientInfo, InitializeParams, RateLimitsRead,
+    RateLimitsReadParams, SandboxMode, TextInput, TextType, ThreadForkParams, ThreadOpened,
+    ThreadResumeParams, ThreadStartParams, TurnStartParams, TurnStarted, method,
 };
-use crate::turn::{Completed, Follower, broken_off, classify};
+use crate::turn::{Completed, Follower, RateLimits, broken_off, classify};
 
 /// OpenAI Codex, running sessions with its settings.
 pub struct Codex(pub HarnessSettings);
@@ -84,6 +85,10 @@ const EPHEMERAL_CREDENTIALS: &str = "cli_auth_credentials_store=\"ephemeral\"";
 /// standard input has closed, before it ends it, and then for its standard
 /// error to close, before it stops reading it.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
+
+/// How long the harness waits for Codex to read the account's rate limits
+/// once the usage limit has ended a turn, before it does without them.
+const RATE_LIMITS_READ_GRACE: Duration = Duration::from_secs(30);
 
 /// What Linewright sets for a session, over any variable of the same name
 /// the session's `environment` gives it. `gh_config` is the configuration
@@ -307,7 +312,9 @@ impl Codex {
         };
         follower.end_output();
         let turn = match conversed {
-            Ok((thread, completed)) => classify(thread, completed, follower.log.tail()),
+            Ok((thread, completed)) => {
+                classify(thread, completed, follower.log.tail(), &chrono::Local)
+            }
             Err(Broken::CannotContinue(why)) => Err(SessionError::CannotContinue(why)),
             Err(Broken::Connection(error)) => {
                 Err(broken_off(&error, exited.as_ref(), follower.log.tail()))
@@ -403,7 +410,12 @@ impl Codex {
         };
         append(&spec.record.join(TURN_LINES), &line.line()).await;
         follower.turn = Some(started.turn.id);
-        let completed = connection.listen(follower).await?;
+        let mut completed = connection.listen(follower).await?;
+        if completed.needs_rate_limits()
+            && let Some(read) = self.rate_limits(connection, follower, &thread).await
+        {
+            completed.rate_limits = read;
+        }
         Ok((thread, completed))
     }
 
@@ -455,6 +467,26 @@ impl Codex {
             )));
         }
         Ok(opened)
+    }
+
+    /// The account's rate limits for the thread `thread`, as Codex reads
+    /// them; `None` where it cannot, as where it is signed in with an API
+    /// key, or does not within [`RATE_LIMITS_READ_GRACE`].
+    async fn rate_limits(
+        &self,
+        connection: &mut Connection,
+        follower: &mut Follower<'_>,
+        thread: &str,
+    ) -> Option<RateLimits> {
+        let params = RateLimitsReadParams {
+            thread_id: thread.to_string(),
+        };
+        tokio::select! {
+            read = connection.call::<RateLimitsRead, _>(method::RATE_LIMITS_READ, json!(params), follower) => {
+                read.ok().map(RateLimits::read)
+            }
+            () = self.0.clock.sleep(RATE_LIMITS_READ_GRACE) => None,
+        }
     }
 
     /// `codex`'s command in the session's directory and environment, and

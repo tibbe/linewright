@@ -2167,6 +2167,7 @@ name = "linewright-codex"
 version = "0.31.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "linewright-core",
  "serde",
  "serde_json",

@@ -176,7 +176,7 @@ Codex asks for, and declines its questions for a person. Codex runs commands in
 the shell it chooses. Because Codex reports token counts without dollar costs,
 Linewright estimates Codex session costs from its built-in pricing catalog,
 counting sub-agents' tokens with their session's. When Codex stops a turn for
-its usage limit, the session fails.
+its usage limit, the session waits for the limit to reset and then continues.
 Linewright copies a Codex session by forking its thread through `thread/fork`,
 and leaves the thread it forked from as it was.
 

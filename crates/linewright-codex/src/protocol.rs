@@ -6,6 +6,9 @@
 //! status, reads as its catch-all. [`drift`] checks them against a schema
 //! that `codex app-server generate-json-schema` wrote.
 
+use std::collections::BTreeMap;
+
+use linewright_core::domain::Timestamp;
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +22,7 @@ pub mod method {
     pub const THREAD_RESUME: &str = "thread/resume";
     pub const THREAD_FORK: &str = "thread/fork";
     pub const TURN_START: &str = "turn/start";
+    pub const RATE_LIMITS_READ: &str = "account/rateLimits/read";
 
     pub const THREAD_STARTED: &str = "thread/started";
     pub const TOKEN_USAGE_UPDATED: &str = "thread/tokenUsage/updated";
@@ -26,6 +30,7 @@ pub mod method {
     pub const ITEM_STARTED: &str = "item/started";
     pub const ITEM_COMPLETED: &str = "item/completed";
     pub const TURN_COMPLETED: &str = "turn/completed";
+    pub const RATE_LIMITS_UPDATED: &str = "account/rateLimits/updated";
 
     pub const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval";
     pub const FILE_CHANGE_APPROVAL: &str = "item/fileChange/requestApproval";
@@ -316,6 +321,9 @@ impl TurnError {
     }
 }
 
+/// The error info of a turn that the usage limit ended.
+pub const USAGE_LIMIT_EXCEEDED: &str = "usageLimitExceeded";
+
 /// The field of an error info's object that carries the HTTP status of the
 /// response it failed on.
 const HTTP_STATUS: &str = "httpStatusCode";
@@ -330,6 +338,84 @@ pub const TRANSIENT_ERRORS: [&str; 6] = [
     "responseStreamDisconnected",
     "responseTooManyFailedAttempts",
 ];
+
+/// The notice that the account's rate limits have changed, which tells
+/// only what has: a window it leaves out is as it was.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitsUpdated {
+    pub rate_limits: RateLimitSnapshot,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitsReadParams {
+    /// The thread whose provider's limits are read.
+    pub thread_id: String,
+}
+
+/// The answer to `account/rateLimits/read`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitsRead {
+    /// The limits of the account's default limit.
+    pub rate_limits: RateLimitSnapshot,
+    /// The limits of each of the account's limits, by its ID.
+    #[serde(default)]
+    pub rate_limits_by_limit_id: Option<BTreeMap<String, RateLimitSnapshot>>,
+}
+
+/// The account's usage of one of its limits, in each of its windows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitSnapshot {
+    /// The limit it is of, such as `codex`.
+    #[serde(default)]
+    pub limit_id: Option<String>,
+    #[serde(default)]
+    pub primary: Option<RateLimitWindow>,
+    #[serde(default)]
+    pub secondary: Option<RateLimitWindow>,
+}
+
+impl RateLimitSnapshot {
+    /// Updates it as `newer`, of the same limit, says: each window `newer`
+    /// tells replaces its own.
+    pub fn update(&mut self, newer: &RateLimitSnapshot) {
+        if newer.primary.is_some() {
+            self.primary = newer.primary;
+        }
+        if newer.secondary.is_some() {
+            self.secondary = newer.secondary;
+        }
+    }
+
+    /// When the limit lifts, as far as the snapshot tells: once every
+    /// window that has reached its limit resets. `None` where no window
+    /// that has reached it says when it resets.
+    pub fn resets_at(&self) -> Option<Timestamp> {
+        [&self.primary, &self.secondary]
+            .into_iter()
+            .flatten()
+            .filter(|window| window.used_percent >= FULL)
+            .filter_map(|window| window.resets_at)
+            .max()
+    }
+}
+
+/// The share of a window used at its limit, in percent.
+const FULL: i64 = 100;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitWindow {
+    #[serde(default)]
+    pub used_percent: i64,
+    /// When the window resets, which Codex tells in seconds since the Unix
+    /// epoch.
+    #[serde(default, with = "chrono::serde::ts_seconds_option")]
+    pub resets_at: Option<Timestamp>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -767,7 +853,7 @@ const SERVER_NOTIFICATIONS: &str = "ServerNotification";
 const SERVER_REQUESTS: &str = "ServerRequest";
 
 /// Each method, the list of its kind, and the definition of its params.
-const METHODS: [(&str, &str, Option<&str>); 20] = [
+const METHODS: [(&str, &str, Option<&str>); 22] = [
     (
         method::INITIALIZE,
         CLIENT_REQUESTS,
@@ -808,6 +894,16 @@ const METHODS: [(&str, &str, Option<&str>); 20] = [
         method::TOKEN_USAGE_UPDATED,
         SERVER_NOTIFICATIONS,
         Some("v2/ThreadTokenUsageUpdatedNotification"),
+    ),
+    (
+        method::RATE_LIMITS_READ,
+        CLIENT_REQUESTS,
+        Some("v2/GetAccountRateLimitsParams"),
+    ),
+    (
+        method::RATE_LIMITS_UPDATED,
+        SERVER_NOTIFICATIONS,
+        Some("v2/AccountRateLimitsUpdatedNotification"),
     ),
     (
         method::TURN_STARTED,
@@ -943,6 +1039,26 @@ fn structs() -> Vec<(Shape, Defined)> {
         (
             shape::<ItemCompleted>(),
             Defined::At("v2/ItemCompletedNotification"),
+        ),
+        (
+            shape::<RateLimitsUpdated>(),
+            Defined::At("v2/AccountRateLimitsUpdatedNotification"),
+        ),
+        (
+            shape::<RateLimitsReadParams>(),
+            Defined::At("v2/GetAccountRateLimitsParams"),
+        ),
+        (
+            shape::<RateLimitsRead>(),
+            Defined::At("v2/GetAccountRateLimitsResponse"),
+        ),
+        (
+            shape::<RateLimitSnapshot>(),
+            Defined::At("v2/RateLimitSnapshot"),
+        ),
+        (
+            shape::<RateLimitWindow>(),
+            Defined::At("v2/RateLimitWindow"),
         ),
         (
             shape::<AgentMessage>(),
@@ -1133,6 +1249,13 @@ fn enums() -> Vec<(Shape, Defined)> {
             Defined::At("v2/CodexErrorInfo"),
         ),
         (
+            Shape {
+                name: "USAGE_LIMIT_EXCEEDED",
+                names: &[USAGE_LIMIT_EXCEEDED],
+            },
+            Defined::At("v2/CodexErrorInfo"),
+        ),
+        (
             shape::<CommandDecision>(),
             Defined::At("CommandExecutionApprovalDecision"),
         ),
@@ -1301,7 +1424,8 @@ enum Listed {
     Taking(Option<String>),
 }
 
-/// Whether the schema's list `list` holds `method`.
+/// Whether the schema's list `list` holds `method`, and the definition of
+/// its params, which it may take or leave out.
 fn method_params(schema: &Value, list: &str, method: &str) -> Listed {
     let message = defined_at(schema, list)
         .and_then(|listed| listed["oneOf"].as_array())
@@ -1314,12 +1438,17 @@ fn method_params(schema: &Value, list: &str, method: &str) -> Listed {
         });
     match message {
         None => Listed::Not,
-        Some(message) => Listed::Taking(
-            message["properties"]["params"]["$ref"]
-                .as_str()
-                .and_then(|reference| reference.strip_prefix("#/definitions/"))
-                .map(str::to_string),
-        ),
+        Some(message) => {
+            let params = &message["properties"]["params"];
+            let optional = params["anyOf"].as_array().into_iter().flatten();
+            Listed::Taking(
+                std::iter::once(params)
+                    .chain(optional)
+                    .find_map(|params| params["$ref"].as_str())
+                    .and_then(|reference| reference.strip_prefix("#/definitions/"))
+                    .map(str::to_string),
+            )
+        }
     }
 }
 
