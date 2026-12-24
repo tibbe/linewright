@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -399,19 +400,50 @@ impl Sandbox {
     }
 }
 
+/// The text of a GitHub Actions workflow that runs on push, whose one job is
+/// named `name`, prints `line` and fails. A line of two or more characters is
+/// split across two step `env` values, so the job's log holds it whole only as
+/// the step's output, not in the workflow or in the values GitHub shows.
 fn failing_workflow(name: &str, line: &str) -> String {
+    let middle = line.char_indices().nth(line.chars().count() / 2);
+    let (head, tail) = line.split_at(middle.map_or(line.len(), |(at, _)| at));
+    let (name, head, tail) = (yaml_quoted(name), yaml_quoted(head), yaml_quoted(tail));
     format!(
-        "name: failing\n\
-         on: push\n\
-         jobs:\n\
-           check:\n\
-             name: {name}\n\
-             runs-on: ubuntu-latest\n\
-             steps:\n\
-               - run: |\n\
-                   echo '{line}'\n\
-                   exit 1\n"
+        r#"on: push
+jobs:
+  failing:
+    name: {name}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HEAD: {head}
+          TAIL: {tail}
+        run: |
+          echo "$HEAD$TAIL"
+          exit 1
+"#
     )
+}
+
+/// `value` as a YAML double-quoted scalar that reads back as `value`. JSON
+/// strings are YAML double-quoted scalars, but YAML forbids DEL, C1 controls,
+/// U+FFFE and U+FFFF raw (<https://yaml.org/spec/1.2.2/#51-character-set>),
+/// and YAML 1.1 parsers, GitHub's among them, read NEL, LS and PS as line
+/// breaks (<https://yaml.org/spec/1.2.2/#54-line-break-characters>).
+fn yaml_quoted(value: &str) -> String {
+    let json = serde_json::to_string(value).expect("a string serializes");
+    let mut quoted = String::with_capacity(json.len());
+    for c in json.chars() {
+        if matches!(
+            c,
+            '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}'
+        ) {
+            write!(quoted, "\\u{:04x}", u32::from(c)).expect("a String takes any write");
+        } else {
+            quoted.push(c);
+        }
+    }
+    quoted
 }
 
 #[expect(
@@ -534,4 +566,60 @@ pub fn undoes_the_close_before_its_one_reopening(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::failing_workflow;
+
+    #[test_log::test]
+    fn a_failing_workflow_is_one_job_named_for_the_check_that_prints_the_line_and_fails() {
+        assert_eq!(
+            failing_workflow("contract-failing-0000abcd", "Failed."),
+            r#"on: push
+jobs:
+  failing:
+    name: "contract-failing-0000abcd"
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HEAD: "Fai"
+          TAIL: "led."
+        run: |
+          echo "$HEAD$TAIL"
+          exit 1
+"#
+        );
+    }
+
+    #[test_log::test]
+    fn a_failing_workflow_reads_back_any_name_and_line_without_holding_the_line_whole() {
+        let name = "contract-\"failing\": #1\nnäme\u{7f}\u{2028}end";
+        let line = "Fäiled: \"it\" # broke\nhere\u{7f}\u{85}\u{2028}\u{fffe}.";
+        let text = failing_workflow(name, line);
+        let workflow: Value = serde_saphyr::from_str(&text).expect("the workflow parses");
+        let jobs = workflow["jobs"].as_object().expect("jobs is a map");
+        assert_eq!(jobs.len(), 1, "{text}");
+        let job = jobs.values().next().expect("one job");
+        assert_eq!(job["name"], name);
+        assert_eq!(job["runs-on"], "ubuntu-latest");
+        let steps = job["steps"].as_array().expect("steps is a list");
+        assert_eq!(steps.len(), 1, "{text}");
+        let env = &steps[0]["env"];
+        let (head, tail) = (
+            env["HEAD"].as_str().expect("HEAD is a string"),
+            env["TAIL"].as_str().expect("TAIL is a string"),
+        );
+        assert_eq!(format!("{head}{tail}"), line);
+        assert_ne!(head, line);
+        assert_ne!(tail, line);
+        assert_eq!(steps[0]["run"], "echo \"$HEAD$TAIL\"\nexit 1\n");
+        assert!(!text.contains(line), "{text}");
+        assert!(
+            !text.contains(['\u{85}', '\u{2028}', '\u{2029}']),
+            "a YAML 1.1 parser reads a line break in {text:?}"
+        );
+    }
 }
