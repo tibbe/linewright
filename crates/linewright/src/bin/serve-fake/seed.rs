@@ -220,8 +220,12 @@ pub async fn split_on_codex(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
-/// What the fake `codex` does on the splitter's turns: says how it splits
-/// the work over two model requests, then answers as `splitting` does.
+/// What the fake `codex` does on the splitter's turns: thinks, runs a
+/// command that fails and one that passes, edits and writes files, calls an
+/// MCP tool and a dynamic one, searches the web, views an image, has a
+/// sub-agent review the pieces, compacts its context, plans, tells an item
+/// of a kind the harness does not know, then answers as `splitting` does,
+/// over two model requests.
 pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
     use linewright::fake_codex::scenario::{Scenario, Step, Usage};
     let said = |text: &str| Step::AgentMessage {
@@ -237,6 +241,25 @@ pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
         },
         thread: None,
     };
+    let started_then_completed = |item: Value, thread: Option<&str>| {
+        let thread = thread.map(str::to_string);
+        vec![
+            Step::Started {
+                item: item.clone(),
+                thread: thread.clone(),
+            },
+            Step::Sleep(BRISK_MILLIS),
+            Step::Completed { item, thread },
+        ]
+    };
+    let command = |id: &str, command: &str, output: &str, exit: i32| {
+        json!({
+            "type": "commandExecution", "id": id, "command": command, "cwd": "",
+            "status": if exit == 0 { "completed" } else { "failed" },
+            "commandActions": [], "aggregatedOutput": output, "exitCode": exit,
+        })
+    };
+    let reasoning = |summary: &[&str]| json!({"type": "reasoning", "id": "rs_1", "summary": summary, "content": []});
     let answer = json!({
         "outcome": "split",
         "outputs": [
@@ -244,17 +267,96 @@ pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
             {"type": "create_issue", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": "lw_figure"},
         ],
     });
-    let steps = vec![
+    let mut steps = vec![
+        Step::Started {
+            item: reasoning(&[]),
+            thread: None,
+        },
         Step::Sleep(BRISK_MILLIS),
+        Step::Completed {
+            item: reasoning(&["**Splitting the work**", "The figure, then its place."]),
+            thread: None,
+        },
         said("Two pieces: the figure, then its place."),
         requested(18_400, 0, 1_250),
-        Step::Sleep(BRISK_MILLIS),
-        said("The pieces do not overlap."),
+    ];
+    steps.extend(started_then_completed(
+        command(
+            "call_1",
+            "cargo test heading",
+            "error: no test named heading\n",
+            101,
+        ),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        command(
+            "call_2",
+            "cargo test",
+            "running 12 tests\ntest result: ok. 12 passed\n",
+            0,
+        ),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        json!({"type": "fileChange", "id": "call_3", "status": "completed", "changes": [
+            {"path": "src/heading.rs", "kind": {"type": "update", "move_path": null},
+             "diff": "@@ -1 +1,2 @@\n fn heading() {}\n+fn duration() {}\n"},
+            {"path": "src/duration.rs", "kind": {"type": "add"},
+             "diff": "pub fn duration() {}\n\npub fn seconds() {}\n"},
+        ]}),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        json!({"type": "mcpToolCall", "id": "call_4", "server": "github", "tool": "get_issue",
+            "status": "completed", "arguments": {"repo": "tibbe/linewright", "number": 1},
+            "result": {"content": [{"type": "text", "text": "Show how long a session took"}]},
+            "error": null}),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        json!({"type": "dynamicToolCall", "id": "call_5", "tool": "lookup_ticket",
+            "status": "failed", "arguments": {"ticket": "2"}, "success": false,
+            "contentItems": [{"type": "inputText", "text": "no such ticket"}]}),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        json!({"type": "webSearch", "id": "ws_1", "query": "session duration format",
+            "action": {"type": "search", "query": "session duration format"}}),
+        None,
+    ));
+    steps.extend(started_then_completed(
+        json!({"type": "imageView", "id": "iv_1", "path": "docs/heading.png"}),
+        None,
+    ));
+    let mut reviewing = started_then_completed(
+        command("call_6", "git diff --stat", " src/heading.rs | 1 +\n", 0),
+        None,
+    );
+    reviewing.push(said("The pieces do not overlap."));
+    steps.extend([
+        Step::SubAgent {
+            role: Some("reviewer".into()),
+            prompt: "Check that the pieces do not overlap".into(),
+            steps: reviewing,
+        },
+        Step::Completed {
+            item: json!({"type": "contextCompaction", "id": "cc_1"}),
+            thread: None,
+        },
+        Step::Completed {
+            item: json!({"type": "plan", "id": "pl_1", "text": "1. The figure\n2. Its place"}),
+            thread: None,
+        },
+        Step::Completed {
+            item: json!({"type": "hologram", "id": "ho_1", "shape": "cube"}),
+            thread: None,
+        },
         Step::Sleep(BRISK_MILLIS),
         said(&answer.to_string()),
         requested(21_900, 17_800, 2_300),
         Step::Complete,
-    ];
+    ]);
     Scenario {
         stages: std::collections::BTreeMap::from([("split".into(), steps)]),
         ..Scenario::default()

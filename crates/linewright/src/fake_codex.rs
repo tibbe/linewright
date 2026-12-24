@@ -17,7 +17,7 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use scenario::{
     KeptThread, KeptTurn, RECEIVED_SUFFIX, STAGE_VARIABLE, Scenario, Step, THREADS_SUFFIX, Threads,
-    Usage, thread_id, turn_id,
+    Usage, sub_agent_thread, sub_agent_turn, thread_id, turn_id,
 };
 use serde_json::{Value, json};
 
@@ -79,6 +79,7 @@ pub fn main() -> anyhow::Result<()> {
         opened: None,
         next_request: 0,
         usage: BTreeMap::new(),
+        sub_agents: 0,
     };
     server.serve()
 }
@@ -115,6 +116,8 @@ struct Server {
     /// What the requests of each thread it does not keep, such as a
     /// sub-agent's, have used.
     usage: BTreeMap<String, Usage>,
+    /// How many sub-agents it has spawned.
+    sub_agents: usize,
 }
 
 type Answer = Result<Value, (i64, String)>;
@@ -430,6 +433,17 @@ impl Server {
                 };
                 token_usage(&thread, &turn.id, usage, total)?;
             }
+            Step::Started { item, thread } => {
+                item_started(turn, thread.as_deref().unwrap_or(&turn.thread), &item)?;
+            }
+            Step::Completed { item, thread } => {
+                item_completed(turn, thread.as_deref().unwrap_or(&turn.thread), &item)?;
+            }
+            Step::SubAgent {
+                role,
+                prompt,
+                steps,
+            } => return self.sub_agent(turn, index, role.as_deref(), &prompt, steps),
             Step::Stream(messages) => {
                 for message in messages {
                     say(&message.to_string())?;
@@ -465,6 +479,63 @@ impl Server {
             Step::Hang => std::thread::sleep(HANGS_FOR),
             Step::Exit(status) => return Ok(Some(status)),
         }
+        Ok(None)
+    }
+
+    /// Spawns a sub-agent of `role` from `turn`'s thread, sent `prompt`, as
+    /// the `index`th step of `turn`, and carries out `steps` in its turn,
+    /// returning the status to exit with if a step ends the fake.
+    fn sub_agent(
+        &mut self,
+        turn: &InTurn,
+        index: usize,
+        role: Option<&str>,
+        prompt: &str,
+        steps: Vec<Step>,
+    ) -> anyhow::Result<Option<i32>> {
+        let spawn = |status: &str, receivers: &[&str]| {
+            json!({
+                "type": "collabAgentToolCall",
+                "id": format!("{}-{index}", turn.id),
+                "tool": "spawnAgent",
+                "status": status,
+                "senderThreadId": turn.thread,
+                "receiverThreadIds": receivers,
+                "prompt": prompt,
+                "model": null,
+                "reasoningEffort": null,
+                "agentsStates": {},
+            })
+        };
+        self.sub_agents += 1;
+        let thread = sub_agent_thread(self.sub_agents);
+        let in_sub_agent = InTurn {
+            thread: thread.clone(),
+            id: sub_agent_turn(self.sub_agents),
+            prompt: prompt.to_string(),
+        };
+        item_started(turn, &turn.thread, &spawn("inProgress", &[]))?;
+        notify(
+            "thread/started",
+            &json!({"thread": {
+                "id": thread,
+                "parentThreadId": turn.thread,
+                "agentRole": role,
+                "agentNickname": null,
+                "status": {"type": "active", "activeFlags": []},
+            }}),
+        )?;
+        item_completed(turn, &turn.thread, &spawn("completed", &[&thread]))?;
+        notify(
+            "turn/started",
+            &json!({"threadId": thread, "turn": turn_json(&in_sub_agent.id, "inProgress", &Value::Null)}),
+        )?;
+        for (n, step) in steps.into_iter().enumerate() {
+            if let Some(status) = self.carry_out(step, n, &in_sub_agent)? {
+                return Ok(Some(status));
+            }
+        }
+        completed(&in_sub_agent, "completed", &Value::Null)?;
         Ok(None)
     }
 
@@ -568,14 +639,23 @@ fn notify(method: &str, params: &Value) -> anyhow::Result<()> {
 
 /// Tells `item` of `turn` started and completed in `thread`.
 fn item(turn: &InTurn, thread: &str, item: &Value) -> anyhow::Result<()> {
-    let at = now_millis();
+    item_started(turn, thread, item)?;
+    item_completed(turn, thread, item)
+}
+
+/// Tells `item` of `turn` started in `thread`.
+fn item_started(turn: &InTurn, thread: &str, item: &Value) -> anyhow::Result<()> {
     notify(
         "item/started",
-        &json!({"item": item, "threadId": thread, "turnId": turn.id, "startedAtMs": at}),
-    )?;
+        &json!({"item": item, "threadId": thread, "turnId": turn.id, "startedAtMs": now_millis()}),
+    )
+}
+
+/// Tells `item` of `turn` completed in `thread`.
+fn item_completed(turn: &InTurn, thread: &str, item: &Value) -> anyhow::Result<()> {
     notify(
         "item/completed",
-        &json!({"item": item, "threadId": thread, "turnId": turn.id, "completedAtMs": at}),
+        &json!({"item": item, "threadId": thread, "turnId": turn.id, "completedAtMs": now_millis()}),
     )
 }
 

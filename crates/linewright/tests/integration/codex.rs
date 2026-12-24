@@ -309,6 +309,48 @@ async fn a_turn_keeps_its_prompt_and_its_threads_messages_in_the_sessions_output
 }
 
 #[test_log::test(tokio::test)]
+async fn a_sub_agents_work_reaches_the_sessions_output_under_the_call_that_spawned_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(
+        dir.path(),
+        vec![
+            Step::SubAgent {
+                role: Some("reviewer".into()),
+                prompt: "Review the diff.".into(),
+                steps: vec![said("Looks right.")],
+            },
+            said("Done."),
+            Step::Complete,
+        ],
+    );
+
+    let turn = harness.start(&session(dir.path())).await.unwrap();
+
+    let spawn = format!("{}-1", turn_id(1));
+    let said_under: Vec<(transcript::Thread, String)> = records(dir.path())
+        .into_iter()
+        .filter_map(|record| {
+            if let Record::Message { thread, text, .. } = record {
+                Some((thread, text))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        said_under,
+        [
+            (
+                transcript::Thread::SubAgent { call: spawn },
+                "Looks right.".into()
+            ),
+            (transcript::Thread::Main, "Done.".into()),
+        ]
+    );
+    assert_eq!(turn.message, "Done.");
+}
+
+#[test_log::test(tokio::test)]
 async fn a_later_turn_resumes_the_thread_of_the_earlier_by_its_id() {
     let dir = tempfile::tempdir().unwrap();
     let log = |then: Vec<Step>| {
