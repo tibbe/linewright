@@ -30,6 +30,10 @@
 //! splitter runs its sessions on Antigravity, through `fake-agy` playing the
 //! seed's scenario for it. With `SERVE_FAKE_CODEX` set, it runs them on
 //! Codex instead, through `fake-codex` playing the seed's scenario for it.
+//! With `SERVE_FAKE_CODEX_USAGE_LIMIT` set too, each splitter's session on
+//! Codex reaches the usage limit in its first turn, which resets two minutes
+//! after `serve-fake` starts, and its thread then goes on as the seed's
+//! scenario's.
 //! With `SERVE_FAKE_DAILY_COST` set, `max-daily-cost` is 20 and the seed's
 //! runs' turns cost more than that today, so that the daily cost limit holds
 //! runs about to start, such as `SERVE_FAKE_WAITS`'s ticket's.
@@ -267,9 +271,14 @@ fn fake_agy(dir: &Path, fake_agy: &Path) -> Result<String> {
 fn fake_codex(dir: &Path, fake_codex: &Path, clock: &dyn Clock) -> Result<String> {
     let program = dir.join("codex");
     std::os::unix::fs::symlink(fake_codex, &program)?;
+    let seeded = if std::env::var_os(CODEX_USAGE_LIMIT).is_some() {
+        seed::codex_usage_limit_scenario((clock.now() + CODEX_RESETS_AFTER).timestamp())
+    } else {
+        seed::codex_scenario()
+    };
     let scenario = linewright::fake_codex::scenario::Scenario {
         stamped_ahead_millis: Some(ahead_millis(clock)),
-        ..seed::codex_scenario()
+        ..seeded
     };
     std::fs::write(dir.join("codex.json"), serde_json::to_string(&scenario)?)?;
     program
@@ -285,6 +294,14 @@ const ANTIGRAVITY: &str = "SERVE_FAKE_ANTIGRAVITY";
 /// The variable that, set, has the seed's splitter run its sessions on
 /// Codex, through `fake-codex`.
 const CODEX: &str = "SERVE_FAKE_CODEX";
+
+/// The variable that, set with [`CODEX`], has each splitter's session on
+/// Codex reach the usage limit in its first turn.
+const CODEX_USAGE_LIMIT: &str = "SERVE_FAKE_CODEX_USAGE_LIMIT";
+
+/// How long after `serve-fake` starts the usage limit of
+/// [`CODEX_USAGE_LIMIT`] resets.
+const CODEX_RESETS_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
 /// The variable that names the work directory to keep.
 const WORK_DIR: &str = "SERVE_FAKE_WORK_DIR";

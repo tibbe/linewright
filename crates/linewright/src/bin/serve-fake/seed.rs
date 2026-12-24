@@ -363,6 +363,35 @@ pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
     }
 }
 
+/// What the fake `codex` does on the splitter's turns, as
+/// [`codex_scenario`], but for the first turn of each thread: it starts, then
+/// reaches the usage limit, whose window resets at `resets_at`, in Unix seconds. The
+/// thread resumed after the reset answers as [`codex_scenario`]'s does.
+pub fn codex_usage_limit_scenario(resets_at: i64) -> linewright::fake_codex::scenario::Scenario {
+    use linewright::fake_codex::scenario::Step;
+    let mut scenario = codex_scenario();
+    let split = scenario.stages.remove("split").unwrap_or_default();
+    let limited = vec![
+        Step::Sleep(BRISK_MILLIS),
+        Step::AgentMessage {
+            text: "Two pieces: the figure, then its place.".into(),
+            thread: None,
+        },
+        Step::RateLimits(json!({
+            "limitId": "codex",
+            "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": resets_at},
+            "secondary": {"usedPercent": 41, "windowDurationMins": 10_080, "resetsAt": resets_at + 86_400},
+        })),
+        Step::Fail {
+            info: json!("usageLimitExceeded"),
+            message: "You’ve hit your usage limit. Try again later.".into(),
+        },
+    ];
+    scenario.stages.insert("split".into(), limited);
+    scenario.resumed = Some(split);
+    scenario
+}
+
 /// What the fake `agy` does on the splitter's turns: reads, runs a command
 /// that fails and one that passes, writes a file, has a sub-agent review the
 /// pieces, then answers as `splitting` does.
