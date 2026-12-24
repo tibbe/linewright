@@ -778,6 +778,12 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
                 .to_string(),
         ),
         (
+            "session-env:\n  LINEWRIGHT_FOO: x\n",
+            "the setting `session-env` sets `LINEWRIGHT_FOO`: `LINEWRIGHT_*` variables are \
+             Linewright's own"
+                .to_string(),
+        ),
+        (
             "session-timeout: long\n",
             "the setting `session-timeout` is \"long\": expected number at 0".to_string(),
         ),

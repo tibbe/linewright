@@ -2241,6 +2241,20 @@ fn a_worker_whose_variables_an_environment_cannot_hold_or_that_are_never_passed_
         ],
     );
     assert_problems(
+        &worker("    session-env:\n      LINEWRIGHT_FOO: x\n"),
+        &[
+            "the worker `w`: the setting `session-env` sets `LINEWRIGHT_FOO`: `LINEWRIGHT_*` \
+           variables are Linewright's own",
+        ],
+    );
+    assert_problems(
+        &worker("    session-pass-env: [LINEWRIGHT_*]\n"),
+        &[
+            "the worker `w`: the setting `session-pass-env` names `LINEWRIGHT_*`: \
+           `LINEWRIGHT_*` variables are Linewright's own",
+        ],
+    );
+    assert_problems(
         &worker("    session-pass-env: [A*B]\n"),
         &["the worker `w`: the setting `session-pass-env` names `A*B`: a `*` can only end a name"],
     );

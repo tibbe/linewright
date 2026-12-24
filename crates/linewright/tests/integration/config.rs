@@ -1078,7 +1078,6 @@ fn a_mistake_in_session_env_in_the_file_is_an_error_naming_the_file_and_the_sett
 fn session_env_setting_a_variable_linewright_may_set_itself_is_an_error() {
     for name in [
         "TMPDIR",
-        "LINEWRIGHT_CONTAIN_MARK",
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "CLAUDE_SCRIPTED_SHELL",
@@ -1091,14 +1090,21 @@ fn session_env_setting_a_variable_linewright_may_set_itself_is_an_error() {
 }
 
 #[test_log::test]
-fn session_pass_env_naming_a_credential_of_linewrights_is_an_error_saying_why() {
-    for name in [
-        "GH_TOKEN",
-        "GITHUB_TOKEN",
-        "LINEWRIGHT_SESSION_GITHUB_TOKEN",
-        "LINEWRIGHT_WEBHOOK_SECRET",
-        "LINEWRIGHT_GOOGLE_CLIENT_SECRET",
-        "LINEWRIGHT_GITHUB_CLIENT_SECRET",
+fn session_env_setting_a_linewright_variable_is_an_error_saying_they_are_linewrights_own() {
+    let error = resolve(&[], &[], Some("session-env:\n  LINEWRIGHT_FOO: x\n")).unwrap_err();
+
+    assert!(error.contains("`LINEWRIGHT_FOO`"), "{error}");
+    assert!(
+        error.contains("`LINEWRIGHT_*` variables are Linewright's own"),
+        "{error}"
+    );
+}
+
+#[test_log::test]
+fn session_pass_env_naming_a_github_token_or_a_linewright_variable_is_an_error_saying_why() {
+    for (name, says) in [
+        ("GH_TOKEN", "never given"),
+        ("LINEWRIGHT_WEBHOOK_SECRET", "Linewright's own"),
     ] {
         let error = resolve(
             &["--session-pass-env", &format!("CARGO_HOME,{name}")],
@@ -1109,7 +1115,7 @@ fn session_pass_env_naming_a_credential_of_linewrights_is_an_error_saying_why() 
 
         assert!(error.contains("session-pass-env"), "{error}");
         assert!(error.contains(&format!("`{name}`")), "{error}");
-        assert!(error.contains("never given"), "{error}");
+        assert!(error.contains(says), "{error}");
     }
 }
 
@@ -1132,10 +1138,10 @@ fn a_wrong_name_in_session_pass_env_is_blamed_on_the_layer_that_gave_it() {
 }
 
 #[test_log::test]
-fn a_session_pass_env_pattern_matching_a_credential_of_linewrights_is_no_error() {
-    let config = resolve(&["--session-pass-env", "GH_*,LINEWRIGHT_*"], &[], None);
+fn a_session_pass_env_pattern_matching_a_variable_of_linewrights_is_no_error() {
+    let config = resolve(&["--session-pass-env", "LINE*,GH_*"], &[], None);
 
-    assert!(config.is_ok());
+    assert!(config.is_ok(), "{config:?}");
 }
 
 #[test_log::test]
