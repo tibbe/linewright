@@ -130,7 +130,9 @@ and `session-pass-env`. Each session inherits them from its worker
   covers itself, and a name ending in `*` covers every name with that prefix.
 - **Operator changes.** Changes to operator `session-env` or `session-pass-env`
   apply only to runs started afterward. Earlier runs keep their original values
-  across restarts and resumes.
+  across restarts and resumes, except that upgrading Linewright drops any
+  `LINEWRIGHT_*` entry an earlier release accepted, which sessions are never
+  given.
 - **`scorer`.** A scorer session does not belong to a worker. It reads `model`,
   `effort`, and `session-timeout` from `scorer`, falling back to pipeline-wide
   values for omitted keys. `scorer`'s `session-pass-env` and `session-env`
