@@ -1392,6 +1392,242 @@ async fn a_resumed_threads_turn_counts_its_own_requests_and_none_of_its_earlier_
     );
 }
 
+/// The message Codex 0.180.0 ends a turn for the usage limit with, saying
+/// `try_again`, such as `later`:
+/// <https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/error.rs>.
+fn usage_limit_message(try_again: &str) -> String {
+    format!("You’ve hit your usage limit. Try again {try_again}.")
+}
+
+/// The step that ends a turn for the usage limit, its message saying
+/// `try_again`.
+fn usage_limit(try_again: &str) -> Step {
+    Step::Fail {
+        info: json!("usageLimitExceeded"),
+        message: usage_limit_message(try_again),
+    }
+}
+
+/// A `RateLimitSnapshot` of a primary window used `primary` percent and a
+/// secondary used `secondary` percent, resetting at the times given, in
+/// Unix seconds.
+fn snapshot(primary: (i64, i64), secondary: (i64, i64)) -> Value {
+    let window = |(used, resets_at): (i64, i64)| json!({"usedPercent": used, "windowDurationMins": 300, "resetsAt": resets_at});
+    json!({
+        "limitId": "codex", "limitName": null,
+        "primary": window(primary), "secondary": window(secondary),
+        "credits": null, "planType": "plus", "rateLimitReachedType": "rate_limit_reached",
+    })
+}
+
+/// The time of the fake clock `seconds` from its start, in Unix seconds.
+fn unix_seconds_in(seconds: i64) -> i64 {
+    use linewright_core::clock::Clock as _;
+    FakeClock::new().now().timestamp() + seconds
+}
+
+/// The usage limit a turn that carries out `scenario` ends with, and the
+/// params of each `account/rateLimits/read` it sent.
+async fn limited_by(scenario: Scenario) -> (linewright_core::harness::UsageLimit, Vec<Value>) {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = running(dir.path(), &scenario);
+
+    let error = harness.start(&session(dir.path())).await.unwrap_err();
+
+    let SessionError::UsageLimit { limit, session } = error else {
+        panic!("expected the usage limit, got {error:?}");
+    };
+    assert_eq!(session, thread_id(1));
+    (limit, requests(dir.path(), "account/rateLimits/read"))
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_resets_when_the_window_at_its_limit_in_the_latest_update_does() {
+    let (limit, read) = limited_by(Scenario {
+        turn: vec![
+            said("Starting."),
+            Step::RateLimits(snapshot(
+                (100, unix_seconds_in(60)),
+                (20, unix_seconds_in(7200)),
+            )),
+            Step::RateLimits(snapshot(
+                (40, unix_seconds_in(600)),
+                (100, unix_seconds_in(3600)),
+            )),
+            usage_limit("later"),
+        ],
+        rate_limits: Some(snapshot(
+            (100, unix_seconds_in(60)),
+            (0, unix_seconds_in(60)),
+        )),
+        ..Scenario::default()
+    })
+    .await;
+
+    assert_eq!(limit.resets_at.timestamp(), unix_seconds_in(3600));
+    assert_eq!(read, Vec::<Value>::new());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_without_an_update_in_its_turn_resets_when_codex_reads_it_does() {
+    let (limit, read) = limited_by(Scenario {
+        turn: vec![said("Starting."), usage_limit("later")],
+        rate_limits: Some(snapshot(
+            (100, unix_seconds_in(1800)),
+            (35, unix_seconds_in(86_400)),
+        )),
+        ..Scenario::default()
+    })
+    .await;
+
+    assert_eq!(limit.resets_at.timestamp(), unix_seconds_in(1800));
+    assert_eq!(read, [json!({"threadId": thread_id(1)})]);
+}
+
+/// How Codex 0.180.0 says when the usage limit resets, at `resets_at`, in
+/// the time zone it runs in, the clock reading `now`:
+/// <https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/error.rs>.
+fn try_again_at(
+    resets_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
+    use chrono::Datelike as _;
+    let local = resets_at.with_timezone(&chrono::Local);
+    if local.date_naive() == now.with_timezone(&chrono::Local).date_naive() {
+        return format!("at {}", local.format("%-I:%M %p"));
+    }
+    let suffix = match local.day() {
+        11..=13 => "th",
+        day if day % 10 == 1 => "st",
+        day if day % 10 == 2 => "nd",
+        day if day % 10 == 3 => "rd",
+        _ => "th",
+    };
+    format!(
+        "at {}",
+        local.format(&format!("%b %-d{suffix}, %Y %-I:%M %p"))
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_codex_reads_of_a_limit_beside_its_default_resets_when_that_does() {
+    let mut other = snapshot((100, unix_seconds_in(5400)), (60, unix_seconds_in(86_400)));
+    other["limitId"] = json!("codex_other");
+    let (limit, _) = limited_by(Scenario {
+        turn: vec![usage_limit("later")],
+        rate_limits: Some(snapshot(
+            (50, unix_seconds_in(1800)),
+            (35, unix_seconds_in(86_400)),
+        )),
+        rate_limits_by_limit_id: Some(json!({"codex_other": other})),
+        ..Scenario::default()
+    })
+    .await;
+
+    assert_eq!(limit.resets_at.timestamp(), unix_seconds_in(5400));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_codex_tells_no_window_of_resets_a_minute_after_the_time_its_message_states()
+{
+    use chrono::{Datelike as _, TimeZone as _, Timelike as _};
+    use linewright_core::clock::Clock as _;
+    let now = FakeClock::new().now();
+    let later_today = (now + chrono::TimeDelta::minutes(90))
+        .with_second(0)
+        .unwrap()
+        .with_nanosecond(0)
+        .unwrap();
+    let next_month = now.with_timezone(&chrono::Local).date_naive() + chrono::Months::new(1);
+    let on_day = |day| {
+        chrono::Local
+            .with_ymd_and_hms(next_month.year(), next_month.month(), day, 15, 30, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let mut resets = vec![later_today];
+    resets.extend([1, 2, 3, 11, 12, 13, 21, 22, 23, 28].map(on_day));
+    for resets_at in resets {
+        let stated = try_again_at(resets_at, now);
+
+        let (limit, _) = limited_by(Scenario {
+            turn: vec![usage_limit(&stated)],
+            ..Scenario::default()
+        })
+        .await;
+
+        assert_eq!(
+            limit.resets_at,
+            resets_at + chrono::TimeDelta::minutes(1),
+            "{stated}"
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_resets_by_the_windows_each_update_left_as_they_were() {
+    let (limit, _) = limited_by(Scenario {
+        turn: vec![
+            Step::RateLimits(snapshot(
+                (100, unix_seconds_in(3600)),
+                (20, unix_seconds_in(7200)),
+            )),
+            Step::RateLimits(json!({
+                "limitId": "codex",
+                "secondary": {"usedPercent": 25, "resetsAt": unix_seconds_in(7200)},
+            })),
+            usage_limit("later"),
+        ],
+        ..Scenario::default()
+    })
+    .await;
+
+    assert_eq!(limit.resets_at.timestamp(), unix_seconds_in(3600));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_resets_once_each_limit_at_it_does_whatever_limit_codex_last_updated() {
+    let mut other = snapshot((10, unix_seconds_in(60)), (5, unix_seconds_in(600)));
+    other["limitId"] = json!("codex_other");
+    let (limit, _) = limited_by(Scenario {
+        turn: vec![
+            Step::RateLimits(snapshot(
+                (100, unix_seconds_in(3600)),
+                (20, unix_seconds_in(7200)),
+            )),
+            Step::RateLimits(other),
+            usage_limit("later"),
+        ],
+        ..Scenario::default()
+    })
+    .await;
+
+    assert_eq!(limit.resets_at.timestamp(), unix_seconds_in(3600));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_with_no_reset_to_be_had_fails_on_its_infrastructure() {
+    let error = ended_with(vec![
+        Step::RateLimits(snapshot(
+            (60, unix_seconds_in(60)),
+            (20, unix_seconds_in(7200)),
+        )),
+        usage_limit("later"),
+    ])
+    .await;
+
+    let SessionError::Infrastructure(why) = error else {
+        panic!("expected an infrastructure failure, got {error:?}");
+    };
+    assert_eq!(
+        why,
+        format!(
+            "the harness ended the turn for the usage limit without saying when it resets ({})",
+            usage_limit_message("later")
+        )
+    );
+}
+
 #[test_log::test(tokio::test)]
 async fn a_forked_threads_turn_counts_its_own_requests_and_none_of_the_thread_it_forked() {
     let dir = tempfile::tempdir().unwrap();
@@ -1421,4 +1657,147 @@ async fn a_forked_threads_turn_counts_its_own_requests_and_none_of_the_thread_it
             [("gpt-5.5".into(), spent(1500, 200, 0, 500))].into()
         ))]
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_rate_limit_codex_retries_is_no_usage_limit_and_the_turn_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(
+        dir.path(),
+        [
+            vec![
+                said("Starting."),
+                Step::Error {
+                    info: json!("rateLimitExceeded"),
+                    message: "Rate limit reached for requests per minute.".into(),
+                    will_retry: true,
+                },
+            ],
+            answering(&json!({"outcome": "triaged"})),
+        ]
+        .concat(),
+    );
+
+    let turn = harness.start(&session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.message, r#"{"outcome":"triaged"}"#);
+}
+
+/// Scores, as the benchmark runner does, a trial of a triage task kept
+/// under `under`, its scorer on `codex/gpt-5.5`, run by the fake `codex`
+/// carrying out `scenario`, and any session on Claude Code by a fake
+/// `claude` that answers nothing: the score kept and the usage limits held,
+/// one value after another. Once a usage limit is held, the clock moves on
+/// past `resets_at`.
+async fn scored_on_codex(
+    under: &Path,
+    scenario: &Scenario,
+    resets_at: i64,
+) -> (Value, Vec<linewright_core::usage_limit::UsageLimitsHeld>) {
+    use linewright_claude::ClaudeCode;
+    use linewright_core::clock::Clock as _;
+    use linewright_core::harness::Harnesses;
+    use linewright_core::work_settings::RepoSettings;
+    use linewright_shell::task::Task;
+    use linewright_shell::testing::{config, edit_work, triage_output, trial_runs};
+    use linewright_shell::trial::scorer::{self, ScorerRecord};
+
+    let (task, out) = triage_output(under, "done").await;
+    let task = Task::open(&task).await.unwrap();
+    let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
+    let record = ScorerRecord::make(&scoreable, task.start()).unwrap();
+    let mut config = config(&under.join("work").join(linewright_core::testing::REPO)).await;
+    edit_work(&mut config, |work| {
+        work.file.model = Some(model("codex/gpt-5.5"));
+        work.file.effort = Some(Effort::High);
+    });
+    let winding_up = config.winding_up.clone();
+    let clock = Arc::new(FakeClock::new());
+    let (runner_under, held) = trial_runs::under_reporting(clock.clone());
+    let programs = under.join("programs");
+    std::fs::create_dir_all(&programs).unwrap();
+    let codex = fake_codex_running(&programs, scenario);
+    let claudes = under.join("claude");
+    std::fs::create_dir_all(&claudes).unwrap();
+    let claude = crate::programs::fake_claude(&claudes, "Nothing.");
+    let harnesses = Harnesses::new(|kind| -> Arc<dyn Harness> {
+        match kind {
+            HarnessKind::Codex => Arc::new(codex_on(&codex, clock.clone())),
+            HarnessKind::Claude | HarnessKind::Antigravity => {
+                Arc::new(ClaudeCode(codex_on(&claude, clock.clone()).0))
+            }
+        }
+    });
+
+    let repo = RepoSettings::default();
+    let (scored, ()) = tokio::join!(
+        scorer::run(
+            &task,
+            &scoreable,
+            record,
+            harnesses,
+            config,
+            &repo,
+            &runner_under,
+        ),
+        async {
+            held.until(|values| values.last().is_some_and(|limits| !limits.is_empty()))
+                .await;
+            let past = resets_at - clock.now().timestamp() + 30;
+            clock.advance(chrono::TimeDelta::seconds(past));
+        }
+    );
+    winding_up.wait().await;
+    let score = scored.unwrap_or_else(|e| panic!("scoring: {e:?}"));
+    scorer::keep(&scoreable, score).unwrap();
+    (
+        linewright_shell::testing::scores::score_in(&out),
+        held.values(),
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_usage_limit_on_codex_holds_only_what_runs_on_codex_and_resumes_its_thread_once_it_resets()
+ {
+    let under = tempfile::tempdir().unwrap();
+    let programs = under.path().join("programs");
+    let log = vec![Step::Log {
+        dir: programs.clone(),
+    }];
+    let resets_at = unix_seconds_in(1800);
+    let scored = linewright_shell::testing::scores::scored_as("pass", &[]).message;
+    let scenario = Scenario {
+        turn: [
+            log.clone(),
+            vec![
+                Step::RateLimits(snapshot((100, resets_at), (30, unix_seconds_in(86_400)))),
+                usage_limit("later"),
+            ],
+        ]
+        .concat(),
+        resumed: Some([log, vec![said(&scored), Step::Complete]].concat()),
+        ..Scenario::default()
+    };
+
+    let (score, held) = scored_on_codex(under.path(), &scenario, resets_at).await;
+
+    assert_eq!(score["correctness"]["verdict"], "pass");
+    let [during, after] = held.as_slice() else {
+        panic!("a hold, then none: {held:?}");
+    };
+    assert_eq!(during.keys().collect::<Vec<_>>(), [&HarnessKind::Codex]);
+    assert_eq!(
+        during[&HarnessKind::Codex]
+            .resets_at
+            .map(|at| at.timestamp()),
+        Some(resets_at)
+    );
+    assert!(after.is_empty(), "{after:?}");
+    let [_, resumed] = turns(&programs).try_into().unwrap();
+    assert_eq!(
+        resumed.prompt,
+        linewright_core::prompts::usage_limit_reset()
+    );
+    let [resumed_thread] = requests(&programs, "thread/resume").try_into().unwrap();
+    assert_eq!(resumed_thread["threadId"], thread_id(1));
 }

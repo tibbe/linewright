@@ -2,11 +2,12 @@
 //! to each request of the server's, what the turn's notifications tell, and
 //! the outcome of the turn they end.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 
 use linewright_core::cost::TurnSpend;
-use linewright_core::harness::{SessionError, Turn, TurnLog};
+use linewright_core::domain::Timestamp;
+use linewright_core::harness::{SessionError, Turn, TurnLog, UsageLimit};
 use linewright_core::json_rpc::{self, Handler, Refusal};
 use linewright_core::redaction::Redaction;
 use linewright_core::transcript::{self, Translator as _};
@@ -16,8 +17,9 @@ use crate::Translator;
 use crate::protocol::{
     CommandApproval, CommandDecision, Elicitation, ElicitationAction, FileChangeApproval,
     FileChangeDecision, GrantScope, Item, ItemCompleted, PermissionsGrant, PermissionsRequest,
-    Review, ReviewDecision, ThreadStarted, TokenUsage, TokenUsageUpdated, TurnCompleted, TurnError,
-    TurnStatus, method,
+    RateLimitSnapshot, RateLimitsRead, RateLimitsUpdated, Review, ReviewDecision, ThreadStarted,
+    TokenUsage, TokenUsageUpdated, TurnCompleted, TurnError, TurnStatus, USAGE_LIMIT_EXCEEDED,
+    method,
 };
 use crate::usage::Usage;
 
@@ -68,11 +70,87 @@ pub(crate) fn answer(method: &str, params: Value) -> Result<Value, Refusal> {
     Ok(answer)
 }
 
-/// How the session's own turn ended, as `turn/completed` told it, and the
-/// text of the last message of the session's own thread it completed.
+/// How the session's own turn ended, as `turn/completed` told it, when the
+/// harness read that it had, the text of the last message of the session's
+/// own thread it completed, and the account's rate limits, as far as Codex
+/// told them.
 pub(crate) struct Completed {
     pub turn: crate::protocol::Turn,
+    pub at: Timestamp,
     pub message: Option<String>,
+    pub rate_limits: RateLimits,
+}
+
+impl Completed {
+    /// The error of the turn, where the usage limit ended it.
+    fn usage_limit_error(&self) -> Option<&TurnError> {
+        let error = self.turn.error.as_ref()?;
+        (self.turn.status == TurnStatus::Failed && error.info() == Some(USAGE_LIMIT_EXCEEDED))
+            .then_some(error)
+    }
+
+    /// Whether the usage limit ended the turn while the rate limits Codex
+    /// told say not when it resets, so that Codex is to read them.
+    pub fn needs_rate_limits(&self) -> bool {
+        self.usage_limit_error().is_some() && self.rate_limits.resets_at().is_none()
+    }
+
+    /// The outcome of the turn of the thread `thread`, where the usage limit
+    /// ended it: the usage limit, which resets once each window of the rate
+    /// limits that reached its limit does, or else when the turn's message
+    /// says it does, read in the time zone `zone`; or, where neither says
+    /// when, the infrastructure's failure.
+    fn usage_limited<Tz: chrono::TimeZone>(&self, thread: &str, zone: &Tz) -> Option<SessionError> {
+        let said = &self.usage_limit_error()?.message;
+        let resets_at = self
+            .rate_limits
+            .resets_at()
+            .or_else(|| crate::usage_limit::resets_at(said, self.at, zone));
+        Some(match resets_at {
+            Some(resets_at) => SessionError::UsageLimit {
+                limit: UsageLimit { resets_at },
+                session: thread.to_string(),
+            },
+            None => SessionError::Infrastructure(format!(
+                "the harness ended the turn for the usage limit without saying when it resets \
+                 ({said})"
+            )),
+        })
+    }
+}
+
+/// The account's rate limits, by the limit each is of.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RateLimits(BTreeMap<Option<String>, RateLimitSnapshot>);
+
+impl RateLimits {
+    /// The rate limits `read` tells.
+    pub fn read(read: RateLimitsRead) -> RateLimits {
+        let mut limits = RateLimits::default();
+        limits.update(&read.rate_limits);
+        for (id, mut snapshot) in read.rate_limits_by_limit_id.into_iter().flatten() {
+            snapshot.limit_id = Some(id);
+            limits.update(&snapshot);
+        }
+        limits
+    }
+
+    /// Updates them as `snapshot` says.
+    fn update(&mut self, snapshot: &RateLimitSnapshot) {
+        self.0
+            .entry(snapshot.limit_id.clone())
+            .or_default()
+            .update(snapshot);
+    }
+
+    /// When the usage limit lifts, as far as they tell: once each limit that
+    /// has reached it resets.
+    fn resets_at(&self) -> Option<Timestamp> {
+        self.0
+            .values()
+            .filter_map(RateLimitSnapshot::resets_at)
+            .max()
+    }
 }
 
 /// What a turn's conversation tells, as the connection reads it: it keeps
@@ -101,6 +179,8 @@ pub(crate) struct Follower<'a> {
     messages: HashMap<String, String>,
     /// Each turn of the session's own thread that has completed.
     completed: HashMap<String, crate::protocol::Turn>,
+    /// The account's rate limits, as the updates of them told them.
+    rate_limits: RateLimits,
 }
 
 impl<'a> Follower<'a> {
@@ -122,6 +202,7 @@ impl<'a> Follower<'a> {
             usage: Usage::default(),
             messages: HashMap::new(),
             completed: HashMap::new(),
+            rate_limits: RateLimits::default(),
         }
     }
 
@@ -238,6 +319,12 @@ impl Handler for Follower<'_> {
                         .insert(completed.turn.id.clone(), completed.turn);
                 }
             }
+            method::RATE_LIMITS_UPDATED => {
+                let Ok(updated) = serde_json::from_value::<RateLimitsUpdated>(params) else {
+                    return;
+                };
+                self.rate_limits.update(&updated.rate_limits);
+            }
             _ => {}
         }
     }
@@ -249,18 +336,27 @@ impl Handler for Follower<'_> {
     fn finished(&mut self) -> Option<Completed> {
         let turn = self.completed.remove(self.turn.as_deref()?)?;
         let message = self.messages.remove(&turn.id);
-        Some(Completed { turn, message })
+        Some(Completed {
+            turn,
+            at: self.clock.now(),
+            message,
+            rate_limits: self.rate_limits.clone(),
+        })
     }
 }
 
 /// The outcome of the turn of the thread `thread` that ended as `completed`
-/// says.
-pub(crate) fn classify(
+/// says, Codex stating its times in the time zone `zone`.
+pub(crate) fn classify<Tz: chrono::TimeZone>(
     thread: String,
     completed: Completed,
     log_tail: String,
+    zone: &Tz,
 ) -> Result<Turn, SessionError> {
-    let Completed { turn, message } = completed;
+    if let Some(limited) = completed.usage_limited(&thread, zone) {
+        return Err(limited);
+    }
+    let Completed { turn, message, .. } = completed;
     if turn.status == TurnStatus::Completed {
         return match message.filter(|message| !message.trim().is_empty()) {
             Some(message) => Ok(Turn {
