@@ -142,6 +142,7 @@ impl Server {
                 "thread/start" => self.start(params),
                 "thread/resume" => self.resume(params),
                 "thread/fork" => self.fork(params),
+                "account/rateLimits/read" => self.rate_limits(),
                 "turn/start" => {
                     let turn = self.begin_turn(params);
                     match turn {
@@ -294,6 +295,21 @@ impl Server {
         Ok(thread_opened(&id, &model, params, Some(from), &turns))
     }
 
+    /// The answer to `account/rateLimits/read`, as Codex 0.180.0 was seen
+    /// to refuse it where it is signed in with an API key.
+    fn rate_limits(&self) -> Answer {
+        match &self.scenario.rate_limits {
+            Some(snapshot) => Ok(json!({
+                "rateLimits": snapshot,
+                "rateLimitsByLimitId": self.scenario.rate_limits_by_limit_id,
+            })),
+            None => Err((
+                INVALID_REQUEST,
+                "chatgpt authentication required to read rate limits".into(),
+            )),
+        }
+    }
+
     /// Starts the turn `params` asks for, keeping it in its thread, and
     /// gives the answer to `turn/start`.
     fn begin_turn(&mut self, params: &Value) -> Result<(Value, InTurn), (i64, String)> {
@@ -356,15 +372,15 @@ impl Server {
         let how = self.opened.as_ref().map(|opened| opened.how);
         let steps = std::env::var(STAGE_VARIABLE)
             .ok()
-            .and_then(|stage| self.scenario.stages.get(&stage).cloned())
-            .or_else(|| {
-                let steps = match how {
-                    Some(HowOpened::Resumed) => &self.scenario.resumed,
-                    Some(HowOpened::Forked) => &self.scenario.forked,
-                    Some(HowOpened::Started) | None => &None,
-                };
-                steps.clone()
-            })
+            .and_then(|stage| self.scenario.stages.get(&stage).cloned());
+        let reopened = match how {
+            Some(HowOpened::Resumed) => &self.scenario.resumed,
+            Some(HowOpened::Forked) => &self.scenario.forked,
+            Some(HowOpened::Started) | None => &None,
+        };
+        let steps = reopened
+            .clone()
+            .or(steps)
             .unwrap_or_else(|| self.scenario.turn.clone());
         for (index, step) in steps.into_iter().enumerate() {
             if let Some(status) = self.carry_out(step, index, turn)? {
@@ -451,12 +467,29 @@ impl Server {
             }
             Step::Request { method, params } => self.request(&method, &params)?,
             Step::Complete => completed(turn, "completed", &Value::Null)?,
-            Step::Fail { info, message } => completed(
-                turn,
-                "failed",
-                &json!({"message": message, "codexErrorInfo": info, "additionalDetails": null}),
-            )?,
+            Step::Fail { info, message } => {
+                completed(turn, "failed", &turn_error(&info, &message))?;
+            }
             Step::Interrupt => completed(turn, "interrupted", &Value::Null)?,
+            Step::RateLimits(snapshot) => {
+                notify(
+                    "account/rateLimits/updated",
+                    &json!({"rateLimits": snapshot}),
+                )?;
+            }
+            Step::Error {
+                info,
+                message,
+                will_retry,
+            } => notify(
+                "error",
+                &json!({
+                    "error": turn_error(&info, &message),
+                    "threadId": turn.thread,
+                    "turnId": turn.id,
+                    "willRetry": will_retry,
+                }),
+            )?,
             Step::Stderr(text) => {
                 let mut stderr = std::io::stderr();
                 stderr.write_all(text.as_bytes())?;
@@ -609,6 +642,11 @@ fn thread_opened(
         "sandbox": {"type": "dangerFullAccess"},
         "reasoningEffort": null,
     })
+}
+
+/// A turn's error saying `message`, whose error info is `info`.
+fn turn_error(info: &Value, message: &str) -> Value {
+    json!({"message": message, "codexErrorInfo": info, "additionalDetails": null})
 }
 
 /// A turn of the ID `id` with `status`, and `error`, if it is not null.

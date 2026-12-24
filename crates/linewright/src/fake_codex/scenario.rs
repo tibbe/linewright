@@ -15,20 +15,32 @@ pub use crate::fake_claude::scenario::STAGE_VARIABLE;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Scenario {
     pub turn: Vec<Step>,
-    /// In place of `turn`, the steps of a turn in a thread the fake resumed.
+    /// In place of `turn` and `stages`, the steps of a turn in a thread the
+    /// fake resumed.
     #[serde(default)]
     pub resumed: Option<Vec<Step>>,
-    /// In place of `turn`, the steps of a turn in a thread the fake forked.
+    /// In place of `turn` and `stages`, the steps of a turn in a thread the
+    /// fake forked.
     #[serde(default)]
     pub forked: Option<Vec<Step>>,
     /// Whether the fake's `thread/fork` keeps every turn of the thread it
     /// forks, as a Codex that ignores `lastTurnId` would.
     #[serde(default)]
     pub fork_ignores_last_turn_id: bool,
-    /// In place of `turn` and `resumed`, the steps for the stage
-    /// [`STAGE_VARIABLE`] names.
+    /// In place of `turn`, the steps for the stage [`STAGE_VARIABLE`]
+    /// names.
     #[serde(default)]
     pub stages: BTreeMap<String, Vec<Step>>,
+    /// The account's rate limits, a `RateLimitSnapshot`, that the fake
+    /// answers `account/rateLimits/read` with; where it is `None`, the fake
+    /// refuses the request, as Codex does where it is signed in with an API
+    /// key: <https://developers.openai.com/codex/app-server#auth-endpoints>.
+    #[serde(default)]
+    pub rate_limits: Option<Value>,
+    /// The rate limits of each of the account's limits, by its ID, that the
+    /// fake answers `account/rateLimits/read` with beside `rate_limits`.
+    #[serde(default)]
+    pub rate_limits_by_limit_id: Option<Value>,
     /// The model the fake's threads run on, in place of the one each is
     /// asked for.
     #[serde(default)]
@@ -261,6 +273,18 @@ pub enum Step {
     Fail { info: Value, message: String },
     /// Tells the turn was interrupted.
     Interrupt,
+    /// Tells the account's rate limits were updated to the
+    /// `RateLimitSnapshot` given:
+    /// <https://developers.openai.com/codex/app-server#auth-endpoints>.
+    RateLimits(Value),
+    /// Tells of the error `message` in the turn, whose error info is
+    /// `info`, and whether Codex retries the request that failed, as it
+    /// does a request refused for a per-minute rate limit.
+    Error {
+        info: Value,
+        message: String,
+        will_retry: bool,
+    },
     /// The text on standard error.
     Stderr(String),
     /// Writes `contents` to `path`, relative to the directory the fake runs
