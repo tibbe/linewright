@@ -47,7 +47,7 @@ use linewright_shell::logs::{self, FollowQuery, Following, Which};
 use linewright_shell::serving::{self, Starting, UiRouter};
 
 pub mod args;
-use args::{BenchmarkCommand, BenchmarkRunCommand, Cli, Command, EnvironmentCommand, Invocation};
+use args::{BenchmarkCommand, BenchmarkRunCommand, Cli, Command, EnvironmentCommand};
 
 const SUCCESS: u8 = 0;
 
@@ -141,19 +141,22 @@ impl Lw<'_> {
 /// Runs `lw` as its command line says, built from the commit `commit`, over
 /// `systems`, and gives its exit status.
 pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|first| first == contain::SUBCOMMAND)
+    {
+        return contain(&args.collect::<Vec<_>>());
+    }
     let lw = Lw { commit, systems };
     let matches = Cli::command()
         .version(version_and_commit(commit))
         .get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    let command = match cli.invocation {
-        Invocation::Contain { program } => {
-            let (name, args) = program.split_first().expect("clap requires the program");
-            return contain::main(name, args);
-        }
-        Invocation::Command(Command::Validate { dir }) => return ExitCode::from(validate(&dir)),
-        Invocation::Command(command) => command,
-    };
+    let command = cli.command;
+    if let Command::Validate { dir } = &command {
+        return ExitCode::from(validate(dir));
+    }
     let settings: Settings = cli.settings.into();
     let config = match resolve(&settings, &lw.programs()) {
         Ok(config) => config,
@@ -168,6 +171,19 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
     drop(runtime);
     log.exit(status);
     ExitCode::from(status)
+}
+
+/// Runs Linewright's own wrapper for the processes `serve` starts, which
+/// reads no settings and is no command of the operator's, as its command
+/// line `args`, those after [`contain::SUBCOMMAND`], say.
+fn contain(args: &[std::ffi::OsString]) -> ExitCode {
+    match contain::parse(args) {
+        Ok(invocation) => contain::main(invocation.lifetime, invocation.program, invocation.args),
+        Err(usage) => {
+            eprintln!("{usage}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 /// The config `settings` give, or else, having said why not, the exit status.

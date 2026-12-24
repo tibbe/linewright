@@ -11,6 +11,7 @@ mod capture;
 mod codex;
 mod codex_continuation;
 mod config;
+mod contain;
 mod continuation;
 mod environment_shown;
 mod export;
