@@ -2,4 +2,12 @@
 # The sccache server keeps the TMPDIR of the command that started it:
 # https://github.com/mozilla/sccache/issues/837
 mkdir -p "$SCCACHE_DIR/tmp"
+if [ -z "${SCCACHE_BASEDIRS+x}" ] && [ "$PWD" != "/" ]; then
+    export SCCACHE_BASEDIRS=$PWD
+fi
+# With SCCACHE_BASEDIRS, sccache strips basedirs from env! deps unless listed here:
+# https://github.com/mozilla/sccache/blob/v0.22.0/docs/Rust.md
+export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
+export SCCACHE_ALLOW_INCREMENTAL=cache
+export SCCACHE_CACHE_PROC_MACROS=1
 TMPDIR=$SCCACHE_DIR/tmp exec /usr/local/libexec/sccache "$@"
