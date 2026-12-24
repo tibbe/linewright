@@ -23,6 +23,7 @@ pub mod method {
     pub const THREAD_STARTED: &str = "thread/started";
     pub const TOKEN_USAGE_UPDATED: &str = "thread/tokenUsage/updated";
     pub const TURN_STARTED: &str = "turn/started";
+    pub const ITEM_STARTED: &str = "item/started";
     pub const ITEM_COMPLETED: &str = "item/completed";
     pub const TURN_COMPLETED: &str = "turn/completed";
 
@@ -113,6 +114,9 @@ pub struct ThreadOpened {
     pub thread: Thread,
     /// The model the thread runs on.
     pub model: String,
+    /// The directory the thread works in.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 /// A thread, and the model it runs on, where Codex tells it.
@@ -205,6 +209,33 @@ pub struct TurnStarted {
 #[serde(rename_all = "camelCase")]
 pub struct TurnStartedNotification {
     pub thread_id: String,
+}
+
+/// The notice that a thread has started, such as a sub-agent's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadStartedNotification {
+    pub thread: StartedThread,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedThread {
+    pub id: String,
+    /// The thread whose agent spawned it, where it is a sub-agent's.
+    #[serde(default)]
+    pub parent_thread_id: Option<String>,
+    /// The role of the sub-agent it is of, if it was given one.
+    #[serde(default)]
+    pub agent_role: Option<String>,
+}
+
+/// What every notification of the server's carries beside its params.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Emitted {
+    /// When the server sent it, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub emitted_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,25 +342,311 @@ pub struct ItemCompleted {
     pub completed_at_ms: Option<i64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemStarted {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub item: Value,
+    /// When the item started, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub started_at_ms: Option<i64>,
+}
+
 /// An item of a thread, by its `type`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     AgentMessage(AgentMessage),
     UserMessage(UserMessage),
+    CommandExecution(CommandExecution),
+    FileChange(FileChange),
+    McpToolCall(McpToolCall),
+    DynamicToolCall(DynamicToolCall),
+    CollabToolCall(CollabToolCall),
+    WebSearch(WebSearch),
+    ImageView(ImageView),
+    Reasoning(Reasoning),
+    ContextCompaction,
     /// An item of a type the harness does not read, or that does not read
     /// as its type's.
     Other,
 }
+
+/// The `type` of a sub-agent's tool call, as Codex's documentation names
+/// it, beside the schema's `collabAgentToolCall`:
+/// <https://developers.openai.com/codex/app-server#items>.
+const DOCUMENTED_COLLAB_TOOL_CALL: &str = "collabToolCall";
 
 impl Item {
     pub fn of(item: &Value) -> Item {
         let read = match item["type"].as_str() {
             Some("agentMessage") => AgentMessage::deserialize(item).map(Item::AgentMessage),
             Some("userMessage") => UserMessage::deserialize(item).map(Item::UserMessage),
+            Some("commandExecution") => {
+                CommandExecution::deserialize(item).map(Item::CommandExecution)
+            }
+            Some("fileChange") => FileChange::deserialize(item).map(Item::FileChange),
+            Some("mcpToolCall") => McpToolCall::deserialize(item).map(Item::McpToolCall),
+            Some("dynamicToolCall") => {
+                DynamicToolCall::deserialize(item).map(Item::DynamicToolCall)
+            }
+            Some("collabAgentToolCall" | DOCUMENTED_COLLAB_TOOL_CALL) => {
+                CollabToolCall::deserialize(item).map(Item::CollabToolCall)
+            }
+            Some("webSearch") => WebSearch::deserialize(item).map(Item::WebSearch),
+            Some("imageView") => ImageView::deserialize(item).map(Item::ImageView),
+            Some("reasoning") => Reasoning::deserialize(item).map(Item::Reasoning),
+            Some("contextCompaction") => return Item::ContextCompaction,
             _ => return Item::Other,
         };
         read.unwrap_or(Item::Other)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandExecution {
+    pub id: String,
+    pub command: String,
+    pub status: ExecutionStatus,
+    /// Its standard output and standard error, together, once it has any.
+    #[serde(default)]
+    pub aggregated_output: Option<String>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+}
+
+/// How far a command or a file change has gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExecutionStatus {
+    InProgress,
+    Completed,
+    Failed,
+    Declined,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChange {
+    pub id: String,
+    pub changes: Vec<FileUpdateChange>,
+    pub status: ExecutionStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileUpdateChange {
+    pub path: String,
+    pub kind: PatchChangeKind,
+    /// A unified diff of an update, and the contents of an added file.
+    pub diff: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchChangeKind {
+    pub r#type: PatchChangeType,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PatchChangeType {
+    Add,
+    Delete,
+    Update,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpToolCall {
+    pub id: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub status: ToolStatus,
+    #[serde(default)]
+    pub result: Option<McpToolCallResult>,
+    #[serde(default)]
+    pub error: Option<McpToolCallError>,
+}
+
+/// How far a tool call has gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolStatus {
+    InProgress,
+    Completed,
+    Failed,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpToolCallResult {
+    pub content: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpToolCallError {
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicToolCall {
+    pub id: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub status: ToolStatus,
+    #[serde(default)]
+    pub content_items: Option<Vec<Value>>,
+    #[serde(default)]
+    pub success: Option<bool>,
+}
+
+/// A call of a tool that spawns a sub-agent, or works with one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabToolCall {
+    pub id: String,
+    pub tool: CollabTool,
+    pub status: CollabStatus,
+    pub sender_thread_id: String,
+    /// The threads of the sub-agents it works with: of a spawn, the
+    /// sub-agent's own, once it has spawned.
+    #[serde(default)]
+    pub receiver_thread_ids: Vec<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The last known state of each sub-agent it works with, by its
+    /// thread.
+    #[serde(default)]
+    pub agents_states: std::collections::BTreeMap<String, CollabAgentState>,
+}
+
+impl CollabToolCall {
+    /// What the last states of the sub-agents it works with say.
+    pub fn said(&self) -> String {
+        self.agents_states
+            .values()
+            .filter_map(|state| state.message.clone())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollabTool {
+    SpawnAgent,
+    SendInput,
+    ResumeAgent,
+    Wait,
+    CloseAgent,
+    SendMessage,
+    FollowupTask,
+    InterruptAgent,
+    ListAgents,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollabStatus {
+    InProgress,
+    Completed,
+    Failed,
+    Interrupted,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollabAgentState {
+    pub status: CollabAgentStatus,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollabAgentStatus {
+    PendingInit,
+    Running,
+    Interrupted,
+    Completed,
+    Errored,
+    Shutdown,
+    NotFound,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+impl CollabAgentStatus {
+    /// Whether the sub-agent has stopped working.
+    pub fn ended(self) -> bool {
+        match self {
+            CollabAgentStatus::Interrupted
+            | CollabAgentStatus::Completed
+            | CollabAgentStatus::Errored
+            | CollabAgentStatus::Shutdown
+            | CollabAgentStatus::NotFound => true,
+            CollabAgentStatus::PendingInit
+            | CollabAgentStatus::Running
+            | CollabAgentStatus::Unknown => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WebSearch {
+    pub id: String,
+    /// What it searches for, empty until the agent has said, and where it
+    /// opens or searches a page.
+    pub query: String,
+    /// What it does, as a [`PageAction`] where it opens or searches a
+    /// page.
+    #[serde(default)]
+    pub action: Option<Value>,
+}
+
+/// What a web search does with a page: opens it at `url`, or searches it
+/// for `pattern`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageAction {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub pattern: Option<String>,
+}
+
+impl WebSearch {
+    /// What it does with a page, if it opens or searches one.
+    pub fn page(&self) -> Option<PageAction> {
+        let action = self.action.as_ref()?;
+        match action["type"].as_str() {
+            Some("openPage" | "findInPage") => PageAction::deserialize(action).ok(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageView {
+    pub id: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reasoning {
+    pub id: String,
+    /// The sections of its summary.
+    #[serde(default)]
+    pub summary: Vec<String>,
+    /// Its text, where the model gives it.
+    #[serde(default)]
+    pub content: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -351,6 +668,14 @@ impl UserMessage {
             .filter_map(|input| input["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+/// The name the protocol gives `value`, a value of one of its enumerations.
+pub fn name_of<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(Value::String(name)) => name,
+        _ => CATCH_ALL.to_string(),
     }
 }
 
@@ -442,7 +767,7 @@ const SERVER_NOTIFICATIONS: &str = "ServerNotification";
 const SERVER_REQUESTS: &str = "ServerRequest";
 
 /// Each method, the list of its kind, and the definition of its params.
-const METHODS: [(&str, &str, Option<&str>); 19] = [
+const METHODS: [(&str, &str, Option<&str>); 20] = [
     (
         method::INITIALIZE,
         CLIENT_REQUESTS,
@@ -488,6 +813,11 @@ const METHODS: [(&str, &str, Option<&str>); 19] = [
         method::TURN_STARTED,
         SERVER_NOTIFICATIONS,
         Some("v2/TurnStartedNotification"),
+    ),
+    (
+        method::ITEM_STARTED,
+        SERVER_NOTIFICATIONS,
+        Some("v2/ItemStartedNotification"),
     ),
     (
         method::ITEM_COMPLETED,
@@ -629,6 +959,116 @@ fn structs() -> Vec<(Shape, Defined)> {
             },
         ),
         (
+            shape::<ThreadStartedNotification>(),
+            Defined::At("v2/ThreadStartedNotification"),
+        ),
+        (shape::<StartedThread>(), Defined::At("v2/Thread")),
+        (shape::<Emitted>(), Defined::At(SERVER_NOTIFICATIONS)),
+        (
+            shape::<ItemStarted>(),
+            Defined::At("v2/ItemStartedNotification"),
+        ),
+        (
+            shape::<CommandExecution>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "commandExecution",
+            },
+        ),
+        (
+            shape::<FileChange>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "fileChange",
+            },
+        ),
+        (
+            shape::<FileUpdateChange>(),
+            Defined::At("v2/FileUpdateChange"),
+        ),
+        (
+            shape::<PatchChangeKind>(),
+            Defined::Variant {
+                at: "v2/PatchChangeKind",
+                tag: "add",
+            },
+        ),
+        (
+            shape::<PatchChangeKind>(),
+            Defined::Variant {
+                at: "v2/PatchChangeKind",
+                tag: "delete",
+            },
+        ),
+        (
+            shape::<PatchChangeKind>(),
+            Defined::Variant {
+                at: "v2/PatchChangeKind",
+                tag: "update",
+            },
+        ),
+        (
+            shape::<McpToolCall>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "mcpToolCall",
+            },
+        ),
+        (
+            shape::<McpToolCallResult>(),
+            Defined::At("v2/McpToolCallResult"),
+        ),
+        (
+            shape::<McpToolCallError>(),
+            Defined::At("v2/McpToolCallError"),
+        ),
+        (
+            shape::<DynamicToolCall>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "dynamicToolCall",
+            },
+        ),
+        (
+            shape::<CollabToolCall>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "collabAgentToolCall",
+            },
+        ),
+        (
+            shape::<CollabAgentState>(),
+            Defined::At("v2/CollabAgentState"),
+        ),
+        (
+            shape::<WebSearch>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "webSearch",
+            },
+        ),
+        (
+            shape::<PageAction>(),
+            Defined::Variant {
+                at: "v2/WebSearchAction",
+                tag: "findInPage",
+            },
+        ),
+        (
+            shape::<ImageView>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "imageView",
+            },
+        ),
+        (
+            shape::<Reasoning>(),
+            Defined::Variant {
+                at: "v2/ThreadItem",
+                tag: "reasoning",
+            },
+        ),
+        (
             shape::<CommandApproval>(),
             Defined::At("CommandExecutionRequestApprovalResponse"),
         ),
@@ -663,6 +1103,28 @@ fn enums() -> Vec<(Shape, Defined)> {
         (shape::<ApprovalPolicy>(), Defined::At("v2/AskForApproval")),
         (shape::<SandboxMode>(), Defined::At("v2/SandboxMode")),
         (shape::<TurnStatus>(), Defined::At("v2/TurnStatus")),
+        (
+            shape::<ExecutionStatus>(),
+            Defined::At("v2/CommandExecutionStatus"),
+        ),
+        (
+            shape::<ExecutionStatus>(),
+            Defined::At("v2/PatchApplyStatus"),
+        ),
+        (shape::<ToolStatus>(), Defined::At("v2/McpToolCallStatus")),
+        (
+            shape::<ToolStatus>(),
+            Defined::At("v2/DynamicToolCallStatus"),
+        ),
+        (shape::<CollabTool>(), Defined::At("v2/CollabAgentTool")),
+        (
+            shape::<CollabStatus>(),
+            Defined::At("v2/CollabAgentToolCallStatus"),
+        ),
+        (
+            shape::<CollabAgentStatus>(),
+            Defined::At("v2/CollabAgentStatus"),
+        ),
         (
             Shape {
                 name: "TRANSIENT_ERRORS",
