@@ -185,6 +185,7 @@ fn carry_out(
             let group = rustix::process::getpgrp().as_raw_nonzero();
             std::fs::write(&path, format!("{group}\n"))?;
         }
+        Step::WriteProcessId(path) => std::fs::write(&path, format!("{}\n", std::process::id()))?,
         Step::LeaveInOwnSession { pid } => leave_in_own_session(&pid)?,
         Step::LeaveHoldingOutput => {
             Command::new(std::env::current_exe()?)
