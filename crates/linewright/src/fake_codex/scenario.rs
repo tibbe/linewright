@@ -71,6 +71,37 @@ pub struct Threads(pub BTreeMap<String, KeptThread>);
 pub struct KeptThread {
     pub model: String,
     pub turns: Vec<KeptTurn>,
+    /// What all the thread's model requests used, those of the thread it
+    /// was forked from included.
+    #[serde(default)]
+    pub usage: Usage,
+}
+
+/// What model requests used, as Codex's `TokenUsageBreakdown` counts it:
+/// the input includes the cached input and the cache-write input, and the
+/// output includes the reasoning output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub input: u64,
+    pub cached_input: u64,
+    pub cache_write_input: u64,
+    pub output: u64,
+    pub reasoning_output: u64,
+}
+
+impl Usage {
+    /// What `self` and `other` used together.
+    #[must_use]
+    pub fn plus(self, other: Usage) -> Usage {
+        Usage {
+            input: self.input + other.input,
+            cached_input: self.cached_input + other.cached_input,
+            cache_write_input: self.cache_write_input + other.cache_write_input,
+            output: self.output + other.output,
+            reasoning_output: self.reasoning_output + other.reasoning_output,
+        }
+    }
 }
 
 /// A turn of a thread the fake keeps.
@@ -168,6 +199,17 @@ pub enum Step {
     /// <https://developers.openai.com/codex/app-server#items>.
     AgentMessage {
         text: String,
+        #[serde(default)]
+        thread: Option<String>,
+    },
+    /// Tells a model request used `usage`, in the turn's thread, or in
+    /// `thread` where it is given, with `thread/tokenUsage/updated`: its
+    /// `last` is `usage`, and its `total` all the thread's requests have
+    /// used, those of its earlier turns included. A thread the fake keeps
+    /// keeps its total, a fork starts from the total of the thread it
+    /// forked, and a resumed thread tells it restored.
+    TokenUsage {
+        usage: Usage,
         #[serde(default)]
         thread: Option<String>,
     },
