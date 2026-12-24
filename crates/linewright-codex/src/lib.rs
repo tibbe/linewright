@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use linewright_core::child;
-use linewright_core::cost::TurnSpend;
+use linewright_core::cost::{Figures, TurnSpend};
 use linewright_core::harness::{
     GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionRef, SessionSpec,
     Turn, Variables,
@@ -30,6 +30,7 @@ mod effort;
 pub mod protocol;
 mod translator;
 mod turn;
+mod usage;
 
 pub use translator::Translator;
 
@@ -203,8 +204,9 @@ impl From<json_rpc::Error> for Broken {
 
 impl Codex {
     /// A turn of `session`, sent `prompt`, with all it keeps and answers
-    /// redacted. Its start and its end are reported as they come; a turn
-    /// whose `codex` is not found reports neither.
+    /// redacted. Its start and its end, with what its requests spent, are
+    /// reported as they come; a turn whose `codex` is not found reports
+    /// neither.
     async fn turn(
         &self,
         spec: &SessionSpec,
@@ -213,14 +215,16 @@ impl Codex {
     ) -> Result<Turn, SessionError> {
         let (command, key) = self.command(spec)?;
         spec.report.report(Reported::TurnStarted);
-        let turn = self
+        let (turn, spend) = self
             .unredacted_turn(spec, command, key, session, prompt)
             .await;
-        spec.report.report(Reported::TurnEnded(TurnSpend::None));
+        spec.report.report(Reported::TurnEnded(spend));
         turn.map(|turn| turn.redacted(&self.0.redaction))
             .map_err(|error| error.redacted(&self.0.redaction))
     }
 
+    /// The turn, and what its requests spent: nothing where `codex` did
+    /// not start.
     async fn unredacted_turn(
         &self,
         spec: &SessionSpec,
@@ -228,7 +232,7 @@ impl Codex {
         key: Option<String>,
         session: Session<'_>,
         prompt: &str,
-    ) -> Result<Turn, SessionError> {
+    ) -> (Result<Turn, SessionError>, TurnSpend) {
         command.args(["app-server", "-c", NO_UPDATE]);
         if key.is_some() {
             command.args(["-c", EPHEMERAL_CREDENTIALS]);
@@ -237,9 +241,14 @@ impl Codex {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().await.map_err(|e| {
-            SessionError::Infrastructure(format!("starting {}: {e}", self.0.program.name))
-        })?;
+        let mut child = match command.spawn().await {
+            Ok(child) => child,
+            Err(e) => {
+                let starting = format!("starting {}: {e}", self.0.program.name);
+                let nothing = TurnSpend::OfTurn(Figures::default());
+                return (Err(SessionError::Infrastructure(starting)), nothing);
+            }
+        };
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -289,19 +298,22 @@ impl Codex {
         let errors = std::mem::take(&mut *errors.lock().expect("the errors' lock is not poisoned"));
         follower.log.wrote_errors(self.0.redaction.apply(&errors));
         let _ = tokio::fs::write(spec.record.join("stderr.log"), follower.log.errors()).await;
+        let spend = follower.spend();
         let Some(conversed) = conversed else {
-            return Err(SessionError::TimedOut {
+            let timed_out = SessionError::TimedOut {
                 log_tail: follower.log.tail(),
-            });
+            };
+            return (Err(timed_out), spend);
         };
         follower.end_output();
-        match conversed {
+        let turn = match conversed {
             Ok((thread, completed)) => classify(thread, completed, follower.log.tail()),
             Err(Broken::CannotContinue(why)) => Err(SessionError::CannotContinue(why)),
             Err(Broken::Connection(error)) => {
                 Err(broken_off(&error, exited.as_ref(), follower.log.tail()))
             }
-        }
+        };
+        (turn, spend)
     }
 
     /// Signs in with `key`, if any, opens the thread of `session`, starts a
@@ -371,9 +383,9 @@ impl Codex {
                 opened
             }
         };
-        spec.report.report(Reported::Model(opened.model));
         let thread = opened.thread.id;
-        follower.thread = Some(thread.clone());
+        follower.opened(&thread, &opened.model, matches!(session, Session::Start));
+        spec.report.report(Reported::Model(opened.model));
         let params = TurnStartParams {
             thread_id: thread.clone(),
             input: vec![TextInput {

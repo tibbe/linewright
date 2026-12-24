@@ -221,11 +221,20 @@ pub async fn split_on_codex(store: &LocalStore) -> Result<()> {
 }
 
 /// What the fake `codex` does on the splitter's turns: says how it splits
-/// the work, then answers as `splitting` does.
+/// the work over two model requests, then answers as `splitting` does.
 pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
-    use linewright::fake_codex::scenario::{Scenario, Step};
+    use linewright::fake_codex::scenario::{Scenario, Step, Usage};
     let said = |text: &str| Step::AgentMessage {
         text: text.into(),
+        thread: None,
+    };
+    let requested = |input, cached_input, output| Step::TokenUsage {
+        usage: Usage {
+            input,
+            cached_input,
+            output,
+            ..Usage::default()
+        },
         thread: None,
     };
     let answer = json!({
@@ -238,10 +247,12 @@ pub fn codex_scenario() -> linewright::fake_codex::scenario::Scenario {
     let steps = vec![
         Step::Sleep(BRISK_MILLIS),
         said("Two pieces: the figure, then its place."),
+        requested(18_400, 0, 1_250),
         Step::Sleep(BRISK_MILLIS),
         said("The pieces do not overlap."),
         Step::Sleep(BRISK_MILLIS),
         said(&answer.to_string()),
+        requested(21_900, 17_800, 2_300),
         Step::Complete,
     ];
     Scenario {
