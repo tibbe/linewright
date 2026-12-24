@@ -17,6 +17,7 @@ mod phrase;
 mod program_lookup;
 mod redaction;
 mod secrets;
+mod session_env;
 mod spec_check;
 mod store;
 mod test_attribute_check;

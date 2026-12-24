@@ -470,7 +470,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
         ("GH_TOKEN", "linewright-token"),
     ];
     let session_env = SessionEnv::new(
-        PassEnv::new(["CARGO_*", "RUSTUP_HOME", "LINEWRIGHT_*"].map(String::from)).unwrap(),
+        PassEnv::new(["CARGO_*", "RUSTUP_HOME", "LINE*"].map(String::from)).unwrap(),
         SetEnv::default(),
     );
     let harness = harness_done(dir.path());
@@ -522,6 +522,46 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
         "{env}"
     );
     assert!(env.contains("DISABLE_UPDATES=1\n"), "{env}");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_passed_every_variable_is_given_linewrights_own_values_over_the_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let hosts = [
+        ("PATH", path.as_str()),
+        ("LINEWRIGHT_SETUP_COMMAND", "hosts-setup"),
+        (MARK_VARIABLE, "hosts-mark"),
+        ("LINEWRIGHT_CONTAIN_CONTROL", "hosts-control"),
+        ("GH_TOKEN", "hosts-token"),
+        ("GITHUB_TOKEN", "hosts-token"),
+    ];
+    let session_env = SessionEnv::new(PassEnv::new(["*".to_string()]).unwrap(), SetEnv::default());
+    let harness = harness_done(dir.path());
+    let mut session = scorer_session(dir.path());
+    session.environment = Arc::new(
+        session_env
+            .split(
+                hosts.map(|(name, value)| (name.into(), value.into())),
+                &[],
+                &linewright_claude::PROGRAM.variables,
+            )
+            .given,
+    );
+
+    harness.start(&session).await.unwrap();
+
+    let env = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
+    assert!(!env.contains("hosts-"), "{env}");
+    assert!(
+        session_variable(&env, MARK_VARIABLE).is_some_and(|mark| !mark.is_empty()),
+        "{env}"
+    );
+    assert_eq!(session_variable(&env, "GH_TOKEN"), Some("linewright-token"));
+    assert_eq!(
+        session_variable(&env, "GITHUB_TOKEN"),
+        Some("linewright-token")
+    );
 }
 
 #[test_log::test(tokio::test)]
@@ -710,13 +750,13 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
 }
 
 #[test_log::test(tokio::test)]
-async fn every_turn_is_marked_with_a_value_of_its_own_over_one_passed_to_it() {
+async fn every_turn_is_marked_with_a_value_of_its_own_never_the_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
     let mut spec = scorer_session(dir.path());
     spec.environment = Arc::new(
         SessionEnv::new(
-            PassEnv::new([MARK_VARIABLE.to_string()]).unwrap(),
+            PassEnv::new(["LINEWRIGHT*".to_string()]).unwrap(),
             SetEnv::default(),
         )
         .split(

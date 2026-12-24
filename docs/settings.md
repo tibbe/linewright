@@ -114,11 +114,15 @@ and `session-pass-env`. Each session inherits them from its worker
 - **`session-pass-env`.** The operator's setting lists which host variables
   sessions are allowed to receive. The repository's setting (in `config.yaml`
   or on a worker) lists which of those variables sessions actually receive. If
-  the repository lists none, sessions receive none.
+  the repository lists none, sessions receive none. Neither setting may name
+  `GH_TOKEN`, `GITHUB_TOKEN`, or any name or pattern that starts with
+  `LINEWRIGHT_`. A pattern such as `LINE*` or `*` never passes those variables.
 - **`session-env`.** The operator's setting sets literal values in every
   session. The repository's setting sets values for additional variable names.
   Values are strings used verbatim and override passed variables of the same
-  name. `session-env` values are never redacted.
+  name. `session-env` values are never redacted. `session-env` may not set any
+  `LINEWRIGHT_*` variable, nor any other variable Linewright sets for sessions
+  except `GH_CONFIG_DIR`.
 - **Disallowed repository values.** A name in the repository's
   `session-pass-env` that is not covered by the operator's `session-pass-env`
   is a repository configuration error. So is a name in the repository's

@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::harness::{Programs, Variables};
 use crate::layer;
-use crate::secrets::OWN_CREDENTIAL_VARIABLES;
 use crate::store::TOKEN_VARIABLES;
 use crate::variable_names::{self, VariableNames, matches};
 
@@ -222,10 +221,30 @@ fn without_scheme(value: &str) -> Option<&str> {
     (token && !rest.is_empty()).then_some(rest)
 }
 
-/// Whether `name` is a variable Linewright reads one of its own credentials
-/// from, which `session-pass-env` never passes.
-fn never_passed(name: &str) -> bool {
-    OWN_CREDENTIAL_VARIABLES.contains(&name)
+/// The prefix of the variables that are Linewright's own.
+const OWN_PREFIX: &str = "LINEWRIGHT_";
+
+/// Whether `name`, a variable's name or a pattern, starts with
+/// [`OWN_PREFIX`]: `session-pass-env` never passes such a variable, and
+/// neither setting may name one.
+fn linewrights_own(name: &str) -> bool {
+    name.starts_with(OWN_PREFIX)
+}
+
+/// Why neither setting may name a variable for which [`linewrights_own`]
+/// holds.
+const OWN_VARIABLES_REASON: &str = "`LINEWRIGHT_*` variables are Linewright's own";
+
+/// Why `session-pass-env` may not name `name`, if it may not: a GitHub
+/// token, or a variable or pattern of Linewright's own.
+fn why_never_passed(name: &str) -> Option<&'static str> {
+    if TOKEN_VARIABLES.contains(&name) {
+        Some("sessions are never given Linewright's own credentials")
+    } else if linewrights_own(name) {
+        Some(OWN_VARIABLES_REASON)
+    } else {
+        None
+    }
 }
 
 /// The `session-pass-env` setting: the variables of Linewright's
@@ -338,16 +357,15 @@ pub struct Split {
 }
 
 impl PassEnv {
-    /// Refuses a name `session-pass-env` never passes, and a `*` anywhere but at
-    /// a name's end.
+    /// Refuses `GH_TOKEN`, `GITHUB_TOKEN`, any name or pattern that starts
+    /// with `LINEWRIGHT_`, and a `*` anywhere but at a name's end.
     pub fn new(names: impl IntoIterator<Item = String>) -> Result<PassEnv, String> {
         let names: Vec<String> = names
             .into_iter()
             .map(|name| {
-                if never_passed(&name) {
+                if let Some(why) = why_never_passed(&name) {
                     return Err(format!(
-                        "the setting `{PASS_SETTING}` names `{name}`: sessions are never given \
-                         Linewright's own credentials"
+                        "the setting `{PASS_SETTING}` names `{name}`: {why}"
                     ));
                 }
                 variable_names::check(PASS_SETTING, &name)?;
@@ -373,11 +391,12 @@ impl PassEnv {
     }
 
     /// Whether a session of the harness whose variables are `harness`, or
-    /// a build of the environment where it is `None`, is given `name`.
+    /// a build of the environment where it is `None`, is given `name`. A
+    /// pattern never passes a variable `session-pass-env` may not name.
     fn passes(&self, name: &str, harness: Option<&Variables>) -> bool {
         in_table(name)
             || harness.is_some_and(|harness| harness.passes(name))
-            || (!never_passed(name) && self.names.matches(name))
+            || (why_never_passed(name).is_none() && self.names.matches(name))
     }
 }
 
@@ -392,7 +411,8 @@ impl std::str::FromStr for PassEnv {
 
 /// `entries` as `session-env`'s values, by name, whatever the harness.
 /// Refuses a name given twice, a name or value an environment can't hold,
-/// and a name that Linewright sets for every session itself.
+/// a name of Linewright's own variables, and a name that Linewright sets
+/// for every session itself.
 pub fn held(
     entries: impl IntoIterator<Item = (String, String)>,
 ) -> Result<BTreeMap<String, String>, String> {
@@ -417,6 +437,11 @@ pub fn held(
         }
         if values.contains_key(&name) {
             return Err(format!("the setting `{SET_SETTING}` sets `{name}` twice"));
+        }
+        if linewrights_own(&name) {
+            return Err(format!(
+                "the setting `{SET_SETTING}` sets `{name}`: {OWN_VARIABLES_REASON}"
+            ));
         }
         if SET_FOR_EVERY_SESSION.contains(&name.as_str()) {
             return Err(format!(
