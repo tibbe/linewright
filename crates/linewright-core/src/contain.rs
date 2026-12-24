@@ -4,6 +4,11 @@
 //! process under it, those that left the program's process group and
 //! session included.
 //!
+//! It relays the program's standard output and error to its own, and closes
+//! its own once the program and every process under it have ended, with
+//! every byte they wrote relayed. A process beyond its reach that still holds
+//! the program's streams then holds the wrapper's output no longer.
+//!
 //! On Linux it is a child subreaper (`PR_SET_CHILD_SUBREAPER` in
 //! <https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html>),
 //! so a process whose parent exits is re-parented to it rather than to PID 1,
@@ -11,11 +16,16 @@
 //! parents are still running.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{Read as _, Write as _};
+use std::io::{PipeReader, PipeWriter, Read as _, Write};
+use std::os::fd::AsFd;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::process::{Command, ExitCode};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rustix::event::{PollFd, PollFlags};
+use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions, WaitStatus};
 
 /// The variable that tells the wrapper where `serve` listens for it.
@@ -69,11 +79,14 @@ impl Report {
     }
 }
 
-/// Runs `program` with `args`, which inherit the wrapper's standard streams,
+/// Runs `program` with `args`, which inherit the wrapper's standard input,
 /// working directory and the environment it was given, and reports on the
-/// control socket whether it started. Returns, once every process under the wrapper has
-/// ended, as the program did: with its exit code, or by the signal that
-/// ended it.
+/// control socket whether it started. Relays the program's standard output
+/// and error to the wrapper's own. Returns, once every process under the
+/// wrapper has ended and every byte the program's output and error held then
+/// has been relayed, as the program did: with its exit code, or by the
+/// signal that ended it. The wrapper's standard output and error then close,
+/// even while a process beyond its reach holds the program's.
 pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
     let Some(path) = std::env::var_os(CONTROL_VARIABLE) else {
         eprintln!("{}: `contain` is for Linewright's own use", crate::COMMAND);
@@ -90,28 +103,32 @@ pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
     let started = become_subreaper(me)
         .map_err(std::io::Error::from)
         .and_then(|()| {
+            let stop = Stop::new()?;
             let mut command = Command::new(program);
             command.args(args).env_remove(CONTROL_VARIABLE);
+            let outlets = Outlets::set(&mut command)?;
             if cfg!(target_os = "macos") {
                 command.env_remove(CF_TEXT_ENCODING);
             }
-            command.spawn()
+            Ok((command.spawn()?, outlets, stop))
         });
     let report = match &started {
         Ok(_) => Report::Started,
         Err(e) => Report::Failed(e.raw_os_error()),
     };
     let _ = control.write_all(report.line().as_bytes());
-    let Ok(child) = started else {
+    let Ok((mut child, outlets, stop)) = started else {
         return ExitCode::from(CANNOT_CONTAIN);
     };
     let pid = Pid::from_child(&child);
+    let relay = Relay::start(outlets.streams(&mut child), stop);
     std::thread::spawn(move || {
         let _ = control.read_to_end(&mut Vec::new());
         end_all(me, Reaping::No);
     });
     let status = wait_for(pid);
     end_all(me, Reaping::Yes);
+    relay.finish();
     match status {
         Ok(status) => exit_as(status),
         Err(e) => {
@@ -335,4 +352,175 @@ fn from_ps_line(line: &str) -> Option<Process> {
     let parent = Pid::from_raw(fields.next()?.parse().ok()?);
     let state = fields.next()?;
     (!state.starts_with('Z')).then_some(Process { pid, parent })
+}
+
+/// Where the program's standard output and error go: to pipes of their
+/// own, or, when the wrapper's own output and error are the same file, as
+/// a shell's `2>&1` makes them, to one pipe, so that they keep their order.
+enum Outlets {
+    Apart,
+    Together(PipeReader),
+}
+
+impl Outlets {
+    /// Sets `command`'s standard output and error.
+    fn set(command: &mut Command) -> std::io::Result<Outlets> {
+        if same_file(std::io::stdout(), std::io::stderr()) {
+            let (reader, writer) = std::io::pipe()?;
+            command.stdout(writer.try_clone()?).stderr(writer);
+            Ok(Outlets::Together(reader))
+        } else {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            Ok(Outlets::Apart)
+        }
+    }
+
+    /// The streams of `child`, spawned with these outlets, each with the
+    /// wrapper's own it is relayed to.
+    fn streams(self, child: &mut Child) -> Vec<Stream> {
+        match self {
+            Outlets::Apart => [
+                child
+                    .stdout
+                    .take()
+                    .map(|from| Stream::new(from.into(), std::io::stdout())),
+                child
+                    .stderr
+                    .take()
+                    .map(|from| Stream::new(from.into(), std::io::stderr())),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            Outlets::Together(reader) => vec![Stream::new(reader.into(), std::io::stdout())],
+        }
+    }
+}
+
+/// Whether `a` and `b` are open on the same file.
+fn same_file(a: impl AsFd, b: impl AsFd) -> bool {
+    match (rustix::fs::fstat(a), rustix::fs::fstat(b)) {
+        (Ok(a), Ok(b)) => (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino),
+        _ => false,
+    }
+}
+
+/// A pipe whose writing end, once closed, tells the relay to stop.
+struct Stop {
+    heard: PipeReader,
+    told: PipeWriter,
+}
+
+impl Stop {
+    fn new() -> std::io::Result<Stop> {
+        let (heard, told) = std::io::pipe()?;
+        Ok(Stop { heard, told })
+    }
+}
+
+/// The relaying of the program's standard output and error to the
+/// wrapper's own, each by a thread of its own.
+struct Relay {
+    told: PipeWriter,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Relay {
+    /// Relays each of `streams` as it carries bytes, until
+    /// [`Relay::finish`].
+    fn start(streams: Vec<Stream>, Stop { heard, told }: Stop) -> Relay {
+        let threads = streams
+            .into_iter()
+            .filter_map(|stream| {
+                let heard = heard.try_clone().ok()?;
+                Some(std::thread::spawn(move || stream.relay(&heard)))
+            })
+            .collect();
+        Relay { told, threads }
+    }
+
+    /// Relays the bytes the program's streams hold now, which are every
+    /// byte their writers that have ended wrote, and returns once it has
+    /// closed them. A caller of the wrapper that holds its output or error
+    /// unread, once that pipe is full, holds this back.
+    fn finish(self) {
+        drop(self.told);
+        for thread in self.threads {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// One of the program's streams, and the wrapper's own it is relayed to.
+/// Once writing to the wrapper's own fails, the program's stream closes, as
+/// a pipe with no reader would.
+struct Stream {
+    from: OwnedFd,
+    to: Box<dyn Write + Send>,
+}
+
+impl Stream {
+    fn new(from: OwnedFd, to: impl Write + Send + 'static) -> Stream {
+        Stream {
+            from,
+            to: Box::new(to),
+        }
+    }
+
+    /// Relays what `from` carries until it ends, or `heard` is readable or
+    /// at its end, and then relays the bytes `from` holds then.
+    fn relay(mut self, heard: &PipeReader) {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let mut fds = [
+                PollFd::new(&self.from, PollFlags::IN),
+                PollFd::new(heard, PollFlags::IN),
+            ];
+            match rustix::event::poll(&mut fds, None) {
+                Ok(_) => {}
+                Err(Errno::INTR) => continue,
+                Err(_) => break,
+            }
+            let [carries, stopped] = fds.map(|fd| !fd.revents().is_empty());
+            if stopped {
+                break;
+            }
+            if carries && self.relay_once(&mut buffer).is_none() {
+                return;
+            }
+        }
+        self.drain(&mut buffer);
+    }
+
+    /// Relays the bytes `from` holds now, and no more.
+    fn drain(&mut self, buffer: &mut [u8]) {
+        let mut left = rustix::io::ioctl_fionread(&self.from).unwrap_or(0);
+        while left > 0 {
+            let want = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
+            let Some(read) = self.relay_once(&mut buffer[..want]) else {
+                return;
+            };
+            left = left.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
+        }
+    }
+
+    /// Relays what one read of `from` into `buffer` gives, and how many
+    /// bytes that was. `None` once `from` has ended, reading it has failed
+    /// or writing to `to` has.
+    fn relay_once(&mut self, buffer: &mut [u8]) -> Option<usize> {
+        let read = loop {
+            match rustix::io::read(&self.from, &mut *buffer) {
+                Ok(0) => return None,
+                Ok(read) => break read,
+                Err(Errno::INTR) => {}
+                Err(_) => return None,
+            }
+        };
+        let bytes = &buffer[..read];
+        self.to
+            .write_all(bytes)
+            .and_then(|()| self.to.flush())
+            .ok()
+            .map(|()| read)
+    }
 }
