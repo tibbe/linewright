@@ -7,11 +7,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
-use crate::contain::{CONTROL_VARIABLE, GO_AHEAD, Report};
+use crate::contain::{self, CONTROL_VARIABLE, Exit, GO_AHEAD, Lifetime, Report};
 
 /// A command for `program` run as a child of `serve`. It runs in a process
 /// group of its own, out of the reach of the SIGINT a terminal sends
@@ -97,12 +97,24 @@ fn is_executable(path: &Path) -> bool {
 /// The wrapper runs in a process group of its own, as [`command`]'s
 /// programs do, but is not killed on drop: [`Contained`] ends it.
 pub fn contained(container: &Path, program: &Located) -> ContainedCommand {
+    ContainedCommand(wrapper(container, Lifetime::WithProgram, program))
+}
+
+/// A command for `program` run inside a wrapper, as [`contained`]'s, that
+/// keeps everything `program` leaves running once `program` exits, until
+/// [`UntilEnded`] ends it, and starts with [`UntilEndedCommand::spawn`].
+pub fn contained_until_ended(container: &Path, program: &Located) -> UntilEndedCommand {
+    UntilEndedCommand(wrapper(container, Lifetime::UntilEnded, program))
+}
+
+/// The wrapper's command, running `program` with `lifetime`.
+fn wrapper(container: &Path, lifetime: Lifetime, program: &Located) -> Command {
     let mut command = Command::new(container);
     command
-        .args(["contain", "--"])
-        .arg(program.path())
+        .arg(contain::SUBCOMMAND)
+        .args(lifetime.command_line(program.path().as_os_str()))
         .process_group(0);
-    ContainedCommand(command)
+    command
 }
 
 /// A command made by [`contained`].
@@ -117,6 +129,23 @@ impl Deref for ContainedCommand {
 }
 
 impl DerefMut for ContainedCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.0
+    }
+}
+
+/// A command made by [`contained_until_ended`].
+pub struct UntilEndedCommand(Command);
+
+impl Deref for UntilEndedCommand {
+    type Target = Command;
+
+    fn deref(&self) -> &Command {
+        &self.0
+    }
+}
+
+impl DerefMut for UntilEndedCommand {
     fn deref_mut(&mut self) -> &mut Command {
         &mut self.0
     }
@@ -141,79 +170,168 @@ pub struct Contained {
     pub stderr: Option<ChildStderr>,
 }
 
+/// A program running inside its wrapper, which keeps what the program
+/// leaves running once it exits, and the control socket that holds the
+/// wrapper back from ending them. The socket closes when this is dropped,
+/// or `serve` ends however it ends, and the wrapper then ends the program,
+/// if still running, and everything it left.
+///
+/// `stdin`, `stdout` and `stderr` are as [`Contained`]'s, and carry on
+/// relaying what the program left writes, until it is ended. The wrapper
+/// relays the program's output before it tells the program's exit, and
+/// ends only once each of `stdout` and `stderr` is read to its end or
+/// dropped: a caller reads each piped one while it awaits either.
+pub struct UntilEnded {
+    wrapper: Child,
+    control: UnixStream,
+    exit: ExitLine,
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
+}
+
 impl ContainedCommand {
     /// Starts the wrapper and its program. `Err` when the wrapper or the
     /// program could not be started, with the program's error as
     /// `Command::spawn` gives it.
     pub async fn spawn(self) -> io::Result<Contained> {
-        let ContainedCommand(mut command) = self;
-        let private_dir = tempfile::Builder::new().prefix("lw-contain-").tempdir()?;
-        let path = private_dir.path().join("control");
-        let listener = UnixListener::bind(&path).map_err(|e| {
-            io::Error::new(
-                e.kind(),
-                format!("listening for the wrapper on {}: {e}", path.display()),
-            )
-        })?;
-        command.env(CONTROL_VARIABLE, &path);
-        let mut wrapper = command.spawn()?;
-        // Taken before `wait`, which closes stdin:
-        // https://docs.rs/tokio/latest/tokio/process/struct.Child.html#method.wait
-        let (stdin, stdout, stderr) = (
-            wrapper.stdin.take(),
-            wrapper.stdout.take(),
-            wrapper.stderr.take(),
-        );
-        let wrapper_pid = wrapper.id().and_then(|id| i32::try_from(id).ok());
-        let mut control = loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let (control, _) = accepted?;
-                    let from_the_wrapper = control
-                        .peer_cred()
-                        .is_ok_and(|cred| cred.pid() == wrapper_pid);
-                    if from_the_wrapper {
-                        break control;
-                    }
-                }
-                exited = wrapper.wait() => {
-                    return Err(io::Error::other(format!(
-                        "the wrapper exited ({}) before it started the program",
-                        exited?
-                    )));
-                }
-            }
-        };
-        drop(listener);
-        drop(private_dir);
-        let report = match control.write_all(GO_AHEAD.as_bytes()).await {
-            Ok(()) => {
-                let mut report = String::new();
-                BufReader::new(&mut control).read_line(&mut report).await?;
-                Report::parse(&report)
-            }
-            Err(_) => None,
-        };
-        if report == Some(Report::Started) {
-            return Ok(Contained {
-                wrapper,
-                control,
-                stdin,
-                stdout,
-                stderr,
-            });
-        }
-        let _ = wrapper.wait().await;
-        Err(match report {
-            Some(Report::Failed(Some(errno))) => io::Error::from_raw_os_error(errno),
-            Some(Report::Failed(None)) => {
-                io::Error::other("the wrapper could not start the program")
-            }
-            Some(Report::Started) | None => {
-                io::Error::other("the wrapper ended before it started the program")
-            }
+        let ContainedCommand(command) = self;
+        let Started {
+            wrapper,
+            control,
+            stdin,
+            stdout,
+            stderr,
+        } = start(command).await?;
+        Ok(Contained {
+            wrapper,
+            control,
+            stdin,
+            stdout,
+            stderr,
         })
     }
+}
+
+impl UntilEndedCommand {
+    /// Starts the wrapper and its program, as [`ContainedCommand::spawn`].
+    pub async fn spawn(self) -> io::Result<UntilEnded> {
+        let UntilEndedCommand(command) = self;
+        let Started {
+            wrapper,
+            control,
+            stdin,
+            stdout,
+            stderr,
+        } = start(command).await?;
+        Ok(UntilEnded {
+            wrapper,
+            control,
+            exit: ExitLine::Reading(Vec::new()),
+            stdin,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+/// The line of the control socket that tells the program's exit.
+enum ExitLine {
+    /// What has been read of it.
+    Reading(Vec<u8>),
+    Read(ExitStatus),
+}
+
+/// A wrapper that has started its program, and its control socket.
+struct Started {
+    wrapper: Child,
+    control: UnixStream,
+    stdin: Option<ChildStdin>,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+}
+
+/// Starts the wrapper `command` and its program, as
+/// [`ContainedCommand::spawn`] says.
+async fn start(mut command: Command) -> io::Result<Started> {
+    let private_dir = tempfile::Builder::new().prefix("lw-contain-").tempdir()?;
+    let path = private_dir.path().join("control");
+    let listener = UnixListener::bind(&path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("listening for the wrapper on {}: {e}", path.display()),
+        )
+    })?;
+    command.env(CONTROL_VARIABLE, &path);
+    let mut wrapper = command.spawn()?;
+    // Taken before `wait`, which closes stdin:
+    // https://docs.rs/tokio/latest/tokio/process/struct.Child.html#method.wait
+    let (stdin, stdout, stderr) = (
+        wrapper.stdin.take(),
+        wrapper.stdout.take(),
+        wrapper.stderr.take(),
+    );
+    let wrapper_pid = wrapper.id().and_then(|id| i32::try_from(id).ok());
+    let mut control = loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (control, _) = accepted?;
+                let from_the_wrapper = control
+                    .peer_cred()
+                    .is_ok_and(|cred| cred.pid() == wrapper_pid);
+                if from_the_wrapper {
+                    break control;
+                }
+            }
+            exited = wrapper.wait() => {
+                return Err(io::Error::other(format!(
+                    "the wrapper exited ({}) before it started the program",
+                    exited?
+                )));
+            }
+        }
+    };
+    drop(listener);
+    drop(private_dir);
+    let report = match control.write_all(GO_AHEAD.as_bytes()).await {
+        Ok(()) => {
+            let mut line = Vec::new();
+            read_line(&mut control, &mut line).await?;
+            Report::parse(&String::from_utf8_lossy(&line))
+        }
+        Err(_) => None,
+    };
+    if report == Some(Report::Started) {
+        return Ok(Started {
+            wrapper,
+            control,
+            stdin,
+            stdout,
+            stderr,
+        });
+    }
+    let _ = wrapper.wait().await;
+    Err(match report {
+        Some(Report::Failed(Some(errno))) => io::Error::from_raw_os_error(errno),
+        Some(Report::Failed(None)) => io::Error::other("the wrapper could not start the program"),
+        Some(Report::Started) | None => {
+            io::Error::other("the wrapper ended before it started the program")
+        }
+    })
+}
+
+/// Reads from `control` onto `line` up to its end or the end of the line,
+/// a byte at a time, so that what the wrapper says next stays unread.
+/// Cancelled, `line` holds what it has read.
+async fn read_line(control: &mut UnixStream, line: &mut Vec<u8>) -> io::Result<()> {
+    while line.last() != Some(&b'\n') {
+        let mut byte = [0];
+        if control.read(&mut byte).await? == 0 {
+            break;
+        }
+        line.push(byte[0]);
+    }
+    Ok(())
 }
 
 impl Contained {
@@ -232,6 +350,45 @@ impl Contained {
             ..
         } = self;
         drop(control);
+        let _ = wrapper.wait().await;
+    }
+}
+
+impl UntilEnded {
+    /// The program's status, once it has exited, with every byte it wrote
+    /// to its standard output and error ready to read from `stdout` and
+    /// `stderr`. What it left runs on. Cancel-safe. `Err` when the wrapper
+    /// ends without telling it.
+    pub async fn exited(&mut self) -> io::Result<ExitStatus> {
+        let line = match &mut self.exit {
+            ExitLine::Read(status) => return Ok(*status),
+            ExitLine::Reading(line) => line,
+        };
+        read_line(&mut self.control, line).await?;
+        let Some(exit) = Exit::parse(&String::from_utf8_lossy(line)) else {
+            return Err(io::Error::other(format!(
+                "the wrapper exited ({}) without telling the program's exit",
+                self.wrapper.wait().await?
+            )));
+        };
+        let status = exit.status();
+        self.exit = ExitLine::Read(status);
+        Ok(status)
+    }
+
+    /// Ends the program, if still running, and everything it left, and
+    /// returns once they have ended. Its `stdin`, `stdout` and `stderr`, if
+    /// not taken, close first.
+    pub async fn end(self) {
+        let UntilEnded {
+            mut wrapper,
+            control,
+            stdin,
+            stdout,
+            stderr,
+            ..
+        } = self;
+        drop((control, stdin, stdout, stderr));
         let _ = wrapper.wait().await;
     }
 }

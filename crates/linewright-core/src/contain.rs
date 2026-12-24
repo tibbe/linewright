@@ -1,8 +1,9 @@
-//! `lw contain -- PROGRAM ARGS…`: a wrapper that runs a program so that
-//! nothing the program starts outlives it. Once
-//! the program exits, or `serve` closes the control socket, it ends every
-//! process under it, those that left the program's process group and
-//! session included.
+//! `lw contain [--until-ended] -- PROGRAM ARGS…`: a wrapper that runs a
+//! program so that nothing the program starts outlives the [`Lifetime`] it
+//! was given. With [`Lifetime::WithProgram`], once the program exits or
+//! `serve` closes the control socket, and with [`Lifetime::UntilEnded`],
+//! once `serve` closes the control socket, it ends every process under it,
+//! those that left the program's process group and session included.
 //!
 //! It relays the program's standard output and error to its own, and closes
 //! its own once the program and every process under it have ended, with
@@ -26,7 +27,8 @@ use std::io::{PipeReader, PipeWriter, Read as _, Write};
 use std::os::fd::AsFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::os::unix::process::ExitStatusExt as _;
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -34,6 +36,9 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions, WaitStatus};
+
+/// The `lw` command that runs the wrapper, whose command line follows it.
+pub const SUBCOMMAND: &str = "contain";
 
 /// The variable that tells the wrapper where `serve` listens for it.
 pub const CONTROL_VARIABLE: &str = "LINEWRIGHT_CONTAIN_CONTROL";
@@ -90,20 +95,137 @@ impl Report {
     }
 }
 
+/// The program's exit, as the wrapper tells `serve` on the control socket
+/// in one line, after [`Report::Started`], under [`Lifetime::UntilEnded`]
+/// alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    /// With its exit code.
+    Exited(i32),
+    /// By the signal that ended it.
+    Signalled(i32),
+}
+
+impl Exit {
+    pub fn line(&self) -> String {
+        match self {
+            Exit::Exited(code) => format!("exited {code}\n"),
+            Exit::Signalled(signal) => format!("signalled {signal}\n"),
+        }
+    }
+
+    pub fn parse(line: &str) -> Option<Exit> {
+        let (word, number) = line.trim_end().split_once(' ')?;
+        let number = number.parse().ok()?;
+        match word {
+            "exited" => Some(Exit::Exited(number)),
+            "signalled" => Some(Exit::Signalled(number)),
+            _ => None,
+        }
+    }
+
+    /// The status a process that made this exit has.
+    pub fn status(self) -> ExitStatus {
+        // https://man7.org/linux/man-pages/man2/wait.2.html: `WEXITSTATUS`
+        // and `WTERMSIG` read these bits on Linux and macOS alike.
+        match self {
+            Exit::Exited(code) => ExitStatus::from_raw((code & 0xff) << 8),
+            Exit::Signalled(signal) => ExitStatus::from_raw(signal & 0x7f),
+        }
+    }
+
+    /// The exit `status` says the program made, unless it says it was
+    /// stopped or continued.
+    fn of(status: WaitStatus) -> Option<Exit> {
+        status
+            .exit_status()
+            .map(Exit::Exited)
+            .or_else(|| status.terminating_signal().map(Exit::Signalled))
+    }
+}
+
+/// How long what the program starts may outlive it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifetime {
+    /// Everything under the wrapper ends once the program exits, or the
+    /// control socket ends.
+    WithProgram,
+    /// Once the program exits, the wrapper relays the bytes its streams
+    /// hold, tells `serve` its [`Exit`] and keeps everything under it
+    /// running, until the control socket ends. If the socket ends first,
+    /// as [`Lifetime::WithProgram`].
+    UntilEnded,
+}
+
+/// The flag that selects [`Lifetime::UntilEnded`].
+const UNTIL_ENDED: &str = "--until-ended";
+
+impl Lifetime {
+    /// The wrapper's command line, after [`SUBCOMMAND`], that runs `program`
+    /// with this lifetime. The program's arguments follow it.
+    pub fn command_line(self, program: &OsStr) -> Vec<OsString> {
+        let flags: &[&str] = match self {
+            Lifetime::WithProgram => &[],
+            Lifetime::UntilEnded => &[UNTIL_ENDED],
+        };
+        flags
+            .iter()
+            .chain(&["--"])
+            .map(OsString::from)
+            .chain([program.to_owned()])
+            .collect()
+    }
+}
+
+/// What a wrapper's command line, [`Lifetime::command_line`] and the
+/// program's arguments, says to run.
+#[derive(Debug)]
+pub struct Invocation<'a> {
+    pub lifetime: Lifetime,
+    pub program: &'a OsStr,
+    pub args: &'a [OsString],
+}
+
+/// What the wrapper's command line `args`, after [`SUBCOMMAND`], says to run.
+///
+/// # Errors
+///
+/// The usage, when `args` is not `[--until-ended] -- PROGRAM ARGS…`.
+pub fn parse(args: &[OsString]) -> Result<Invocation<'_>, String> {
+    let (lifetime, rest) = match args.split_first() {
+        Some((flag, rest)) if flag == UNTIL_ENDED => (Lifetime::UntilEnded, rest),
+        _ => (Lifetime::WithProgram, args),
+    };
+    match rest {
+        [dashes, program, program_args @ ..] if dashes == "--" => Ok(Invocation {
+            lifetime,
+            program,
+            args: program_args,
+        }),
+        _ => Err(format!(
+            "usage: {} {SUBCOMMAND} [{UNTIL_ENDED}] -- PROGRAM ARGS…",
+            crate::COMMAND
+        )),
+    }
+}
+
 /// Runs `program` with `args`, which inherit the wrapper's standard input,
 /// working directory and the environment it was given, and reports on the
 /// control socket whether it started. Relays the program's standard output
-/// and error to the wrapper's own. Returns, once every process under the
+/// and error to the wrapper's own. With [`Lifetime::UntilEnded`], once the
+/// program exits, it relays the bytes the program's output and error hold
+/// then, tells its [`Exit`] on the control socket and stays until the
+/// socket ends, relaying on. Returns, once every process under the
 /// wrapper has ended and every byte the program's output and error held then
 /// has been relayed, as the program did: with its exit code, or by the
 /// signal that ended it. The wrapper's standard output and error then close,
 /// even while a process beyond its reach holds the program's.
-pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
+pub fn main(lifetime: Lifetime, program: &OsStr, args: &[OsString]) -> ExitCode {
     let Some(path) = std::env::var_os(CONTROL_VARIABLE) else {
         eprintln!("{}: `contain` is for Linewright's own use", crate::COMMAND);
         return ExitCode::from(CANNOT_CONTAIN);
     };
-    let mut control = match reach_serve(&path) {
+    let control = match reach_serve(&path) {
         Ok(control) => control,
         Err(e) => {
             eprintln!("{}: reaching serve: {e}", crate::COMMAND);
@@ -130,18 +252,29 @@ pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
         Ok(_) => Report::Started,
         Err(e) => Report::Failed(e.raw_os_error()),
     };
-    let _ = control.write_all(report.line().as_bytes());
+    let _ = (&control).write_all(report.line().as_bytes());
     let Ok((mut child, outlets, stop)) = started else {
         return ExitCode::from(CANNOT_CONTAIN);
     };
     let pid = Pid::from_child(&child);
     let relay = Relay::start(outlets.streams(&mut child), stop);
+    let control = Arc::new(control);
+    let (socket_ending, socket_ended) = std::sync::mpsc::channel::<()>();
     let ending = Arc::clone(&wrapper);
+    let listening = Arc::clone(&control);
     std::thread::spawn(move || {
-        let _ = control.read_to_end(&mut Vec::new());
+        let _ = (&*listening).read_to_end(&mut Vec::new());
         ending.end_all(Reaping::No);
+        drop(socket_ending);
     });
     let status = wait_for(pid);
+    if lifetime == Lifetime::UntilEnded
+        && let Some(exit) = status.as_ref().ok().and_then(|&status| Exit::of(status))
+    {
+        relay.catch_up();
+        let _ = (&*control).write_all(exit.line().as_bytes());
+        stay(&socket_ended);
+    }
     wrapper.end_all(Reaping::Yes);
     relay.finish();
     match status {
@@ -151,6 +284,15 @@ pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Returns once the control socket has ended, as `socket_ended`'s sender
+/// tells by its drop, reaping meanwhile on Linux the processes re-parented
+/// to the wrapper as they end, until it has no child left.
+fn stay(socket_ended: &std::sync::mpsc::Receiver<()>) {
+    #[cfg(target_os = "linux")]
+    while let Ok(_) | Err(Errno::INTR) = rustix::process::wait(WaitOptions::empty()) {}
+    let _ = socket_ended.recv();
 }
 
 /// The control socket at `path`, once `serve` has given the [`GO_AHEAD`].
@@ -293,10 +435,11 @@ fn reap() -> bool {
 
 /// The program's status, as the wrapper's own.
 fn exit_as(status: WaitStatus) -> ExitCode {
-    if let Some(code) = status.exit_status() {
-        return ExitCode::from(u8::try_from(code).unwrap_or(1));
-    }
-    let signal = status.terminating_signal().unwrap_or(0);
+    let signal = match Exit::of(status) {
+        Some(Exit::Exited(code)) => return ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Some(Exit::Signalled(signal)) => signal,
+        None => return ExitCode::FAILURE,
+    };
     if let Some(raised) = Signal::from_named_raw(signal) {
         let _ = rustix::process::kill_process(rustix::process::getpid(), raised);
     }
@@ -507,7 +650,14 @@ impl Stop {
 /// wrapper's own, each by a thread of its own.
 struct Relay {
     told: PipeWriter,
-    threads: Vec<JoinHandle<()>>,
+    threads: Vec<Relaying>,
+}
+
+/// A thread relaying one stream, and, unless the pipe to ask it could not
+/// be made, how it is asked to catch up and tells it has.
+struct Relaying {
+    thread: JoinHandle<()>,
+    catching_up: Option<(PipeWriter, std::sync::mpsc::Receiver<()>)>,
 }
 
 impl Relay {
@@ -518,10 +668,32 @@ impl Relay {
             .into_iter()
             .filter_map(|stream| {
                 let heard = heard.try_clone().ok()?;
-                Some(std::thread::spawn(move || stream.relay(&heard)))
+                let (asking, catching_up) = match std::io::pipe() {
+                    Ok((asked, ask)) => {
+                        let (tell_caught_up, caught_up) = std::sync::mpsc::channel();
+                        (Some((asked, tell_caught_up)), Some((ask, caught_up)))
+                    }
+                    Err(_) => (None, None),
+                };
+                let thread = std::thread::spawn(move || stream.relay(&heard, asking));
+                Some(Relaying {
+                    thread,
+                    catching_up,
+                })
             })
             .collect();
         Relay { told, threads }
+    }
+
+    /// Returns once the bytes the program's streams hold now, which are
+    /// every byte their writers that have ended wrote, have been relayed,
+    /// or their relaying has ended, and goes on relaying.
+    fn catch_up(&self) {
+        for (ask, caught_up) in self.threads.iter().filter_map(|r| r.catching_up.as_ref()) {
+            if (&*ask).write_all(b"?").is_ok() {
+                let _ = caught_up.recv();
+            }
+        }
     }
 
     /// Relays the bytes the program's streams hold now, which are every
@@ -530,8 +702,8 @@ impl Relay {
     /// unread, once that pipe is full, holds this back.
     fn finish(self) {
         drop(self.told);
-        for thread in self.threads {
-            let _ = thread.join();
+        for relaying in self.threads {
+            let _ = relaying.thread.join();
         }
     }
 }
@@ -553,22 +725,47 @@ impl Stream {
     }
 
     /// Relays what `from` carries until it ends, or `heard` is readable or
-    /// at its end, and then relays the bytes `from` holds then.
-    fn relay(mut self, heard: &PipeReader) {
+    /// at its end, and then relays the bytes `from` holds then. With
+    /// `asking`, each time its pipe carries a byte, it relays the bytes
+    /// `from` holds then and tells its sender; once that pipe ends, it
+    /// stops as when `heard` is readable.
+    fn relay(
+        mut self,
+        heard: &PipeReader,
+        mut asking: Option<(PipeReader, std::sync::mpsc::Sender<()>)>,
+    ) {
         let mut buffer = vec![0; 64 * 1024];
         loop {
-            let mut fds = [
+            let mut fds = vec![
                 PollFd::new(&self.from, PollFlags::IN),
                 PollFd::new(heard, PollFlags::IN),
             ];
+            if let Some((asked, _)) = &asking {
+                fds.push(PollFd::new(asked, PollFlags::IN));
+            }
             match rustix::event::poll(&mut fds, None) {
                 Ok(_) => {}
                 Err(Errno::INTR) => continue,
                 Err(_) => break,
             }
-            let [carries, stopped] = fds.map(|fd| !fd.revents().is_empty());
+            let [carries, stopped, is_asked] =
+                [0, 1, 2].map(|at| fds.get(at).is_some_and(|fd| !fd.revents().is_empty()));
+            drop(fds);
             if stopped {
                 break;
+            }
+            if is_asked && let Some((asked, telling)) = &mut asking {
+                match asked.read(&mut [0]) {
+                    Ok(1) => {
+                        if !self.drain(&mut buffer) {
+                            return;
+                        }
+                        let _ = telling.send(());
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Ok(_) | Err(_) => break,
+                }
+                continue;
             }
             if carries && self.relay_once(&mut buffer).is_none() {
                 return;
@@ -577,16 +774,18 @@ impl Stream {
         self.drain(&mut buffer);
     }
 
-    /// Relays the bytes `from` holds now, and no more.
-    fn drain(&mut self, buffer: &mut [u8]) {
+    /// Relays the bytes `from` holds now, and no more. Whether `from` and
+    /// `to` are still open.
+    fn drain(&mut self, buffer: &mut [u8]) -> bool {
         let mut left = rustix::io::ioctl_fionread(&self.from).unwrap_or(0);
         while left > 0 {
             let want = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
             let Some(read) = self.relay_once(&mut buffer[..want]) else {
-                return;
+                return false;
             };
             left = left.saturating_sub(u64::try_from(read).unwrap_or(u64::MAX));
         }
+        true
     }
 
     /// Relays what one read of `from` into `buffer` gives, and how many
@@ -634,6 +833,76 @@ mod tests {
             .collect();
         raw.sort_unstable();
         raw
+    }
+
+    #[test_log::test]
+    fn an_exit_reads_back_from_its_line() {
+        for exit in [
+            Exit::Exited(0),
+            Exit::Exited(3),
+            Exit::Signalled(9),
+            Exit::Signalled(15),
+        ] {
+            assert_eq!(Exit::parse(&exit.line()), Some(exit));
+        }
+    }
+
+    #[test_log::test]
+    fn an_exit_line_is_one_line() {
+        assert_eq!(Exit::Exited(3).line(), "exited 3\n");
+        assert_eq!(Exit::Signalled(9).line(), "signalled 9\n");
+    }
+
+    #[test_log::test]
+    fn a_line_that_is_no_exit_parses_to_none() {
+        for line in ["", "exited", "exited x\n", "started\n", "stopped 3\n"] {
+            assert_eq!(Exit::parse(line), None, "{line:?}");
+        }
+    }
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test_log::test]
+    fn the_command_line_of_each_lifetime_reads_back_as_it() {
+        for lifetime in [Lifetime::WithProgram, Lifetime::UntilEnded] {
+            let mut line = lifetime.command_line(OsStr::new("/bin/prog"));
+            line.extend(os(&["-p", "--", "--until-ended"]));
+
+            let invocation = parse(&line).unwrap();
+
+            assert_eq!(invocation.lifetime, lifetime);
+            assert_eq!(invocation.program, "/bin/prog");
+            assert_eq!(invocation.args, os(&["-p", "--", "--until-ended"]));
+        }
+    }
+
+    #[test_log::test]
+    fn the_lifetime_is_with_the_program_unless_until_ended_comes_before_the_program() {
+        assert_eq!(
+            parse(&os(&["--", "prog"])).unwrap().lifetime,
+            Lifetime::WithProgram
+        );
+        assert_eq!(
+            parse(&os(&["--until-ended", "--", "prog"]))
+                .unwrap()
+                .lifetime,
+            Lifetime::UntilEnded
+        );
+    }
+
+    #[test_log::test]
+    fn a_command_line_without_a_program_or_with_another_flag_is_refused() {
+        for line in [
+            &[][..],
+            &["--"],
+            &["prog"],
+            &["--until-ended", "prog"],
+            &["--forever", "--", "prog"],
+        ] {
+            assert!(parse(&os(line)).is_err(), "{line:?}");
+        }
     }
 
     #[test_log::test]
