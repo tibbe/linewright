@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use linewright_claude::ClaudeCode;
+use linewright_core::contain::MARK_VARIABLE;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
@@ -510,6 +511,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
             "HOME",
             "LC_ALL",
             "LC_TIME",
+            "LINEWRIGHT_CONTAIN_MARK",
             "PATH",
             "RUSTUP_HOME",
             "TMPDIR",
@@ -688,7 +690,10 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
         })
         .collect();
     spawned.sort_unstable();
+    let mark = session_variable(&env, MARK_VARIABLE).unwrap_or_default();
+    assert!(!mark.is_empty(), "{env}");
     let mut expected = vec![
+        format!("{MARK_VARIABLE}={mark}"),
         format!("PATH={path}"),
         "CARGO_HOME=/usr/local/cargo".to_string(),
         format!("TMPDIR={scratch}"),
@@ -705,6 +710,50 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
     ];
     expected.sort_unstable();
     assert_eq!(spawned, expected);
+}
+
+#[test_log::test(tokio::test)]
+async fn every_turn_is_marked_with_a_value_of_its_own_over_one_passed_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_done(dir.path());
+    let mut spec = scorer_session(dir.path());
+    spec.environment = Arc::new(
+        SessionEnv::new(
+            PassEnv::new([MARK_VARIABLE.to_string()]).unwrap(),
+            SetEnv::default(),
+        )
+        .split(
+            [(MARK_VARIABLE.into(), "passed".into())],
+            &[],
+            &linewright_claude::PROGRAM.variables,
+        )
+        .given,
+    );
+    let logged_mark = || {
+        let env = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
+        session_variable(&env, MARK_VARIABLE).map(str::to_string)
+    };
+
+    let turn = harness.start(&spec).await.unwrap();
+    let first = logged_mark();
+    harness
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
+        .await
+        .unwrap();
+    let second = logged_mark();
+
+    for mark in [&first, &second] {
+        assert!(
+            mark.as_deref()
+                .is_some_and(|mark| !mark.is_empty() && mark != "passed"),
+            "{mark:?}"
+        );
+    }
+    assert_ne!(first, second);
 }
 
 #[test_log::test(tokio::test)]
@@ -1822,10 +1871,6 @@ fn has_ended(pid: rustix::process::Pid) -> bool {
     rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
 }
 
-/// Without a subreaper, which only Linux has, a process whose parent has
-/// exited is beyond reach
-/// (<https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html>).
-#[cfg(target_os = "linux")]
 #[test_log::test(tokio::test)]
 async fn what_a_session_started_has_ended_once_it_ends_with_a_result() {
     let dir = tempfile::tempdir().unwrap();
@@ -1839,7 +1884,6 @@ async fn what_a_session_started_has_ended_once_it_ends_with_a_result() {
     assert!(has_ended(left_process(dir.path())));
 }
 
-#[cfg(target_os = "linux")]
 #[test_log::test(tokio::test)]
 async fn what_a_session_started_has_ended_once_it_crashes() {
     let dir = tempfile::tempdir().unwrap();

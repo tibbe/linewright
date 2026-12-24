@@ -9,11 +9,17 @@
 //! every byte they wrote relayed. A process beyond its reach that still holds
 //! the program's streams then holds the wrapper's output no longer.
 //!
+//! It sets [`MARK_VARIABLE`] in the program's environment to a value no
+//! other wrapper gives it. Under the wrapper is every process that descends
+//! by parent from it, or from a process started with that mark in its
+//! environment, whose parent may since have exited.
+//!
 //! On Linux it is a child subreaper (`PR_SET_CHILD_SUBREAPER` in
 //! <https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html>),
 //! so a process whose parent exits is re-parented to it rather than to PID 1,
-//! and stays within its reach. Elsewhere it reaches only the processes whose
-//! parents are still running.
+//! and stays within its reach whatever its environment. Elsewhere a process
+//! started with an environment cleared of the mark is beyond its reach once
+//! its parent has exited.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{PipeReader, PipeWriter, Read as _, Write};
@@ -21,6 +27,7 @@ use std::os::fd::AsFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -30,6 +37,10 @@ use rustix::process::{Pid, Signal, WaitOptions, WaitStatus};
 
 /// The variable that tells the wrapper where `serve` listens for it.
 pub const CONTROL_VARIABLE: &str = "LINEWRIGHT_CONTAIN_CONTROL";
+
+/// The variable the wrapper sets in its program's environment, to a value
+/// unique to the wrapper, replacing any value it was given.
+pub const MARK_VARIABLE: &str = "LINEWRIGHT_CONTAIN_MARK";
 
 /// How long the processes left have to end on SIGTERM before they are sent
 /// SIGKILL.
@@ -99,13 +110,16 @@ pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
             return ExitCode::from(CANNOT_CONTAIN);
         }
     };
-    let me = rustix::process::getpid();
-    let started = become_subreaper(me)
+    let wrapper = Arc::new(Wrapper::new());
+    let started = become_subreaper(wrapper.me)
         .map_err(std::io::Error::from)
         .and_then(|()| {
             let stop = Stop::new()?;
             let mut command = Command::new(program);
-            command.args(args).env_remove(CONTROL_VARIABLE);
+            command
+                .args(args)
+                .env_remove(CONTROL_VARIABLE)
+                .env(MARK_VARIABLE, &wrapper.mark.value);
             let outlets = Outlets::set(&mut command)?;
             if cfg!(target_os = "macos") {
                 command.env_remove(CF_TEXT_ENCODING);
@@ -122,12 +136,13 @@ pub fn main(program: &OsStr, args: &[OsString]) -> ExitCode {
     };
     let pid = Pid::from_child(&child);
     let relay = Relay::start(outlets.streams(&mut child), stop);
+    let ending = Arc::clone(&wrapper);
     std::thread::spawn(move || {
         let _ = control.read_to_end(&mut Vec::new());
-        end_all(me, Reaping::No);
+        ending.end_all(Reaping::No);
     });
     let status = wait_for(pid);
-    end_all(me, Reaping::Yes);
+    wrapper.end_all(Reaping::Yes);
     relay.finish();
     match status {
         Ok(status) => exit_as(status),
@@ -199,28 +214,54 @@ enum Reaping {
     No,
 }
 
-/// Sends every process under `me` SIGTERM, and SIGKILL to those left after
-/// [`GRACE`], again and again, so that one started meanwhile ends too.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the grace other processes are given to end, which only real time gives"
-)]
-fn end_all(me: Pid, reaping: Reaping) {
-    signal_all(&descendants(&running(), me), Signal::TERM);
-    let deadline = Instant::now() + GRACE;
-    loop {
-        let children_left = reaping == Reaping::Yes && reap();
-        let left = descendants(&running(), me);
-        if left.is_empty() && !children_left {
-            return;
+/// The wrapper itself: its process and the mark it gives its program.
+struct Wrapper {
+    me: Pid,
+    mark: Mark,
+    /// Held while ending the processes under the wrapper, so that one
+    /// ending never counts another's listing of the processes among them.
+    ending: Mutex<()>,
+}
+
+impl Wrapper {
+    fn new() -> Wrapper {
+        Wrapper {
+            me: rustix::process::getpid(),
+            mark: Mark::new(),
+            ending: Mutex::new(()),
         }
-        if Instant::now() >= deadline {
-            signal_all(&left, Signal::KILL);
-            if reaping == Reaping::No {
+    }
+
+    /// Sends every process under the wrapper SIGTERM, and SIGKILL to those
+    /// left after [`GRACE`], again and again, so that one started meanwhile
+    /// ends too. Returns once no other call of it is ending them.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the grace other processes are given to end, which only real time gives"
+    )]
+    fn end_all(&self, reaping: Reaping) {
+        let _ending = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
+        signal_all(&self.under(), Signal::TERM);
+        let deadline = Instant::now() + GRACE;
+        loop {
+            let children_left = reaping == Reaping::Yes && reap();
+            let left = self.under();
+            if left.is_empty() && !children_left {
                 return;
             }
+            if Instant::now() >= deadline {
+                signal_all(&left, Signal::KILL);
+                if reaping == Reaping::No {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    /// The running processes under the wrapper.
+    fn under(&self) -> Vec<Pid> {
+        under(&running(&self.mark), self.me)
     }
 }
 
@@ -265,34 +306,64 @@ fn exit_as(status: WaitStatus) -> ExitCode {
     ExitCode::from(128_u8.saturating_add(u8::try_from(signal).unwrap_or(0)))
 }
 
-/// A running process: its ID and its parent's.
+/// The value a wrapper sets [`MARK_VARIABLE`] to: a version 4 UUID, which
+/// no other wrapper's is
+/// (<https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4>).
+struct Mark {
+    value: String,
+}
+
+impl Mark {
+    fn new() -> Mark {
+        Mark {
+            value: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    /// The entry the mark makes in an environment.
+    #[cfg(not(target_os = "linux"))]
+    fn entry(&self) -> String {
+        format!("{MARK_VARIABLE}={}", self.value)
+    }
+}
+
+/// A running process: its ID, its parent's, and whether it was started
+/// with the wrapper's mark in its environment.
 struct Process {
     pid: Pid,
     parent: Option<Pid>,
+    marked: bool,
 }
 
-/// Of `processes`, every one under `me`.
-fn descendants(processes: &[Process], me: Pid) -> Vec<Pid> {
+/// Of `processes`, every one under the wrapper `me`: the marked ones, and
+/// those that descend by parent from `me` or from a marked one. `me`
+/// itself is left out.
+fn under(processes: &[Process], me: Pid) -> Vec<Pid> {
     let mut found = vec![me];
+    found.extend(
+        processes
+            .iter()
+            .filter(|process| process.marked && process.pid != me)
+            .map(|process| process.pid),
+    );
     let mut at = 0;
     while at < found.len() {
         let parent = found[at];
-        found.extend(
-            processes
-                .iter()
-                .filter(|process| process.parent == Some(parent))
-                .map(|process| process.pid),
-        );
+        for process in processes {
+            if process.parent == Some(parent) && !found.contains(&process.pid) {
+                found.push(process.pid);
+            }
+        }
         at += 1;
     }
     found.remove(0);
     found
 }
 
-/// The running processes, from `/proc`. Ended ones not yet reaped are left
-/// out.
+/// The running processes, from `/proc`, none of them marked. Ended ones
+/// not yet reaped are left out.
 #[cfg(target_os = "linux")]
-fn running() -> Vec<Process> {
+fn running(_: &Mark) -> Vec<Process> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -316,15 +387,20 @@ fn from_stat(pid: Pid, stat: &str) -> Option<Process> {
     let mut fields = stat[stat.rfind(')')? + 1..].split_whitespace();
     let state = fields.next()?;
     let parent = Pid::from_raw(fields.next()?.parse().ok()?);
-    (state != "Z" && state != "X").then_some(Process { pid, parent })
+    (state != "Z" && state != "X").then_some(Process {
+        pid,
+        parent,
+        marked: false,
+    })
 }
 
-/// The running processes, from `ps`, leaving out the `ps` itself. Ended
-/// ones not yet reaped are left out.
+/// The running processes, from `ps`, leaving out the `ps` itself, each
+/// marked if its environment as at exec holds `mark`'s entry. Ended ones
+/// not yet reaped are left out.
 #[cfg(not(target_os = "linux"))]
-fn running() -> Vec<Process> {
+fn running(mark: &Mark) -> Vec<Process> {
     let Ok(ps) = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,stat="])
+        .args(["-A", "-E", "-ww", "-o", "pid=,ppid=,stat=,command="])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -336,22 +412,31 @@ fn running() -> Vec<Process> {
     let Ok(output) = ps.wait_with_output() else {
         return Vec::new();
     };
+    let entry = mark.entry();
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter_map(from_ps_line)
+        .filter_map(|line| from_ps_line(line, &entry))
         .filter(|process| process.pid != ps_pid)
         .collect()
 }
 
-/// The process on a line of `ps -o pid=,ppid=,stat=`, unless it has ended:
-/// <https://man.freebsd.org/cgi/man.cgi?ps(1)>.
+/// The process on a line of `ps -E -o pid=,ppid=,stat=,command=`, unless
+/// it has ended, marked if a word of its command holds `entry` whole.
+/// `-E` follows the command's arguments with the environment as at exec,
+/// each joined by a space, so an argument can pass for an entry:
+/// <https://keith.github.io/xcode-man-pages/ps.1.html>.
 #[cfg(not(target_os = "linux"))]
-fn from_ps_line(line: &str) -> Option<Process> {
+fn from_ps_line(line: &str, entry: &str) -> Option<Process> {
     let mut fields = line.split_whitespace();
     let pid = Pid::from_raw(fields.next()?.parse().ok()?)?;
     let parent = Pid::from_raw(fields.next()?.parse().ok()?);
     let state = fields.next()?;
-    (!state.starts_with('Z')).then_some(Process { pid, parent })
+    let marked = fields.any(|word| word == entry);
+    (!state.starts_with('Z')).then_some(Process {
+        pid,
+        parent,
+        marked,
+    })
 }
 
 /// Where the program's standard output and error go: to pipes of their
@@ -522,5 +607,92 @@ impl Stream {
             .and_then(|()| self.to.flush())
             .ok()
             .map(|()| read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pid(raw: i32) -> Pid {
+        Pid::from_raw(raw).unwrap()
+    }
+
+    fn process(raw: i32, parent: i32, marked: bool) -> Process {
+        Process {
+            pid: pid(raw),
+            parent: Pid::from_raw(parent),
+            marked,
+        }
+    }
+
+    fn sorted(pids: Vec<Pid>) -> Vec<i32> {
+        let mut raw: Vec<i32> = pids
+            .into_iter()
+            .map(Pid::as_raw_nonzero)
+            .map(i32::from)
+            .collect();
+        raw.sort_unstable();
+        raw
+    }
+
+    #[test_log::test]
+    fn under_the_wrapper_is_what_descends_from_it_by_parent() {
+        let table = [
+            process(1, 0, false),
+            process(10, 1, false),
+            process(11, 10, false),
+            process(12, 11, false),
+            process(13, 11, false),
+            process(20, 1, false),
+        ];
+
+        assert_eq!(sorted(under(&table, pid(10))), [11, 12, 13]);
+    }
+
+    #[test_log::test]
+    fn an_orphan_that_carries_the_mark_is_under_the_wrapper_with_what_descends_from_it() {
+        let table = [
+            process(1, 0, false),
+            process(10, 1, false),
+            process(11, 10, true),
+            process(30, 1, true),
+            process(31, 30, false),
+            process(32, 31, false),
+            process(40, 1, false),
+        ];
+
+        assert_eq!(sorted(under(&table, pid(10))), [11, 30, 31, 32]);
+    }
+
+    #[test_log::test]
+    fn a_process_started_without_the_mark_is_under_the_wrapper_only_while_its_parent_is() {
+        let table = [
+            process(1, 0, false),
+            process(10, 1, false),
+            process(11, 10, true),
+            process(12, 11, false),
+            process(13, 1, false),
+        ];
+
+        assert_eq!(sorted(under(&table, pid(10))), [11, 12]);
+    }
+
+    #[test_log::test]
+    fn a_marked_process_is_counted_once_however_it_is_reached() {
+        let table = [
+            process(10, 1, false),
+            process(11, 10, true),
+            process(12, 11, true),
+        ];
+
+        assert_eq!(under(&table, pid(10)), [pid(11), pid(12)]);
+    }
+
+    #[test_log::test]
+    fn the_wrapper_is_never_under_itself_even_when_marked() {
+        let table = [process(10, 1, true), process(11, 10, false)];
+
+        assert_eq!(under(&table, pid(10)), [pid(11)]);
     }
 }
