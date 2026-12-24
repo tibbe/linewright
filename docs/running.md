@@ -173,8 +173,10 @@ standard input and output, and Linewright never updates Codex.
 
 Sessions run without approvals or a sandbox: Linewright accepts every approval
 Codex asks for, and declines its questions for a person. Codex runs commands in
-the shell it chooses. Linewright does not yet record a Codex session's tokens
-or cost. When Codex stops a turn for its usage limit, the session fails.
+the shell it chooses. Because Codex reports token counts without dollar costs,
+Linewright estimates Codex session costs from its built-in pricing catalog,
+counting sub-agents' tokens with their session's. When Codex stops a turn for
+its usage limit, the session fails.
 Linewright copies a Codex session by forking its thread through `thread/fork`,
 and leaves the thread it forked from as it was.
 

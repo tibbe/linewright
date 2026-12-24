@@ -214,9 +214,9 @@ variables, its own harness variables, and any variables allowed by
 A session's cost tracks duration, per-model token counts, and estimated US
 dollar cost. On Claude Code, the dollar amount comes from Claude Code's own
 estimate. When a harness reports token counts without dollar costs (as
-Antigravity does), Linewright estimates the cost from its built-in pricing
-catalog using standard API rates. Models absent from the catalog record no
-dollar cost. Linewright does not yet record a Codex session's tokens or cost.
+Antigravity and Codex do), Linewright estimates the cost from its built-in
+pricing catalog using standard API rates. Models absent from the catalog record
+no dollar cost.
 These estimates may differ from your actual billing, such as under a
 subscription plan.
 

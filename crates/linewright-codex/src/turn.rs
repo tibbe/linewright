@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 
+use linewright_core::cost::TurnSpend;
 use linewright_core::harness::{SessionError, Turn, TurnLog};
 use linewright_core::json_rpc::{self, Handler, Refusal};
 use linewright_core::redaction::Redaction;
@@ -15,8 +16,10 @@ use crate::Translator;
 use crate::protocol::{
     CommandApproval, CommandDecision, Elicitation, ElicitationAction, FileChangeApproval,
     FileChangeDecision, GrantScope, Item, ItemCompleted, PermissionsGrant, PermissionsRequest,
-    Review, ReviewDecision, TurnCompleted, TurnError, TurnStatus, method,
+    Review, ReviewDecision, ThreadStarted, TokenUsage, TokenUsageUpdated, TurnCompleted, TurnError,
+    TurnStatus, method,
 };
+use crate::usage::Usage;
 
 /// The code of the refusal of a request for a person's input, JSON-RPC's
 /// first code for an error of the server's own:
@@ -83,9 +86,16 @@ pub(crate) struct Follower<'a> {
     pub translator: Translator,
     pub log: TurnLog,
     /// The session's own thread, once it is open.
-    pub thread: Option<String>,
+    thread: Option<String>,
     /// The session's turn, once it has started.
     pub turn: Option<String>,
+    /// The model the session's own thread runs on, once it is open.
+    model: Option<String>,
+    /// The model each other thread runs on, as its start told it.
+    models: HashMap<String, String>,
+    /// What the turn's requests used, in the session's own thread and its
+    /// sub-agents'.
+    usage: Usage,
     /// The text of the last message of the session's own thread in each of
     /// its turns.
     messages: HashMap<String, String>,
@@ -107,6 +117,9 @@ impl<'a> Follower<'a> {
             log: TurnLog::default(),
             thread: None,
             turn: None,
+            model: None,
+            models: HashMap::new(),
+            usage: Usage::default(),
             messages: HashMap::new(),
             completed: HashMap::new(),
         }
@@ -130,6 +143,41 @@ impl<'a> Follower<'a> {
 
     fn own(&self, thread: &str) -> bool {
         self.thread.as_deref() == Some(thread)
+    }
+
+    /// Whether `updated` tells of the session's turn: of the session's own
+    /// thread in that turn, or of another thread, a sub-agent's, once the
+    /// turn has started. Any other tells what came before the turn.
+    fn of_turn(&self, updated: &TokenUsageUpdated) -> bool {
+        match self.turn.as_deref() {
+            None => false,
+            Some(turn) => !self.own(&updated.thread_id) || updated.turn_id == turn,
+        }
+    }
+
+    /// Takes the session's own thread, `thread`, as opened on `model`; a
+    /// thread it started has used nothing before its turn.
+    pub fn opened(&mut self, thread: &str, model: &str, started: bool) {
+        self.thread = Some(thread.to_string());
+        self.model = Some(model.to_string());
+        if started {
+            self.usage.before_turn(thread, TokenUsage::default());
+        }
+    }
+
+    /// What the turn's requests spent, by the model of each thread: a
+    /// sub-agent's thread whose model was not told runs on the session's.
+    pub fn spend(&self) -> TurnSpend {
+        let session = self.model.clone().unwrap_or_default();
+        self.usage.spend(|thread| {
+            if self.own(thread) {
+                return session.clone();
+            }
+            self.models
+                .get(thread)
+                .cloned()
+                .unwrap_or_else(|| session.clone())
+        })
     }
 }
 
@@ -160,6 +208,25 @@ impl Handler for Follower<'_> {
                 {
                     self.log.said(&said.text);
                     self.messages.insert(completed.turn_id, said.text);
+                }
+            }
+            method::THREAD_STARTED => {
+                let Ok(started) = serde_json::from_value::<ThreadStarted>(params) else {
+                    return;
+                };
+                if let Some(model) = started.thread.model {
+                    self.models.insert(started.thread.id, model);
+                }
+            }
+            method::TOKEN_USAGE_UPDATED => {
+                let Ok(updated) = serde_json::from_value::<TokenUsageUpdated>(params) else {
+                    return;
+                };
+                if self.of_turn(&updated) {
+                    self.usage.told(&updated.thread_id, updated.token_usage);
+                } else {
+                    self.usage
+                        .before_turn(&updated.thread_id, updated.token_usage.total);
                 }
             }
             method::TURN_COMPLETED => {

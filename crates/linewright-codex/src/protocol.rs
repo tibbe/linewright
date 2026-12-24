@@ -20,6 +20,8 @@ pub mod method {
     pub const THREAD_FORK: &str = "thread/fork";
     pub const TURN_START: &str = "turn/start";
 
+    pub const THREAD_STARTED: &str = "thread/started";
+    pub const TOKEN_USAGE_UPDATED: &str = "thread/tokenUsage/updated";
     pub const TURN_STARTED: &str = "turn/started";
     pub const ITEM_COMPLETED: &str = "item/completed";
     pub const TURN_COMPLETED: &str = "turn/completed";
@@ -113,6 +115,7 @@ pub struct ThreadOpened {
     pub model: String,
 }
 
+/// A thread, and the model it runs on, where Codex tells it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
@@ -122,6 +125,8 @@ pub struct Thread {
     /// <https://developers.openai.com/codex/app-server#threads>.
     #[serde(default)]
     pub turns: Vec<TurnId>,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +150,47 @@ pub struct TextInput {
 pub enum TextType {
     #[serde(rename = "text")]
     Text,
+}
+
+/// The notice that a thread has started, such as a sub-agent's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadStarted {
+    pub thread: Thread,
+}
+
+/// The notice of what a thread's model requests have used, told after a
+/// request of a turn of the thread, and again with the usage restored when
+/// a thread is resumed:
+/// <https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/token_usage_replay.rs>.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsageUpdated {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub token_usage: ThreadTokenUsage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadTokenUsage {
+    /// What the last request used.
+    pub last: TokenUsage,
+    /// What all the thread's requests have used, those of its earlier
+    /// turns and of the thread it was forked from included.
+    pub total: TokenUsage,
+}
+
+/// What model requests used. The input includes the cached input and the
+/// cache-write input, and the output includes the reasoning output, as
+/// Codex's own status line counts them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    pub cached_input_tokens: u64,
+    /// Absent from a Codex that does not count cache writes.
+    #[serde(default)]
+    pub cache_write_input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 /// The answer to `turn/start`.
@@ -396,7 +442,7 @@ const SERVER_NOTIFICATIONS: &str = "ServerNotification";
 const SERVER_REQUESTS: &str = "ServerRequest";
 
 /// Each method, the list of its kind, and the definition of its params.
-const METHODS: [(&str, &str, Option<&str>); 17] = [
+const METHODS: [(&str, &str, Option<&str>); 19] = [
     (
         method::INITIALIZE,
         CLIENT_REQUESTS,
@@ -427,6 +473,16 @@ const METHODS: [(&str, &str, Option<&str>); 17] = [
         method::TURN_START,
         CLIENT_REQUESTS,
         Some("v2/TurnStartParams"),
+    ),
+    (
+        method::THREAD_STARTED,
+        SERVER_NOTIFICATIONS,
+        Some("v2/ThreadStartedNotification"),
+    ),
+    (
+        method::TOKEN_USAGE_UPDATED,
+        SERVER_NOTIFICATIONS,
+        Some("v2/ThreadTokenUsageUpdatedNotification"),
     ),
     (
         method::TURN_STARTED,
@@ -529,6 +585,19 @@ fn structs() -> Vec<(Shape, Defined)> {
                 tag: "text",
             },
         ),
+        (
+            shape::<ThreadStarted>(),
+            Defined::At("v2/ThreadStartedNotification"),
+        ),
+        (
+            shape::<TokenUsageUpdated>(),
+            Defined::At("v2/ThreadTokenUsageUpdatedNotification"),
+        ),
+        (
+            shape::<ThreadTokenUsage>(),
+            Defined::At("v2/ThreadTokenUsage"),
+        ),
+        (shape::<TokenUsage>(), Defined::At("v2/TokenUsageBreakdown")),
         (shape::<TurnStarted>(), Defined::At("v2/TurnStartResponse")),
         (
             shape::<TurnStartedNotification>(),

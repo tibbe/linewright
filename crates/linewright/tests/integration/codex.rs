@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use linewright::fake_codex::scenario::{
-    KeptThread, KeptTurn, SUB_AGENT_THREAD, Scenario, Step, THREADS_SUFFIX, Threads, received,
-    thread_id, turn_id,
+    KeptThread, KeptTurn, SUB_AGENT_THREAD, Scenario, Step, THREADS_SUFFIX, Threads, Usage,
+    received, thread_id, turn_id,
 };
 use linewright_codex::Codex;
+use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend};
 use linewright_core::harness::{
     GhReach, Harness, HarnessKind, HarnessProgram, HarnessSettings, NotInstalled, Purpose,
     Reported, Reporter, SessionError, SessionRef, SessionSpec,
@@ -228,7 +229,7 @@ async fn a_first_turn_answers_the_last_message_of_the_thread_it_started() {
         [
             Reported::TurnStarted,
             Reported::Model("gpt-5.5".into()),
-            Reported::TurnEnded(linewright_core::cost::TurnSpend::None),
+            Reported::TurnEnded(TurnSpend::OfTurn(Figures::default())),
         ]
     );
 }
@@ -408,7 +409,8 @@ pub(crate) fn line_of(thread: &str, turn: &str) -> Value {
 }
 
 /// A session that took two turns, sent `Triage #1.` and then `Review #1.`,
-/// kept by the fake in `dir` as a resumed thread keeps them
+/// which used 5000 tokens of input and 400 of output, kept by the fake in
+/// `dir` as a resumed thread keeps them
 /// ([`a_later_turn_resumes_the_thread_of_the_earlier_by_its_id`]), whose
 /// record's first `lines` lines are copied to `copy.jsonl` in `dir`.
 fn two_turns_copied(dir: &Path, lines: usize) -> std::path::PathBuf {
@@ -426,6 +428,11 @@ fn two_turns_copied(dir: &Path, lines: usize) -> std::path::PathBuf {
                     turn(1, "Triage #1.", "triaged"),
                     turn(2, "Review #1.", "reviewed"),
                 ],
+                usage: Usage {
+                    input: 5000,
+                    output: 400,
+                    ..Usage::default()
+                },
             },
         )]
         .into(),
@@ -1156,5 +1163,217 @@ fn every_credential_of_codexs_is_a_secret() {
     assert_eq!(
         linewright_codex::PROGRAM.variables.credentials,
         ["CODEX_API_KEY", "OPENAI_API_KEY"]
+    );
+}
+
+/// A model request that used `input` tokens of input, `cached` of them
+/// read from the cache and `written` written to it, and `output` tokens of
+/// output, `reasoning` of them reasoning, in `thread`, or the turn's.
+fn requested(thread: Option<&str>, [input, cached, written, output, reasoning]: [u64; 5]) -> Step {
+    Step::TokenUsage {
+        usage: Usage {
+            input,
+            cached_input: cached,
+            cache_write_input: written,
+            output,
+            reasoning_output: reasoning,
+        },
+        thread: thread.map(str::to_string),
+    }
+}
+
+/// Linewright's tokens of `input` uncached input, `output`, `cache_write`
+/// and `cache_read`, with no dollar figure, as Codex gives none.
+fn spent(input: u64, output: u64, cache_write: u64, cache_read: u64) -> Spend {
+    Spend {
+        tokens: Some(Tokens {
+            input,
+            output,
+            cache_write,
+            cache_read,
+        }),
+        usd: None,
+    }
+}
+
+/// What each turn reported it spent once it ended, of what `reports` holds.
+fn spends(reports: &Mutex<Vec<Reported>>) -> Vec<TurnSpend> {
+    reports
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|reported| match reported {
+            Reported::TurnEnded(spend) => Some(spend.clone()),
+            Reported::Model(_) | Reported::TurnStarted => None,
+        })
+        .collect()
+}
+
+/// Codex's notice that `thread`'s requests have used `total`, the last of
+/// them `last`, told in the turn `turn`, each as `[input, cached input,
+/// cache-write input, output]`.
+fn usage_told(thread: &str, turn: &str, last: [u64; 4], total: [u64; 4]) -> Step {
+    let breakdown = |[input, cached, written, output]: [u64; 4]| {
+        json!({
+            "inputTokens": input,
+            "cachedInputTokens": cached,
+            "cacheWriteInputTokens": written,
+            "outputTokens": output,
+            "reasoningOutputTokens": 0,
+            "totalTokens": input + output,
+        })
+    };
+    Step::Stream(vec![json!({
+        "method": "thread/tokenUsage/updated",
+        "params": {
+            "threadId": thread,
+            "turnId": turn,
+            "tokenUsage": {"last": breakdown(last), "total": breakdown(total)},
+        },
+    })])
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_counts_each_of_its_model_requests_once_in_linewrights_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let last_told_again = usage_told(
+        &thread_id(1),
+        &turn_id(1),
+        [3000, 2500, 0, 400],
+        [4000, 3100, 100, 600],
+    );
+    let harness = turning(
+        dir.path(),
+        vec![
+            requested(None, [1000, 600, 100, 200, 50]),
+            requested(None, [3000, 2500, 0, 400, 100]),
+            last_told_again,
+            said("{}"),
+            Step::Complete,
+        ],
+    );
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    harness.start(&session).await.unwrap();
+
+    assert_eq!(
+        spends(&reports),
+        [TurnSpend::OfTurn(Figures(
+            [("gpt-5.5".into(), spent(800, 600, 100, 3100))].into()
+        ))]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_counts_its_sub_agents_requests_by_the_model_each_runs_on() {
+    const UNTOLD_SUB_AGENT: &str = "019b6f00-0000-7000-a000-000000000002";
+    let dir = tempfile::tempdir().unwrap();
+    let harness = turning(
+        dir.path(),
+        vec![
+            requested(None, [1000, 0, 0, 100, 0]),
+            Step::Stream(vec![json!({
+                "method": "thread/started",
+                "params": {"thread": {"id": SUB_AGENT_THREAD, "model": "gpt-5.6-luna"}},
+            })]),
+            requested(Some(SUB_AGENT_THREAD), [500, 200, 0, 50, 10]),
+            requested(Some(SUB_AGENT_THREAD), [700, 400, 0, 70, 0]),
+            requested(Some(UNTOLD_SUB_AGENT), [300, 0, 0, 30, 0]),
+            said("{}"),
+            Step::Complete,
+        ],
+    );
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+
+    harness.start(&session).await.unwrap();
+
+    assert_eq!(
+        spends(&reports),
+        [TurnSpend::OfTurn(Figures(
+            [
+                ("gpt-5.5".into(), spent(1300, 130, 0, 0)),
+                ("gpt-5.6-luna".into(), spent(600, 120, 0, 600)),
+            ]
+            .into()
+        ))]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_resumed_threads_turn_counts_its_own_requests_and_none_of_its_earlier_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let earlier_told_in_the_later = usage_told(
+        &thread_id(1),
+        &turn_id(2),
+        [1000, 0, 0, 100],
+        [1000, 0, 0, 100],
+    );
+    let harness = running(
+        dir.path(),
+        &Scenario {
+            turn: vec![
+                requested(None, [1000, 0, 0, 100, 0]),
+                said("{}"),
+                Step::Complete,
+            ],
+            resumed: Some(vec![
+                earlier_told_in_the_later,
+                requested(None, [3000, 1000, 0, 300, 0]),
+                said("{}"),
+                Step::Complete,
+            ]),
+            ..Scenario::default()
+        },
+    );
+    let mut session = session(dir.path());
+    let reports = reports_of(&mut session);
+    let first = harness.start(&session).await.unwrap();
+
+    harness
+        .resume(&session, &SessionRef::Id(first.session), "Implement #1.")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        spends(&reports),
+        [
+            TurnSpend::OfTurn(Figures([("gpt-5.5".into(), spent(1000, 100, 0, 0))].into())),
+            TurnSpend::OfTurn(Figures(
+                [("gpt-5.5".into(), spent(2000, 300, 0, 1000))].into()
+            )),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_forked_threads_turn_counts_its_own_requests_and_none_of_the_thread_it_forked() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = running(
+        dir.path(),
+        &Scenario {
+            forked: Some(vec![
+                requested(None, [2000, 500, 0, 200, 0]),
+                said("{}"),
+                Step::Complete,
+            ]),
+            ..Scenario::default()
+        },
+    );
+    let copy = two_turns_copied(dir.path(), 2);
+    let mut session = session(&dir.path().join("trial"));
+    let reports = reports_of(&mut session);
+
+    harness
+        .resume(&session, &SessionRef::Record(copy), "Implement #1.")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        spends(&reports),
+        [TurnSpend::OfTurn(Figures(
+            [("gpt-5.5".into(), spent(1500, 200, 0, 500))].into()
+        ))]
     );
 }
