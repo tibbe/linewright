@@ -1,6 +1,6 @@
 //! What the fake `codex` does, read from `<the fake's path>.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -18,6 +18,13 @@ pub struct Scenario {
     /// In place of `turn`, the steps of a turn in a thread the fake resumed.
     #[serde(default)]
     pub resumed: Option<Vec<Step>>,
+    /// In place of `turn`, the steps of a turn in a thread the fake forked.
+    #[serde(default)]
+    pub forked: Option<Vec<Step>>,
+    /// Whether the fake's `thread/fork` keeps every turn of the thread it
+    /// forks, as a Codex that ignores `lastTurnId` would.
+    #[serde(default)]
+    pub fork_ignores_last_turn_id: bool,
     /// In place of `turn` and `resumed`, the steps for the stage
     /// [`STAGE_VARIABLE`] names.
     #[serde(default)]
@@ -115,9 +122,14 @@ impl Threads {
             .with_context(|| format!("writing the threads {}", path.display()))
     }
 
-    /// How many turns they hold.
+    /// How many turns they hold, a turn a fork copied counted once.
     pub fn turns(&self) -> usize {
-        self.0.values().map(|thread| thread.turns.len()).sum()
+        self.0
+            .values()
+            .flat_map(|thread| &thread.turns)
+            .map(|turn| &turn.id)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 }
 

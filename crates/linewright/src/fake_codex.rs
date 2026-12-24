@@ -84,7 +84,15 @@ pub fn main() -> anyhow::Result<()> {
 /// A thread the server has opened.
 struct Opened {
     id: String,
-    resumed: bool,
+    how: HowOpened,
+}
+
+/// How the server opened a thread, which picks the steps of a turn in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HowOpened {
+    Started,
+    Resumed,
+    Forked,
 }
 
 /// The turn the server is in.
@@ -125,6 +133,7 @@ impl Server {
                 "account/login/start" => login(params),
                 "thread/start" => self.start(params),
                 "thread/resume" => self.resume(params),
+                "thread/fork" => self.fork(params),
                 "turn/start" => {
                     let turn = self.begin_turn(params);
                     match turn {
@@ -173,28 +182,46 @@ impl Server {
         Threads::read(&self.threads)
     }
 
-    fn start(&mut self, params: &Value) -> Answer {
-        let mut threads = self.kept().map_err(|e| internal(&e))?;
-        let id = thread_id(threads.0.len() + 1);
-        let model = self
-            .scenario
+    /// The model a thread opened with `params` runs on: the scenario's,
+    /// else the one `params` asks for, else `otherwise`.
+    fn model(&self, params: &Value, otherwise: &str) -> String {
+        self.scenario
             .model
             .clone()
             .or_else(|| params["model"].as_str().map(str::to_string))
-            .unwrap_or_else(|| "gpt-5.5".into());
+            .unwrap_or_else(|| otherwise.into())
+    }
+
+    /// Keeps a new thread in `threads` on `model`, holding `turns`, opened
+    /// as `how` says, and gives its ID.
+    fn open_new(
+        &mut self,
+        mut threads: Threads,
+        model: &str,
+        turns: Vec<KeptTurn>,
+        how: HowOpened,
+    ) -> Result<String, (i64, String)> {
+        let id = thread_id(threads.0.len() + 1);
         threads.0.insert(
             id.clone(),
             KeptThread {
-                model: model.clone(),
-                turns: vec![],
+                model: model.to_string(),
+                turns,
             },
         );
         threads.write(&self.threads).map_err(|e| internal(&e))?;
         self.opened = Some(Opened {
             id: id.clone(),
-            resumed: false,
+            how,
         });
-        Ok(thread_opened(&id, &model, params))
+        Ok(id)
+    }
+
+    fn start(&mut self, params: &Value) -> Answer {
+        let threads = self.kept().map_err(|e| internal(&e))?;
+        let model = self.model(params, "gpt-5.5");
+        let id = self.open_new(threads, &model, vec![], HowOpened::Started)?;
+        Ok(thread_opened(&id, &model, params, None, &[]))
     }
 
     fn resume(&mut self, params: &Value) -> Answer {
@@ -209,9 +236,39 @@ impl Server {
         let model = self.scenario.model.clone().unwrap_or(thread.model.clone());
         self.opened = Some(Opened {
             id: id.to_string(),
-            resumed: true,
+            how: HowOpened::Resumed,
         });
-        Ok(thread_opened(id, &model, params))
+        Ok(thread_opened(id, &model, params, None, &thread.turns))
+    }
+
+    /// Forks the thread `params` names into a new one, which keeps its
+    /// turns through `lastTurnId`, inclusive, where it is given, else all of
+    /// them, as Codex 0.180.0 documents
+    /// (<https://developers.openai.com/codex/app-server#threads>).
+    fn fork(&mut self, params: &Value) -> Answer {
+        let threads = self.kept().map_err(|e| internal(&e))?;
+        let from = params["threadId"].as_str().unwrap_or_default();
+        let Some(forked) = threads.0.get(from) else {
+            return Err((
+                INVALID_REQUEST,
+                format!("no rollout found for thread id {from}"),
+            ));
+        };
+        let mut turns = forked.turns.clone();
+        if let Some(last) = params["lastTurnId"].as_str()
+            && !self.scenario.fork_ignores_last_turn_id
+        {
+            let Some(at) = turns.iter().position(|turn| turn.id == last) else {
+                return Err((
+                    INVALID_REQUEST,
+                    format!("turn {last} not found in thread {from}"),
+                ));
+            };
+            turns.truncate(at + 1);
+        }
+        let model = self.model(params, &forked.model);
+        let id = self.open_new(threads, &model, turns.clone(), HowOpened::Forked)?;
+        Ok(thread_opened(&id, &model, params, Some(from), &turns))
     }
 
     /// Starts the turn `params` asks for, keeping it in its thread, and
@@ -273,11 +330,18 @@ impl Server {
                 "content": [{"type": "text", "text": turn.prompt, "text_elements": []}],
             }),
         )?;
-        let resumed = self.opened.as_ref().is_some_and(|opened| opened.resumed);
+        let how = self.opened.as_ref().map(|opened| opened.how);
         let steps = std::env::var(STAGE_VARIABLE)
             .ok()
             .and_then(|stage| self.scenario.stages.get(&stage).cloned())
-            .or_else(|| self.scenario.resumed.clone().filter(|_| resumed))
+            .or_else(|| {
+                let steps = match how {
+                    Some(HowOpened::Resumed) => &self.scenario.resumed,
+                    Some(HowOpened::Forked) => &self.scenario.forked,
+                    Some(HowOpened::Started) | None => &None,
+                };
+                steps.clone()
+            })
             .unwrap_or_else(|| self.scenario.turn.clone());
         for (index, step) in steps.into_iter().enumerate() {
             if let Some(status) = self.carry_out(step, index, turn)? {
@@ -400,15 +464,27 @@ fn login(params: &Value) -> Answer {
     }
 }
 
-/// The answer to `thread/start` or `thread/resume` of the thread `id` on
-/// `model`, sent `params`, as Codex 0.180.0 was seen to give it.
-fn thread_opened(id: &str, model: &str, params: &Value) -> Value {
+/// The answer to `thread/start`, `thread/resume` or `thread/fork` of the
+/// thread `id` on `model`, sent `params`, forked from the thread
+/// `forked_from`, if any, and holding `turns`, as Codex 0.180.0 was seen
+/// to give it.
+fn thread_opened(
+    id: &str,
+    model: &str,
+    params: &Value,
+    forked_from: Option<&str>,
+    turns: &[KeptTurn],
+) -> Value {
     let cwd = params["cwd"].clone();
+    let turns: Vec<Value> = turns
+        .iter()
+        .map(|turn| turn_json(&turn.id, "completed", &Value::Null))
+        .collect();
     json!({
         "thread": {
             "id": id,
             "sessionId": id,
-            "forkedFromId": null,
+            "forkedFromId": forked_from,
             "parentThreadId": null,
             "preview": "",
             "ephemeral": false,
@@ -417,7 +493,7 @@ fn thread_opened(id: &str, model: &str, params: &Value) -> Value {
             "cwd": cwd,
             "cliVersion": "0.180.0",
             "status": {"type": "idle"},
-            "turns": [],
+            "turns": turns,
         },
         "model": model,
         "modelProvider": "openai",
