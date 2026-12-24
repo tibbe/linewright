@@ -106,6 +106,7 @@ fn session(dir: &Path) -> SessionSpec {
             Duration::from_secs(30),
             HarnessKind::Antigravity,
         ),
+        session_timeout: Duration::from_secs(30),
         report: Reporter::new(|_| {}),
     }
 }

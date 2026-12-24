@@ -189,6 +189,9 @@ pub struct SessionSpec {
     /// The session's waits for the usage limit, and when it times out,
     /// across all its turns.
     pub waits: Waits,
+    /// The whole `session-timeout` setting the session was opened with,
+    /// where [`waits`](Self::waits) counts only what is left of it.
+    pub session_timeout: Duration,
     /// Told what the harness reports of the session as each turn runs, so
     /// that a turn that never returns has still told it.
     pub report: Reporter,

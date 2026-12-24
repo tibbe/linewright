@@ -46,6 +46,7 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
             Duration::from_hours(1),
             HarnessKind::Claude,
         ),
+        session_timeout: Duration::from_hours(1),
         report: Reporter::new(|_| {}),
     }
 }
