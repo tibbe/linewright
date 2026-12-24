@@ -26,6 +26,7 @@ mod numbered_runs;
 mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
+mod reserved_variables;
 mod session_origins;
 mod session_records;
 mod stage_tree;
@@ -176,6 +177,7 @@ static MIGRATIONS: &[Migration] = &[
     no_waits::RECORDS,
     no_waits::TRIAL_OUTPUTS,
     Migration::Sql(MERGE_NOTICES),
+    reserved_variables::WITHOUT_RESERVED,
 ];
 
 /// For each pull request, the notice that a skipped merge last posted on
@@ -1334,6 +1336,13 @@ impl Database {
     /// with the schema of the changes before [`CI_WATCHED_MARKS`].
     pub(crate) async fn before_ci_watched_marks(work_dir: &Path) -> Database {
         Self::before(work_dir, 61).await
+    }
+
+    /// Opens the work directory's database, making it when there is none,
+    /// with the schema of the changes before
+    /// [`reserved_variables::WITHOUT_RESERVED`].
+    pub(crate) async fn before_without_reserved_variables(work_dir: &Path) -> Database {
+        Self::before(work_dir, 72).await
     }
 
     /// Opens the work directory's database, making it when there is none,

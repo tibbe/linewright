@@ -4959,3 +4959,93 @@ async fn an_upgrade_from_0_30_keeps_a_trial_whose_run_came_to_a_wait_as_done() {
         "the stages the output lists leave the wait out"
     );
 }
+
+/// The upgrade takes out of the operator's settings that runs kept each
+/// `LINEWRIGHT_*` name, which this release refuses there, keeping the
+/// rest: runs whose settings come to the same then share them.
+#[test_log::test(tokio::test)]
+async fn an_upgrade_takes_linewright_variables_out_of_the_operators_settings_runs_kept() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let work = work_dir.path();
+    Database::before_without_reserved_variables(work)
+        .await
+        .pool()
+        .close()
+        .await;
+    for id in 1..=3 {
+        crate::testing::keep_record(
+            work,
+            &json!({
+                "id": id,
+                "item": 10 + id,
+                "started_at": "2026-12-01T09:00:00Z",
+                "ended_at": null,
+                "outcome": "working",
+                "files": {"pipeline.yaml": "on: []\n"},
+                "sessions": [],
+                "stages": [],
+            }),
+        )
+        .await;
+    }
+    let kept = [
+        (
+            1,
+            r#"{"pass":["CARGO_*","LINEWRIGHT_*"],"set":{"LINEWRIGHT_FOO":"x","MODE":"ci"}}"#,
+        ),
+        (
+            2,
+            r#"{"pass":["CARGO_*","LINEWRIGHT_FOO"],"set":{"MODE":"ci"}}"#,
+        ),
+        (3, r#"{"pass":["CARGO_*"],"set":{"MODE":"old"}}"#),
+    ];
+    let pool = crate::testing::back_door(work).await;
+    for (run, env) in kept {
+        sqlx::query("INSERT INTO operator_envs (hash, env) VALUES (?, ?)")
+            .bind(format!("hash-{run}"))
+            .bind(env)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE runs SET operator_env = (SELECT id FROM operator_envs WHERE hash = ?)
+                WHERE id = ?",
+        )
+        .bind(format!("hash-{run}"))
+        .bind(run)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+
+    let db = Database::upgrade(work, &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let in_flight = crate::runs::Runs::new(db.clone())
+        .in_flight()
+        .await
+        .unwrap();
+    let envs: Vec<(u64, linewright_core::session_env::OperatorEnv)> = in_flight
+        .into_iter()
+        .map(|run| (run.id.get(), run.operator_env))
+        .collect();
+    assert_eq!(
+        envs,
+        [
+            (1, operator_env(&["CARGO_*"], "ci")),
+            (2, operator_env(&["CARGO_*"], "ci")),
+            (3, operator_env(&["CARGO_*"], "old")),
+        ]
+    );
+    let kept_ci: i64 =
+        sqlx::query_scalar("SELECT COUNT(DISTINCT operator_env) FROM runs WHERE id IN (1, 2)")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        kept_ci, 1,
+        "runs whose settings come to the same share them"
+    );
+}
