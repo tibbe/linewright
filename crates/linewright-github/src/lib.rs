@@ -1826,7 +1826,7 @@ impl GitHub {
         Ok(data.map(|d| d.repository.issue))
     }
 
-    /// `pr`, with its pushes, the checks on its head and, when it is
+    /// `pr`, with its pushes, the checks on its head and, when it reads as
     /// blocked, the rules of the branch it merges into, read once in
     /// `rules`.
     async fn pull_view(&self, pr: GqlPull, rules: &RulesRead) -> Result<Pull> {
@@ -1838,7 +1838,7 @@ impl GitHub {
             }
         };
         let branch_rules = async {
-            if pr.merge_state_status == "BLOCKED" {
+            if pr.merge_state_status == "BLOCKED" && pr.draft_mergeability().is_none() {
                 Ok(self.branch_rules(&pr.base_ref_name, rules).await)
             } else {
                 Ok(Arc::default())
@@ -3493,6 +3493,26 @@ impl GqlPull {
         self.state == "OPEN" && !self.is_cross_repository
     }
 
+    /// Whether it merges, while it is an open draft: conflicting where GitHub
+    /// says so, unknown while GitHub has not worked out whether it
+    /// conflicts, and otherwise a draft, whatever else its merge state says.
+    /// None while it is no open draft. GitHub reports a draft's real merge
+    /// state, since `DRAFT` is deprecated: "Use PullRequest.isDraft instead"
+    /// (<https://docs.github.com/en/graphql/overview/breaking-changes>).
+    fn draft_mergeability(&self) -> Option<Mergeability> {
+        let state = pull_state(&self.state, self.is_draft, self.merged_at, self.closed_at);
+        if !matches!(state, PullState::Open { draft: true }) {
+            return None;
+        }
+        Some(
+            match (self.mergeable.as_str(), self.merge_state_status.as_str()) {
+                ("CONFLICTING", _) | (_, "DIRTY") => Mergeability::Conflicting,
+                ("UNKNOWN", _) => Mergeability::Unknown,
+                _ => Mergeability::Draft,
+            },
+        )
+    }
+
     /// What merging the pull request still requires under `rules`: the code
     /// owners' review where it is requested and GitHub decides a review is
     /// required or `rules` require it, otherwise an approval where GitHub
@@ -3552,18 +3572,17 @@ impl GqlPull {
     /// the `checks` on its head.
     fn into_pull(self, pushes: Vec<Push>, rules: &BranchRules, checks: CommitChecks) -> Pull {
         let state = pull_state(&self.state, self.is_draft, self.merged_at, self.closed_at);
-        let mergeability = match (self.mergeable.as_str(), self.merge_state_status.as_str()) {
-            ("CONFLICTING", _) | (_, "DIRTY") => Mergeability::Conflicting,
-            (_, "BEHIND") => Mergeability::Behind,
-            (_, "BLOCKED") => Mergeability::Blocked {
-                requires: self.requirements(rules, &checks),
-            },
-            ("UNKNOWN", _) | (_, "UNKNOWN") => Mergeability::Unknown,
-            // A draft's merge state is `DRAFT`, which says nothing of whether it
-            // merges: <https://docs.github.com/en/graphql/reference/enums#mergestatestatus>
-            (_, "DRAFT") => Mergeability::Draft,
-            _ => Mergeability::Clean,
-        };
+        let mergeability = self.draft_mergeability().unwrap_or_else(|| {
+            match (self.mergeable.as_str(), self.merge_state_status.as_str()) {
+                ("CONFLICTING", _) | (_, "DIRTY") => Mergeability::Conflicting,
+                (_, "BEHIND") => Mergeability::Behind,
+                (_, "BLOCKED") => Mergeability::Blocked {
+                    requires: self.requirements(rules, &checks),
+                },
+                ("UNKNOWN", _) | (_, "UNKNOWN") => Mergeability::Unknown,
+                _ => Mergeability::Clean,
+            }
+        });
         // `canBeRebased` is never null, so it is taken as not computed while
         // whether the pull request merges is not computed either
         // (<https://docs.github.com/en/graphql/reference/objects#pullrequest>).
@@ -5181,6 +5200,55 @@ mod tests {
             "timelineItems": {"nodes": []},
         }))
         .unwrap()
+    }
+
+    /// An open draft that GitHub reports `mergeable` and `merge_state`.
+    fn draft(mergeable: &str, merge_state: &str) -> GqlPull {
+        let mut pr = review_required(&json!([]));
+        pr.is_draft = true;
+        pr.mergeable = mergeable.to_owned();
+        pr.merge_state_status = merge_state.to_owned();
+        pr
+    }
+
+    #[test_log::test]
+    fn a_draft_that_github_reports_clean_reads_as_a_draft() {
+        let pull =
+            draft("MERGEABLE", "CLEAN").into_pull(vec![], &BranchRules::default(), no_checks());
+
+        assert_eq!(pull.mergeability, Mergeability::Draft);
+    }
+
+    #[test_log::test]
+    fn a_draft_that_github_reports_blocked_reads_as_a_draft() {
+        let pull =
+            draft("MERGEABLE", "BLOCKED").into_pull(vec![], &BranchRules::default(), no_checks());
+
+        assert_eq!(pull.mergeability, Mergeability::Draft);
+    }
+
+    #[test_log::test]
+    fn a_conflicting_draft_reads_as_conflicting() {
+        let pull =
+            draft("CONFLICTING", "DIRTY").into_pull(vec![], &BranchRules::default(), no_checks());
+
+        assert_eq!(pull.mergeability, Mergeability::Conflicting);
+    }
+
+    #[test_log::test]
+    fn a_draft_whose_merge_github_has_not_computed_reads_as_unknown() {
+        let pull =
+            draft("UNKNOWN", "UNKNOWN").into_pull(vec![], &BranchRules::default(), no_checks());
+
+        assert_eq!(pull.mergeability, Mergeability::Unknown);
+    }
+
+    #[test_log::test]
+    fn a_blocked_draft_whose_merge_github_has_not_computed_reads_as_unknown() {
+        let pull =
+            draft("UNKNOWN", "BLOCKED").into_pull(vec![], &BranchRules::default(), no_checks());
+
+        assert_eq!(pull.mergeability, Mergeability::Unknown);
     }
 
     #[test_log::test]
