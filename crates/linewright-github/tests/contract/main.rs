@@ -8,7 +8,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use libtest_mimic::{Arguments, Trial};
+use linewright_core::checks::CheckResource;
 use linewright_core::domain::{CheckState, CloseAs, Login, Number, Repo, Timestamp};
+use linewright_core::git::CommitId;
 use linewright_core::store::contract::{self, Backend, Contract, Sandbox, sandbox};
 use linewright_core::store::{Store, TOKEN_VARIABLES};
 use linewright_github::GitHub;
@@ -88,17 +90,24 @@ impl Backend for GitHubBackend {
         name: &str,
         _line: &str,
     ) -> Result<()> {
+        let commit = CommitId::from(head);
         sandbox::within(CHECK_RUN_WAIT, CHECK_RUN_POLL, async || {
-            let checks = self
-                .github
-                .commit_checks(&linewright_core::git::CommitId::from(head))
-                .await?;
-            let found = checks
-                .into_checks()
-                .into_iter()
-                .any(|check| check.name.as_str() == name && check.state == CheckState::Failed);
-            anyhow::ensure!(found, "check {name} has not failed on {head} yet");
-            Ok(())
+            let missing = match self.github.commit_checks(&commit).await {
+                Ok(checks) => {
+                    let failed = checks.into_checks().into_iter().any(|check| {
+                        check.name.as_str() == name && check.state == CheckState::Failed
+                    });
+                    if failed {
+                        return Ok(());
+                    }
+                    format!("check {name} has not failed on {head} yet")
+                }
+                Err(error) => format!("cannot read the checks on {head}: {error:#}"),
+            };
+            let runs = describe_head_runs(&self.github, &commit)
+                .await
+                .unwrap_or_else(|error| format!("cannot list its workflow runs: {error:#}"));
+            anyhow::bail!("{missing}; {runs}")
         })
         .await
     }
@@ -128,6 +137,68 @@ impl Backend for GitHubBackend {
             .await?;
         Ok(())
     }
+}
+
+/// A sentence that lists the workflow runs GitHub has on `head`, each with its
+/// ID, workflow file, status, conclusion and job count, or that says it has
+/// none. A run whose jobs GitHub does not list shows the error in place of its
+/// job count.
+///
+/// # Errors
+///
+/// Where GitHub does not list the workflow runs on `head`.
+async fn describe_head_runs(github: &GitHub, head: &CommitId) -> Result<String> {
+    let resource = CheckResource::WorkflowRuns;
+    let listed = github
+        .repo_request(
+            Method::GET,
+            &format!("/{}&per_page=100", resource.path(head)),
+            None,
+        )
+        .await?;
+    let runs = listed[resource.list()]
+        .as_array()
+        .context("GitHub lists the workflow runs")?;
+    if runs.is_empty() {
+        return Ok("GitHub lists no workflow runs on it".to_owned());
+    }
+    let mut described = vec![];
+    for run in runs {
+        let id = run["id"].as_u64().context("a workflow run has an ID")?;
+        let path = run["path"].as_str().context("a workflow run has a path")?;
+        let status = run["status"]
+            .as_str()
+            .context("a workflow run has a status")?;
+        let conclusion = run["conclusion"].as_str().unwrap_or("not yet");
+        let jobs = match job_count(github, id).await {
+            Ok(count) => count.to_string(),
+            Err(error) => format!("unknown ({error:#})"),
+        };
+        described.push(format!(
+            "run {id} of {path}: status {status}, conclusion {conclusion}, jobs {jobs}"
+        ));
+    }
+    let total = listed["total_count"].as_u64().unwrap_or_default();
+    let unlisted = total.saturating_sub(runs.len() as u64);
+    if unlisted > 0 {
+        described.push(format!("{unlisted} more not listed"));
+    }
+    Ok(format!("its workflow runs: {}", described.join("; ")))
+}
+
+/// How many jobs GitHub lists for the latest attempt of workflow run `id`
+/// (<https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run>).
+///
+/// # Errors
+///
+/// Where GitHub does not count them.
+async fn job_count(github: &GitHub, id: u64) -> Result<u64> {
+    let listed = github
+        .repo_request(Method::GET, &format!("/actions/runs/{id}/jobs"), None)
+        .await?;
+    listed["total_count"]
+        .as_u64()
+        .context("GitHub counts a workflow run's jobs")
 }
 
 struct Reached {
