@@ -19,8 +19,12 @@ pub const TEMPORARY_DIRECTORY: &str = "TMPDIR";
 pub const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 
 /// The variables of Linewright's own that it sets for every session.
-const SET_FOR_EVERY_SESSION: [&str; 3] =
-    [TEMPORARY_DIRECTORY, TOKEN_VARIABLES[0], TOKEN_VARIABLES[1]];
+const SET_FOR_EVERY_SESSION: [&str; 4] = [
+    TEMPORARY_DIRECTORY,
+    TOKEN_VARIABLES[0],
+    TOKEN_VARIABLES[1],
+    crate::contain::MARK_VARIABLE,
+];
 
 /// Every variable Linewright may set for a session of any of the harnesses
 /// whose programs are `programs` that `session-env` may not set: all but

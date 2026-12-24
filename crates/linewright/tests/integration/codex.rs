@@ -753,6 +753,7 @@ async fn a_codex_session_is_given_its_harnesss_variables_and_none_of_linewrights
             "GH_TOKEN",
             "GITHUB_TOKEN",
             "HOME",
+            "LINEWRIGHT_CONTAIN_MARK",
             "OPENAI_API_KEY",
             "OPENAI_BASE_URL",
             "PATH",
@@ -1117,10 +1118,6 @@ fn has_ended(pid: rustix::process::Pid) -> bool {
     rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
 }
 
-/// Without a subreaper, which only Linux has, a process whose parent has
-/// exited is beyond reach
-/// (<https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html>).
-#[cfg(target_os = "linux")]
 #[test_log::test(tokio::test)]
 async fn what_a_session_started_has_ended_once_its_turn_completes() {
     let dir = tempfile::tempdir().unwrap();
@@ -1131,7 +1128,6 @@ async fn what_a_session_started_has_ended_once_its_turn_completes() {
     assert!(has_ended(left_process(dir.path())));
 }
 
-#[cfg(target_os = "linux")]
 #[test_log::test(tokio::test)]
 async fn what_a_session_started_has_ended_once_codex_crashes() {
     let dir = tempfile::tempdir().unwrap();

@@ -1078,6 +1078,7 @@ fn a_mistake_in_session_env_in_the_file_is_an_error_naming_the_file_and_the_sett
 fn session_env_setting_a_variable_linewright_may_set_itself_is_an_error() {
     for name in [
         "TMPDIR",
+        "LINEWRIGHT_CONTAIN_MARK",
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "CLAUDE_SCRIPTED_SHELL",

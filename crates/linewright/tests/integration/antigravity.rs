@@ -902,6 +902,7 @@ async fn an_antigravity_session_is_given_its_own_harnesss_variables_and_none_of_
             "GOOGLE_CLOUD_QUOTA_PROJECT",
             "GOOGLE_GEMINI_BASE_URL",
             "HOME",
+            "LINEWRIGHT_CONTAIN_MARK",
             "PATH",
             "TMPDIR",
         ]
