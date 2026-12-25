@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::world::World;
+use super::world::{World, Wrapper};
 
 pub use linewright_core::testing::REPO;
 
@@ -11,10 +11,13 @@ pub fn socket_dir_in(runtime_dir: &Path) -> std::path::PathBuf {
 }
 
 /// A world whose work dir is `REPO`'s in a temporary directory, and that
-/// directory.
-pub async fn world_in_work_dir() -> (World, tempfile::TempDir) {
+/// directory, its bash commands run inside `wrapper`.
+pub async fn world_in_work_dir(wrapper: Wrapper) -> (World, tempfile::TempDir) {
     let work_dir = tempfile::tempdir().unwrap();
-    let world = World::with(|config| config.work_dir = work_dir.path().join(REPO)).await;
+    let world = World::with(wrapper, |config| {
+        config.work_dir = work_dir.path().join(REPO);
+    })
+    .await;
     (world, work_dir)
 }
 

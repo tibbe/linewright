@@ -1695,11 +1695,15 @@ async fn scored_on_codex(
     use linewright_shell::testing::{config, edit_work, triage_output, trial_runs};
     use linewright_shell::trial::scorer::{self, ScorerRecord};
 
-    let (task, out) = triage_output(under, "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under, "done").await;
     let task = Task::open(&task).await.unwrap();
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
     let record = ScorerRecord::make(&scoreable, task.start()).unwrap();
-    let mut config = config(&under.join("work").join(linewright_core::testing::REPO)).await;
+    let mut config = config(
+        &under.join("work").join(linewright_core::testing::REPO),
+        crate::WRAPPER,
+    )
+    .await;
     edit_work(&mut config, |work| {
         work.file.model = Some(model("codex/gpt-5.5"));
         work.file.effort = Some(Effort::High);

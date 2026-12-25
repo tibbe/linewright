@@ -11,7 +11,7 @@ use linewright_shell::testing::benchmark_runs::*;
 /// first trial starts, and its trials run on them.
 #[test_log::test(tokio::test)]
 async fn a_benchmark_run_kept_with_no_files_keeps_the_repositorys_files_as_its_trials_start() {
-    let (world, work_dir) = with_benchmark(1).await;
+    let (world, work_dir) = with_benchmark(crate::WRAPPER, 1).await;
     world
         .store
         .commit(

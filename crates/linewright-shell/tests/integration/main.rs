@@ -5,6 +5,7 @@
 
 mod api;
 mod api_events;
+mod bash_command;
 mod benchmark_run_plan;
 mod benchmark_run_runs;
 mod board;
@@ -44,3 +45,7 @@ mod trial_environments;
 mod trial_of_a_group;
 mod trial_state;
 mod winding_up;
+
+/// The wrapper the tests' setup and maintenance commands run in.
+const WRAPPER: linewright_shell::testing::Wrapper =
+    linewright_shell::testing::Wrapper(env!("CARGO_BIN_EXE_contain-for-tests"));

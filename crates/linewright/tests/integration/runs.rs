@@ -27,7 +27,7 @@ async fn triaged(world: &World, item: u64, n: u32, started_at: &str, sessions: s
 
 #[test_log::test(tokio::test)]
 async fn runs_of_an_item_with_none_exits_4_saying_so() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
 
     let output = lw_in(work_dir.path(), &["runs", "7"]).await;
@@ -43,7 +43,7 @@ async fn runs_of_an_item_with_none_exits_4_saying_so() {
 
 #[test_log::test(tokio::test)]
 async fn runs_json_prints_the_answer_as_json() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
 
     let output = lw_in(work_dir.path(), &["runs", "--json"]).await;
@@ -56,7 +56,7 @@ async fn runs_json_prints_the_answer_as_json() {
 
 #[test_log::test(tokio::test)]
 async fn the_filters_narrow_the_list_from_the_command_line() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
     triaged(&world, 1, 2, "2026-10-01T13:00:00Z", json!([])).await;
     let dir = work_dir.path();
@@ -169,7 +169,7 @@ async fn a_command_on_a_database_an_earlier_release_made_exits_1_naming_that_rel
 
 #[test_log::test(tokio::test)]
 async fn a_command_refuses_a_run_id_that_is_not_a_number() {
-    let (_world, work_dir) = world_in_work_dir().await;
+    let (_world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let out = tempfile::tempdir().unwrap();
     let dir = out.path().join("export");
     let dir = dir.to_str().unwrap();
@@ -194,7 +194,7 @@ async fn a_command_refuses_a_run_id_that_is_not_a_number() {
 
 #[test_log::test(tokio::test)]
 async fn runs_help_says_what_stage_keeps() {
-    let (_world, work_dir) = world_in_work_dir().await;
+    let (_world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
 
     let output = lw_in(work_dir.path(), &["runs", "--help"]).await;
 

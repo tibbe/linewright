@@ -1,36 +1,57 @@
-//! Running a command with `bash`: in a process group of its own, until a
-//! deadline or a cancel, its output on one pipe, redacted line by line into
-//! a log.
+//! Running a command with `bash` inside Linewright's wrapper (see
+//! [`linewright_core::contain`]), until a deadline or a cancel, its output
+//! on one pipe, redacted line by line into a log. What the command leaves
+//! running runs on until its [`Leftovers`] are ended.
 
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-use std::path::Path;
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use rustix::process::{Pid, Signal};
 use tokio::io::AsyncReadExt as _;
 use tokio::net::unix::pipe;
 use tokio_util::sync::CancellationToken;
 
-use linewright_core::child;
+use linewright_core::child::{self, Located, UntilEnded};
 use linewright_core::clock::Clock;
 use linewright_core::redaction::Redaction;
 
 pub use linewright_core::transcript::MaintenanceStatus as Status;
 
-/// How long what the command left running has to end on SIGTERM before it
-/// is sent SIGKILL.
-const GRACE: Duration = Duration::from_secs(2);
+/// The `bash` that runs commands, and the `lw` whose wrapper they run in.
+#[derive(Clone, Debug)]
+pub struct Bash {
+    bash: Located,
+    container: PathBuf,
+}
+
+impl Bash {
+    /// Commands run by `bash`, inside `container contain`.
+    pub fn new(bash: Located, container: PathBuf) -> Bash {
+        Bash { bash, container }
+    }
+
+    /// The `bash` that runs commands.
+    pub fn bash(&self) -> &Path {
+        self.bash.path()
+    }
+
+    /// The `lw` whose wrapper they run in.
+    pub fn container(&self) -> &Path {
+        &self.container
+    }
+}
 
 pub struct Request<'a> {
     pub command: &'a str,
     /// The directory it runs in.
     pub dir: &'a Path,
-    /// The whole environment the command runs in.
+    /// The whole environment the command runs in, besides the wrapper's
+    /// mark.
     pub environment: Vec<(OsString, OsString)>,
     /// Once this ends, the command, if still running, is ended, as
     /// [`Status::TimedOut`].
@@ -51,13 +72,16 @@ pub struct Ran {
     pub duration: Duration,
 }
 
-/// Runs `bash -c command` with stdin from `/dev/null` and stdout and stderr
-/// on one pipe, in a process group of its own. `cancelled` ending first ends
-/// the group at once, as the deadline passing does. Its output is appended
-/// to the request's log as it arrives, all of it before this returns. `Err`
-/// is a failure to start the command or to keep its log.
+/// Runs `bash -c command` inside `bash`'s wrapper, with stdin from
+/// `/dev/null` and stdout and stderr on one pipe. Once the command exits,
+/// what it left running, whatever process group or session it is in, runs
+/// on until the [`Leftovers`] returned are ended. The deadline passing, or
+/// `cancelled` ending first, ends the command and what it left. Its output,
+/// every byte it wrote before it exited or was ended and nothing written
+/// after, is appended to the request's log as it arrives, all of it before
+/// this returns. `Err` is a failure to start the command or to keep its log.
 pub async fn run(
-    bash: &Path,
+    bash: &Bash,
     request: Request<'_>,
     redaction: &Redaction,
     cancelled: impl Future<Output = ()>,
@@ -68,16 +92,11 @@ pub async fn run(
         .append(true)
         .open(request.log)
         .context("creating the command's log")?;
-    let (sender, mut receiver) = pipe::pipe().context("making the command's pipe")?;
+    let (sender, receiver) = pipe::pipe().context("making the command's pipe")?;
     let writer: OwnedFd = sender
         .into_blocking_fd()
         .context("making the command's pipe")?;
-    let leftovers = Leftovers {
-        group: Some(Group::start(bash)?),
-        drained: CancellationToken::new(),
-    };
-    let group = leftovers.group.as_ref().expect("just started").id;
-    let mut command = child::command(bash);
+    let mut command = child::contained_until_ended(&bash.container, &bash.bash);
     command
         .arg("-c")
         .arg(request.command)
@@ -88,67 +107,89 @@ pub async fn run(
         .stdout(Stdio::from(
             writer.try_clone().context("making the command's pipe")?,
         ))
-        .stderr(Stdio::from(writer))
-        .process_group(group.as_raw_nonzero().get());
-    let spawned = command.spawn();
-    // A pipe's reader sees end-of-file only once every write end is closed:
-    // https://man7.org/linux/man-pages/man7/pipe.7.html
-    drop(command);
-    let mut child = spawned.with_context(|| format!("starting {}", bash.display()))?;
+        .stderr(Stdio::from(writer));
+    let mut contained = command
+        .spawn()
+        .await
+        .with_context(|| format!("starting {}", bash.bash.path().display()))?;
     let mut output = Output {
         redaction,
         pending: Vec::new(),
         text: String::new(),
         log: &mut log,
     };
-    let mut cancelled = std::pin::pin!(cancelled);
-    let mut deadline = request.deadline;
-    let mut buffer = vec![0; 8192];
-    let mut open = true;
-    let status = loop {
-        tokio::select! {
-            biased;
-            () = &mut cancelled => {
-                end_at_once(group, &mut child).await;
-                break Status::Cancelled;
+    let mut pipe = Pipe {
+        receiver,
+        buffer: vec![0; 8192],
+        open: true,
+    };
+    let deadline = request.deadline;
+    let ended = pipe
+        .read_until(&mut output, async {
+            tokio::select! {
+                biased;
+                () = cancelled => Ended::Cancelled,
+                () = deadline => Ended::TimedOut,
+                exited = contained.exited() => Ended::Exited(exited),
             }
-            () = &mut deadline => {
-                end_at_once(group, &mut child).await;
-                break Status::TimedOut;
-            }
-            exited = child.wait() => {
-                break exit_status(exited.context("waiting for the command")?);
-            }
-            read = receiver.read(&mut buffer), if open => match read {
-                Ok(0) => open = false,
-                Ok(n) => output.take(&buffer[..n])?,
-                Err(e) => return Err(e).context("reading the command's output"),
-            },
+        })
+        .await?;
+    let duration = request.clock.instant() - started;
+    let (status, wrapper) = match ended {
+        Ended::Exited(exited) => (
+            exited_as(exited.context("waiting for the command")?),
+            Some(contained),
+        ),
+        Ended::TimedOut => {
+            pipe.read_until(&mut output, contained.end()).await?;
+            (Status::TimedOut, None)
+        }
+        Ended::Cancelled => {
+            pipe.read_until(&mut output, contained.end()).await?;
+            (Status::Cancelled, None)
         }
     };
-    output.take_buffered(&receiver, &mut buffer)?;
+    let Pipe {
+        receiver: mut reader,
+        mut buffer,
+        ..
+    } = pipe;
+    output.take_buffered(&reader, &mut buffer)?;
     output.finish()?;
     let text = output.text;
+    let leftovers = Leftovers {
+        wrapper,
+        drained: CancellationToken::new(),
+    };
     // A write to a pipe with no reader fails with `EPIPE`:
     // https://man7.org/linux/man-pages/man7/pipe.7.html
     let drained = leftovers.drained.clone();
     tokio::spawn(async move {
         tokio::select! {
             () = drained.cancelled() => {}
-            () = async { while let Ok(1..) = receiver.read(&mut buffer).await {} } => {}
+            () = async { while let Ok(1..) = reader.read(&mut buffer).await {} } => {}
         }
     });
     Ok((
         Ran {
             status,
             output: text,
-            duration: request.clock.instant() - started,
+            duration,
         },
         leftovers,
     ))
 }
 
-fn exit_status(status: ExitStatus) -> Status {
+/// How the command's run came to its end.
+enum Ended {
+    /// The command exited, with the status its wrapper told, if it told one.
+    Exited(std::io::Result<ExitStatus>),
+    /// Its deadline passed first.
+    TimedOut,
+    Cancelled,
+}
+
+fn exited_as(status: ExitStatus) -> Status {
     match (status.code(), status.signal()) {
         (Some(code), _) => Status::Exited(code),
         (None, Some(signal)) => Status::Signalled(signal),
@@ -156,10 +197,35 @@ fn exit_status(status: ExitStatus) -> Status {
     }
 }
 
-/// Ends `group` with SIGKILL, and reaps `child`, the command in it.
-async fn end_at_once(group: Pid, child: &mut tokio::process::Child) {
-    let _ = rustix::process::kill_process_group(group, Signal::KILL);
-    let _ = child.wait().await;
+/// The command's pipe, until it ends.
+struct Pipe {
+    receiver: pipe::Receiver,
+    buffer: Vec<u8>,
+    /// Until it reads its end.
+    open: bool,
+}
+
+impl Pipe {
+    /// Takes what the pipe carries into `output` until `until` ends, and
+    /// gives what `until` gave.
+    async fn read_until<T>(
+        &mut self,
+        output: &mut Output<'_>,
+        until: impl Future<Output = T>,
+    ) -> Result<T> {
+        let mut until = std::pin::pin!(until);
+        loop {
+            tokio::select! {
+                biased;
+                ended = &mut until => return Ok(ended),
+                read = self.receiver.read(&mut self.buffer), if self.open => match read {
+                    Ok(0) => self.open = false,
+                    Ok(n) => output.take(&self.buffer[..n])?,
+                    Err(e) => return Err(e).context("reading the command's output"),
+                },
+            }
+        }
+    }
 }
 
 /// The command's output as it arrives, kept redacted line by line.
@@ -220,139 +286,30 @@ impl Output<'_> {
     }
 }
 
-/// What the command left running, in its process group. Best effort: a
-/// process that left the group is beyond it.
-#[derive(Debug)]
+/// What the command left running, whatever process group or session it
+/// is in, kept running by its wrapper.
 pub struct Leftovers {
     /// `None` once ended.
-    group: Option<Group>,
-    /// Ends the reading of what the group writes.
+    wrapper: Option<UntilEnded>,
+    /// Ends the reading of what they write.
     drained: CancellationToken,
 }
 
 impl Leftovers {
-    /// Ends the group: SIGTERM, then SIGKILL after a short grace. It blocks
-    /// meanwhile.
+    /// Ends them: SIGTERM, then SIGKILL after a short grace, and returns
+    /// once they have all ended. It blocks meanwhile, and needs no runtime.
     pub fn end(mut self) {
-        if let Some(group) = self.group.take() {
-            group.end(GRACE);
+        if let Some(wrapper) = self.wrapper.take() {
+            wrapper.end_blocking();
         }
     }
 }
 
-/// Dropped without [`Leftovers::end`], it ends the group at once, with
-/// SIGKILL.
+/// Dropped without [`Leftovers::end`], it has them ended without waiting
+/// for their end.
 impl Drop for Leftovers {
     fn drop(&mut self) {
-        if let Some(group) = self.group.take() {
-            group.end(Duration::ZERO);
-        }
+        drop(self.wrapper.take());
         self.drained.cancel();
-    }
-}
-
-/// The command's process group, whose id no other group takes for as long
-/// as it is held.
-#[derive(Debug)]
-struct Group {
-    leader: std::process::Child,
-    id: Pid,
-}
-
-const WAIT_UNTIL_STDIN_CLOSES: &str = "read -r _";
-
-impl Group {
-    fn start(bash: &Path) -> Result<Group> {
-        let leader = std::process::Command::new(bash)
-            .args(["-c", WAIT_UNTIL_STDIN_CLOSES])
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .with_context(|| format!("starting {}", bash.display()))?;
-        let id = Pid::from_child(&leader);
-        Ok(Group { leader, id })
-    }
-
-    /// Sends the group SIGTERM, then SIGKILL to what is left of it after
-    /// `grace`; SIGKILL at once without a grace.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the grace other processes are given to end, which only real time gives"
-    )]
-    fn end(mut self, grace: Duration) {
-        let signal = if grace.is_zero() {
-            Signal::KILL
-        } else {
-            Signal::TERM
-        };
-        let _ = rustix::process::kill_process_group(self.id, signal);
-        let _ = self.leader.wait();
-        let deadline = std::time::Instant::now() + grace;
-        while self.has_members() {
-            if std::time::Instant::now() >= deadline {
-                let _ = rustix::process::kill_process_group(self.id, Signal::KILL);
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn has_members(&self) -> bool {
-        rustix::process::test_kill_process_group(self.id).is_ok()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use linewright_core::secrets::Secrets;
-    use linewright_core::variable_names::VariableNames;
-
-    /// The `bash` on the `PATH`.
-    fn bash() -> std::path::PathBuf {
-        std::env::var_os("PATH")
-            .iter()
-            .flat_map(std::env::split_paths)
-            .map(|dir| dir.join("bash"))
-            .find(|candidate| candidate.is_file())
-            .expect("bash on the PATH")
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_secret_in_the_output_is_redacted_where_it_is_kept() {
-        let secret = "sk-output-0123456789";
-        let secrets = Secrets::of(
-            &VariableNames::new("secrets", ["API_KEY".to_string()]).unwrap(),
-            [("API_KEY".into(), secret.into())],
-            &linewright_core::testing::programs(),
-        )
-        .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let logs = tempfile::tempdir().unwrap();
-        let log = logs.path().join("output.log");
-        let request = Request {
-            command: &format!("echo 'token {secret}'; exit 1"),
-            dir: dir.path(),
-            environment: vec![],
-            deadline: Box::pin(std::future::pending()),
-            clock: &linewright_core::testing::FakeClock::new(),
-            log: &log,
-        };
-
-        let (ran, _leftovers) = run(
-            &bash(),
-            request,
-            secrets.redaction(),
-            std::future::pending(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(ran.status, Status::Exited(1));
-        assert_eq!(ran.output, "token [redacted]\n");
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "token [redacted]\n");
     }
 }

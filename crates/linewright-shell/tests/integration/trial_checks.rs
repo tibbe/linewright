@@ -111,7 +111,7 @@ fn failed_test() -> Check {
 /// passed check on its head, labeled `fix`, through `fix` and `recheck`;
 /// with the pull request's head.
 async fn worked() -> (World, String) {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(

@@ -20,7 +20,7 @@ async fn environment_of(world: &World, dir: &Path) -> Environment {
     let builder = Builder {
         store: world.store.clone(),
         github_token: "session-token".into(),
-        bash: bash(),
+        bash: bash(crate::WRAPPER),
         clock: world.clock.clone(),
         redaction: Redaction::default(),
         given: Arc::default(),
@@ -46,7 +46,7 @@ fn setting_up(command: &str) -> SetupRead {
 #[test_log::test(tokio::test)]
 async fn a_rebuild_starts_now_or_after_the_build_in_progress_and_a_drain_refuses_it_and_ends_one_queued()
  {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let dir = tempfile::tempdir().unwrap();
     let mut environment = environment_of(&world, dir.path()).await;
     environment
@@ -89,7 +89,7 @@ async fn a_rebuild_starts_now_or_after_the_build_in_progress_and_a_drain_refuses
 #[test_log::test(tokio::test)]
 async fn a_config_file_linewright_cannot_use_goes_on_with_the_last_setup_command_and_from_the_start_there_is_none()
  {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let dir = tempfile::tempdir().unwrap();
     let mut environment = environment_of(&world, dir.path()).await;
 
@@ -125,7 +125,7 @@ async fn a_config_file_linewright_cannot_use_goes_on_with_the_last_setup_command
 
 #[test_log::test(tokio::test)]
 async fn without_a_setup_command_a_rebuild_under_a_drain_says_there_is_none() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let dir = tempfile::tempdir().unwrap();
     let mut environment = environment_of(&world, dir.path()).await;
     environment

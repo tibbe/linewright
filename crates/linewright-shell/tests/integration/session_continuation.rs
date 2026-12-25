@@ -65,7 +65,7 @@ const SCHEMA: &str = r#"{
 
 /// A world whose repository holds the pipeline, seen once.
 async fn with_the_pipeline() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(

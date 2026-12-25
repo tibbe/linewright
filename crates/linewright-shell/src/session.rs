@@ -37,8 +37,8 @@ pub(crate) struct Sessions {
     /// Fetched from and cloned.
     pub store: Arc<dyn Store>,
     pub harnesses: Harnesses,
-    /// The `bash` that runs the maintenance command.
-    pub bash: PathBuf,
+    /// The `bash` that runs the maintenance command, and its wrapper.
+    pub bash: bash_command::Bash,
     pub clock: Arc<dyn Clock>,
     pub identity: Identity,
     pub default_branch: String,

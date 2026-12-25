@@ -37,7 +37,7 @@ fn builder(world: &World, database: &Database, greeting: &str) -> Builder {
     Builder {
         store: world.store.clone(),
         github_token: "session-token".into(),
-        bash: bash(),
+        bash: bash(crate::WRAPPER),
         clock: world.clock.clone(),
         redaction: Redaction::default(),
         given: Arc::new(given),
@@ -166,7 +166,7 @@ fn installing(marks: &Marks, version: &str) -> String {
 async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for_the_first() {
     let (log, _guard) = Log::capture();
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
     let mut building = Bell::new(marks.path("building"));
@@ -202,7 +202,7 @@ async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for
 #[test_log::test(tokio::test)]
 async fn a_changed_setup_command_or_variable_builds_a_new_environment_beside_the_old() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
     let now = world.clock.now();
@@ -245,7 +245,7 @@ fn an_environment_is_outlived_once_older_than_max_age_or_without_a_build() {
 #[test_log::test(tokio::test)]
 async fn an_environment_older_than_max_age_is_removed_at_the_next_trial_unless_one_uses_it() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
     let start = world.clock.now();
@@ -273,7 +273,7 @@ async fn an_environment_older_than_max_age_is_removed_at_the_next_trial_unless_o
 #[test_log::test(tokio::test)]
 async fn a_failed_build_gives_its_output_and_a_later_trial_builds_anew() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
     let now = world.clock.now();
@@ -306,7 +306,7 @@ async fn a_failed_build_gives_its_output_and_a_later_trial_builds_anew() {
 
 #[test_log::test(tokio::test)]
 async fn an_environment_is_built_from_the_head_it_is_given() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
     world
@@ -328,7 +328,7 @@ async fn an_environment_is_built_from_the_head_it_is_given() {
 #[test_log::test(tokio::test)]
 async fn a_trial_leaves_the_environment_of_serve_as_it_is() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let work_dir = tempfile::tempdir().unwrap();
     let start = world.clock.now();
     let serving = environment::dir(work_dir.path());

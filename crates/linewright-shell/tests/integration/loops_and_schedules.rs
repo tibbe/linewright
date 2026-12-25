@@ -97,7 +97,7 @@ const CHECKS_SCHEMA: &str = r#"{
 /// A world whose repository holds `pipeline`, with the prompts and schemas
 /// of [`PIPELINE`], seen once.
 async fn with(pipeline: &str) -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
@@ -386,7 +386,7 @@ const SWEEP_FILES: &[(&str, &str)] = &[
 
 /// A world whose pipeline is [`SWEEPING`], seen once.
 async fn sweeping() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
@@ -533,7 +533,7 @@ stages:
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn a_run_that_a_closed_issue_starts_works_on_it_and_is_not_taken_as_stopped() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(

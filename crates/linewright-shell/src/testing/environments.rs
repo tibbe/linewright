@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::world::World;
 
@@ -49,6 +49,21 @@ impl Marks {
         )
     }
 
+    /// A shell command that leaves a process running in a session of its
+    /// own, whose parent has exited, and notes its ID as `name`.
+    pub fn leaving_a_process(&self, name: &str) -> String {
+        format!(
+            "(setsid sleep 1000 > /dev/null 2>&1 < /dev/null & echo $! > '{}')",
+            self.path(name).display()
+        )
+    }
+
+    /// Whether the process that [`Marks::leaving_a_process`] noted as
+    /// `name` is running, as [`is_running`] says.
+    pub fn is_running(&self, name: &str) -> bool {
+        is_running(&self.path(name))
+    }
+
     /// How many builds have run [`Marks::installing`]'s commands, or
     /// written a line to `builds` as they do.
     pub fn builds(&self) -> usize {
@@ -57,4 +72,21 @@ impl Marks {
             .lines()
             .count()
     }
+}
+
+/// Whether the process whose ID the file `noted` holds is running.
+///
+/// # Panics
+///
+/// When `noted` holds no process ID.
+pub fn is_running(noted: &Path) -> bool {
+    let held = std::fs::read_to_string(noted)
+        .unwrap_or_else(|e| panic!("reading {}: {e}", noted.display()));
+    let pid = held
+        .trim()
+        .parse()
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .unwrap_or_else(|| panic!("{} holds no process ID: {held:?}", noted.display()));
+    rustix::process::test_kill_process(pid).is_ok()
 }

@@ -12,7 +12,9 @@ async fn startup_creates_and_describes_no_label() {
         ..Repository::default()
     };
 
-    let world = World::start(repository, |_| {}).await.unwrap();
+    let world = World::start(crate::WRAPPER, repository, |_| {})
+        .await
+        .unwrap();
 
     for name in ["needs-triage", "ready-for-agent", "linewright:designed"] {
         assert!(!world.store.has_label(name), "{name}");
@@ -72,7 +74,7 @@ async fn an_upgrade_with_the_shell_remover_deletes_a_read_only_directory() {
 /// whatever its issues ask for.
 #[test_log::test(tokio::test)]
 async fn a_poll_of_labeled_and_assigned_issues_starts_no_run_and_writes_nothing() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);

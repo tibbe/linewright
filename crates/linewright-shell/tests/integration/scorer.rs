@@ -62,7 +62,7 @@ pub(crate) async fn scoring_on(
         .unwrap_or_else(|e| panic!("opening the output: {e}"));
     let record = ScorerRecord::make(&scoreable, task.start())
         .unwrap_or_else(|e| panic!("making the scorer's record: {e}"));
-    let mut config = config(&under.join("work").join(REPO)).await;
+    let mut config = config(&under.join("work").join(REPO), crate::WRAPPER).await;
     adjust(&mut config);
     let winding_up = config.winding_up.clone();
     let scored = scorer::run(
@@ -85,7 +85,7 @@ pub(crate) async fn scoring_on(
 #[test_log::test(tokio::test)]
 async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.reports_model("claude-judge-1");
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
@@ -158,7 +158,7 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
 #[test_log::test(tokio::test)]
 async fn a_scorers_settings_take_the_scorer_mapping_over_the_repository_settings_kept_at_launch() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
     let launched = RepoSettings::parse("model: claude/launch-model\neffort: low\n").unwrap();
@@ -195,7 +195,7 @@ async fn a_scorers_settings_take_the_scorer_mapping_over_the_repository_settings
 async fn a_scorer_steps_first_session_is_on_the_harness_of_the_scorer_mapping_over_the_settings_kept_at_launch()
  {
     let under = tempfile::tempdir().unwrap();
-    let mut config = config(&under.path().join("work").join(REPO)).await;
+    let mut config = config(&under.path().join("work").join(REPO), crate::WRAPPER).await;
     let launched = RepoSettings::parse("model: antigravity/gemini-pro-orchestrator\n").unwrap();
 
     let on_launched = scorer::first_session(&config, &launched);
@@ -217,7 +217,7 @@ async fn a_scorer_steps_first_session_is_on_the_harness_of_the_scorer_mapping_ov
 #[test_log::test(tokio::test)]
 async fn a_scorer_on_a_model_without_effort_is_given_none_and_its_score_keeps_none() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.supports_effort("orchestrator", &[]);
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
@@ -241,7 +241,7 @@ async fn a_scorer_on_a_model_without_effort_is_given_none_and_its_score_keeps_no
 #[test_log::test(tokio::test)]
 async fn a_score_keeps_what_the_scorers_session_cost_apart_from_the_trials() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.reports_spend(TurnSpend::OfSessionSoFar(Figures(BTreeMap::from([(
         "claude-judge-1".to_string(),
@@ -278,7 +278,7 @@ async fn a_score_keeps_what_the_scorers_session_cost_apart_from_the_trials() {
 #[test_log::test(tokio::test)]
 async fn a_kept_scores_figures_give_the_scorers_session_from_its_records_start_at_its_cost() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
         "claude-judge-1".to_string(),
@@ -307,7 +307,7 @@ async fn a_kept_scores_figures_give_the_scorers_session_from_its_records_start_a
 #[test_log::test(tokio::test)]
 async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
 
     harness
@@ -390,7 +390,7 @@ fn the_cause_of_a_scorer_that_stopped_unexpectedly_is_logged_and_not_told() {
 #[test_log::test(tokio::test)]
 async fn a_scorer_whose_environment_cannot_be_built_says_so_with_the_builds_log() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
 
     let scored = scoring(&task, &out, under.path(), harness.clone(), |config| {
@@ -417,7 +417,7 @@ async fn a_scorer_whose_environment_cannot_be_built_says_so_with_the_builds_log(
 #[test_log::test(tokio::test)]
 async fn a_scorers_session_that_the_harness_ends_with_an_error_is_its_typed_end() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.on_scorer(|_| {
         Err(SessionError::Errored {
@@ -452,13 +452,13 @@ async fn a_scorers_session_that_the_harness_ends_with_an_error_is_its_typed_end(
 #[test_log::test(tokio::test)]
 async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made() {
     let under = tempfile::tempdir().unwrap();
-    let (task_dir, out) = triage_output(under.path(), "done").await;
+    let (task_dir, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let task = Task::open(&task_dir).await.unwrap();
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
     let record = ScorerRecord::make(&scoreable, task.start()).unwrap();
     let harness = Arc::new(ScriptedHarness::default());
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
-    let config = config(&under.path().join("work").join(REPO)).await;
+    let config = config(&under.path().join("work").join(REPO), crate::WRAPPER).await;
     let winding_up = config.winding_up.clone();
     let score = scorer::run(
         &task,
@@ -493,7 +493,7 @@ async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made(
 async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits_and_resumes_once_it_resets()
  {
     let under = tempfile::tempdir().unwrap();
-    let (task_dir, out) = triage_output(under.path(), "done").await;
+    let (task_dir, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let task = Task::open(&task_dir).await.unwrap();
     let reset = task.start() + chrono::TimeDelta::seconds(1);
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
@@ -512,7 +512,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
             }
         }
     });
-    let config = config(&under.path().join("work").join(REPO)).await;
+    let config = config(&under.path().join("work").join(REPO), crate::WRAPPER).await;
     let winding_up = config.winding_up.clone();
     let clock = Arc::new(FakeClock::new());
     let (runner_under, held) = trial_runs::under_reporting(clock.clone());
@@ -558,7 +558,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
 #[test_log::test(tokio::test)]
 async fn a_scorers_session_that_fails_on_its_infrastructure_is_retried_once() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
@@ -580,7 +580,7 @@ async fn a_scorers_session_that_fails_on_its_infrastructure_is_retried_once() {
 async fn a_scorers_session_that_fails_on_its_infrastructure_again_on_the_retry_ends_without_a_score()
  {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     harness.on_scorer(|_| Err(SessionError::Infrastructure("the harness lost it".into())));
 
@@ -598,7 +598,7 @@ async fn a_scorers_session_that_fails_on_its_infrastructure_again_on_the_retry_e
 #[test_log::test(tokio::test)]
 async fn a_scorer_whose_harness_is_not_installed_ends_without_a_score_and_is_not_retried() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
@@ -681,7 +681,7 @@ fn seen_then_overwritten(call: &Call) -> Copied {
 #[test_log::test(tokio::test)]
 async fn each_scorer_reads_a_copy_of_only_the_parts_it_scores_removed_once_it_is_done() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let write = r#"{"body": "See ![the export](../attachments/shot.png)."}"#;
     std::fs::create_dir_all(out.join("sessions/triage/1")).unwrap();
     std::fs::write(out.join("sessions/triage/1/brief.md"), "Triage it.\n").unwrap();
@@ -727,7 +727,7 @@ async fn each_scorer_reads_a_copy_of_only_the_parts_it_scores_removed_once_it_is
 #[test_log::test(tokio::test)]
 async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
     let under = tempfile::tempdir().unwrap();
-    let (task_dir, done) = triage_output(under.path(), "done").await;
+    let (task_dir, done) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let task = Task::open(&task_dir).await.unwrap();
     let run = task.run().to_string();
     let changed = |name: &str, change: &dyn Fn(&Path)| {
@@ -799,7 +799,7 @@ fn checked_out(dir: &Path) -> String {
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn the_scorers_clone_is_at_the_default_branch_and_its_gh_is_refused_the_tasks_repository() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     let seen = Arc::new(Mutex::new(vec![]));
     let kept = seen.clone();
@@ -835,7 +835,7 @@ fn kept_push(out: &Path, n: u32, branch: &str) {
 #[test_log::test(tokio::test)]
 async fn the_scorers_clone_has_the_last_branch_the_trial_pushed_checked_out() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let commits = out.join("commits.git");
     git_in(
         under.path(),

@@ -13,7 +13,7 @@ fn polls(serving: &Serving) -> Polls {
 
 #[test_log::test(tokio::test)]
 async fn the_next_poll_published_is_one_interval_after_the_poll_started() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let mut serving = Serving::start(world.factory, INTERVAL, Pending::default());
 
     let polling = serving.polling.wait_for(Option::is_some).await.unwrap();

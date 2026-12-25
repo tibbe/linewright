@@ -666,7 +666,7 @@ async fn startup_creates_and_describes_no_label() {
         ..Repository::default()
     };
 
-    let world = World::with_repository(repository, |_| {}).await;
+    let world = World::with_repository(crate::WRAPPER, repository, |_| {}).await;
 
     assert_eq!(
         world.store.label_description("linewright:stalled"),
@@ -690,7 +690,7 @@ async fn a_session_token_that_cannot_read_the_repository_is_an_error_naming_its_
         ..Repository::default()
     };
 
-    let started = World::start(repository, |config| {
+    let started = World::start(crate::WRAPPER, repository, |config| {
         config.session_token = SessionToken::Separate("session-token".into());
     })
     .await;
@@ -704,7 +704,7 @@ async fn a_session_token_that_cannot_read_the_repository_is_an_error_naming_its_
 async fn a_session_token_that_reads_the_repository_starts_without_a_warning() {
     let (log, _guard) = Log::capture();
 
-    World::start(Repository::default(), |config| {
+    World::start(crate::WRAPPER, Repository::default(), |config| {
         config.session_token = SessionToken::Separate("session-token".into());
     })
     .await

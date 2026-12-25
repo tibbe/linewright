@@ -139,7 +139,7 @@ async fn implemented_on_a_branch(world: &World) -> (Number, String) {
 
 #[test_log::test(tokio::test)]
 async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let (ticket, run, heads) = ready_on_a_branch(&world).await;
     Store::assign(&*world.store, ticket).await.unwrap();
     let branches: Vec<&str> = heads.keys().map(String::as_str).collect();
@@ -230,7 +230,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
 #[test_log::test(tokio::test)]
 async fn a_task_reads_with_its_benchmark_and_what_its_directory_gives_and_once_removed_by_its_name()
 {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let (ticket, run) = implemented_on_a_branch(&world).await;
     let started_at = runs(&world)
         .await
@@ -289,7 +289,7 @@ async fn a_task_reads_with_its_benchmark_and_what_its_directory_gives_and_once_r
 
 #[test_log::test(tokio::test)]
 async fn the_criteria_are_kept_as_given_even_with_a_secret() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let criteria = format!("It never shows {SECRET}.\n");
 
@@ -300,7 +300,7 @@ async fn the_criteria_are_kept_as_given_even_with_a_secret() {
 
 #[test_log::test(tokio::test)]
 async fn a_run_id_that_names_no_run_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
 
     let refused = capture(&world, "7", "seven", "Gadgets.\n").await;
 
@@ -313,7 +313,7 @@ async fn a_run_id_that_names_no_run_is_refused() {
 
 #[test_log::test(tokio::test)]
 async fn a_run_that_recorded_no_input_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let ticket = open_designed_gadgets(&world);
     let run = "1".to_owned();
     keep_record(
@@ -347,7 +347,7 @@ async fn a_run_that_recorded_no_input_is_refused() {
 
 #[test_log::test(tokio::test)]
 async fn tasks_are_named_in_plain_words_and_names_of_other_letter_case_are_two() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     capture(
         &world,
@@ -397,7 +397,7 @@ async fn tasks_are_named_in_plain_words_and_names_of_other_letter_case_are_two()
 
 #[test_log::test(tokio::test)]
 async fn two_benchmarks_each_hold_a_task_of_one_name() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     capture(&world, &run, "gadgets", "Adds gadgets.\n")
         .await
@@ -431,7 +431,7 @@ async fn two_benchmarks_each_hold_a_task_of_one_name() {
 
 #[test_log::test(tokio::test)]
 async fn a_removed_tasks_name_is_captured_again_in_its_benchmark_with_a_new_id() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let first = capture(&world, &run, "gadgets", "First.\n").await.unwrap();
     benchmarks(&world)
@@ -455,7 +455,7 @@ async fn a_removed_tasks_name_is_captured_again_in_its_benchmark_with_a_new_id()
 
 #[test_log::test(tokio::test)]
 async fn of_two_captures_under_one_name_one_wins_and_the_other_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let first = capture(&world, &run, "gadgets", "First.\n");
     let second = capture(&world, &run, "gadgets", "Second.\n");
@@ -480,7 +480,7 @@ async fn of_two_captures_under_one_name_one_wins_and_the_other_is_refused() {
 
 #[test_log::test(tokio::test)]
 async fn a_capture_whose_commit_the_store_lacks_fails_and_leaves_nothing() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let (_, run) = implemented_on_a_branch(&world).await;
     forget_every_commit(&world).await;
 
@@ -518,7 +518,7 @@ async fn tasks_of(world: &World, name: &str) -> Option<Vec<(String, String, Stri
 
 #[test_log::test(tokio::test)]
 async fn a_capture_into_a_benchmark_of_a_stage_the_run_did_not_go_through_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let designs = benchmarks(&world)
         .await
@@ -552,7 +552,7 @@ async fn a_capture_into_a_benchmark_of_a_stage_the_run_did_not_go_through_is_ref
 
 #[test_log::test(tokio::test)]
 async fn a_capture_into_a_benchmark_that_does_not_exist_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
 
     let refused = capture_into(
@@ -574,7 +574,7 @@ async fn a_capture_into_a_benchmark_that_does_not_exist_is_refused() {
 
 #[test_log::test(tokio::test)]
 async fn a_capture_into_a_new_benchmark_makes_it_of_its_target() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
 
     capture_into(
@@ -601,7 +601,7 @@ async fn a_capture_into_a_new_benchmark_makes_it_of_its_target() {
 
 #[test_log::test(tokio::test)]
 async fn a_new_benchmark_a_benchmark_already_has_the_name_of_is_refused() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     capture(&world, &run, "first", "Gadgets.\n").await.unwrap();
 
@@ -627,7 +627,7 @@ async fn a_new_benchmark_a_benchmark_already_has_the_name_of_is_refused() {
 
 #[test_log::test(tokio::test)]
 async fn a_failed_capture_into_a_new_benchmark_leaves_no_benchmark() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let (_, run) = implemented_on_a_branch(&world).await;
     forget_every_commit(&world).await;
 
@@ -655,7 +655,7 @@ async fn gadgets_capturable(world: &World, run: &str) -> task::Capturable {
 
 #[test_log::test(tokio::test)]
 async fn a_capture_passes_over_an_id_a_directory_in_the_tasks_is_named_as() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let capturable = gadgets_capturable(&world, &run).await;
     let before = tasks(&world).join("1");
@@ -684,7 +684,7 @@ async fn a_capture_passes_over_an_id_a_directory_in_the_tasks_is_named_as() {
 
 #[test_log::test(tokio::test)]
 async fn a_capture_whose_row_is_refused_writes_no_directory() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let capturable = gadgets_capturable(&world, &run).await;
     keep_task_row(&world.work_dir, IMPLEMENTS, "gadgets", 9).await;

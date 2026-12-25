@@ -22,7 +22,7 @@ async fn unusable(world: World) -> Vec<FileError> {
 
 #[test_log::test(tokio::test)]
 async fn a_config_with_a_key_of_the_operators_cannot_be_used_and_says_why() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     commit_on(&world, "main", &[(CONFIG, "max-runs: 9\n")]).await;
 
     let unusable = unusable(world).await;
@@ -37,7 +37,7 @@ async fn a_config_with_a_key_of_the_operators_cannot_be_used_and_says_why() {
 
 #[test_log::test(tokio::test)]
 async fn a_file_on_another_branch_is_not_read() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     commit_on(&world, "elsewhere", &[(CONFIG, "max-runs: 9\n")]).await;
 
     assert_eq!(unusable(world).await, []);

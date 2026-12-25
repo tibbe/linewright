@@ -10,7 +10,7 @@ use crate::programs::*;
 #[test_log::test(tokio::test)]
 async fn serve_ends_every_trial_on_a_pipeline_linewright_cannot_use_with_no_score_and_the_cli_shows_why()
  {
-    let (world, work_dir) = with_benchmark(2).await;
+    let (world, work_dir) = with_benchmark(crate::WRAPPER, 2).await;
     let repo = work_dir.path().join(REPO);
     let short = tempfile::tempdir().unwrap();
     std::fs::write(short.path().join("config.yaml"), "model: claude/haiku\n").unwrap();

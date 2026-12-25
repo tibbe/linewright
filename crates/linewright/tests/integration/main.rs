@@ -25,3 +25,7 @@ mod runs;
 mod serve_fake;
 mod startup;
 mod validate;
+
+/// The wrapper the tests' setup and maintenance commands run in: `lw`'s own.
+const WRAPPER: linewright_shell::testing::Wrapper =
+    linewright_shell::testing::Wrapper(env!("CARGO_BIN_EXE_lw"));

@@ -104,10 +104,15 @@ impl Lw<'_> {
         ends: Ends,
         winding_up: &WindingUp,
     ) -> Result<Factory> {
-        let starting = Starting::new(config, self.programs(), self.commit, session_token)?;
-        let container = own_program()?;
+        let starting = Starting::new(
+            config,
+            self.programs(),
+            self.commit,
+            own_program()?,
+            session_token,
+        )?;
         let harnesses = Harnesses::new(|kind| {
-            let settings = starting.harness(kind, container.clone(), Arc::new(SystemClock));
+            let settings = starting.harness(kind, Arc::new(SystemClock));
             self.systems.harness(kind, settings)
         });
         let github = self.connect(config, token()?).await?;
@@ -146,7 +151,7 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
         .next()
         .is_some_and(|first| first == contain::SUBCOMMAND)
     {
-        return contain(&args.collect::<Vec<_>>());
+        return contain::run(&args.collect::<Vec<_>>());
     }
     let lw = Lw { commit, systems };
     let matches = Cli::command()
@@ -171,19 +176,6 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
     drop(runtime);
     log.exit(status);
     ExitCode::from(status)
-}
-
-/// Runs Linewright's own wrapper for the processes `serve` starts, which
-/// reads no settings and is no command of the operator's, as its command
-/// line `args`, those after [`contain::SUBCOMMAND`], say.
-fn contain(args: &[std::ffi::OsString]) -> ExitCode {
-    match contain::parse(args) {
-        Ok(invocation) => contain::main(invocation.lifetime, invocation.program, invocation.args),
-        Err(usage) => {
-            eprintln!("{usage}");
-            ExitCode::from(2)
-        }
-    }
 }
 
 /// The config `settings` give, or else, having said why not, the exit status.
@@ -1604,7 +1596,7 @@ fn session_token() -> Result<SessionToken> {
     ))
 }
 
-/// The `lw` running, which wraps each session's turns.
+/// The `lw` running, which wraps each program `serve` starts.
 fn own_program() -> Result<PathBuf> {
     std::env::current_exe().context("finding Linewright's own program")
 }

@@ -86,8 +86,9 @@ pub struct FactoryConfig {
     /// The ceiling on trials and scorers of benchmark runs in flight.
     pub max_trials: usize,
     pub result_retries: u32,
-    /// The `bash` that runs the maintenance command.
-    pub bash: PathBuf,
+    /// The `bash` that runs the setup and maintenance commands, and their
+    /// wrapper.
+    pub bash: crate::bash_command::Bash,
     /// The operator's settings for sessions.
     pub work: SessionWork,
     /// The operator's `scorer` mapping: the session settings of a scorer.

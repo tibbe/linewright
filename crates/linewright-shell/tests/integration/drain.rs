@@ -20,7 +20,7 @@ impl Served {
             world.store.clone(),
             every_harness(&world.harness),
             world.clock.clone(),
-            config(&world.dir.path().join("work")).await,
+            config(&world.dir.path().join("work"), crate::WRAPPER).await,
         )
         .await
         .unwrap();
@@ -37,7 +37,7 @@ impl Served {
 
 #[test_log::test(tokio::test)]
 async fn a_drain_with_nothing_in_flight_ends_serving_as_drained() {
-    let served = Served::start(World::new().await).await;
+    let served = Served::start(World::new(crate::WRAPPER).await).await;
 
     served.serving.drain();
 

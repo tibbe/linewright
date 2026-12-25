@@ -41,7 +41,7 @@ async fn lw_capture_with(
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_asks_serve_which_captures_the_run_as_the_operator_once() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let run = implemented(&world).await;
     keep_benchmark(&work_dir.path().join(REPO), IMPLEMENTS, "implement").await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
@@ -77,7 +77,7 @@ async fn lw_capture_asks_serve_which_captures_the_run_as_the_operator_once() {
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_json_prints_serves_answer() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let run = implemented(&world).await;
     keep_benchmark(&work_dir.path().join(REPO), IMPLEMENTS, "implement").await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
@@ -134,7 +134,7 @@ async fn lw_capture_refuses_no_name() {
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_of_a_run_id_that_names_no_run_exits_4_saying_why() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
 
     let output = lw_capture(&serve, "7", "seven", "Gadgets.\n").await;
@@ -146,7 +146,7 @@ async fn lw_capture_of_a_run_id_that_names_no_run_exits_4_saying_why() {
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_of_a_run_that_did_not_go_through_the_benchmarks_stage_exits_1_saying_why() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let repo = work_dir.path().join(REPO);
     triage_run_kept(&repo).await;
     keep_benchmark(&repo, "implements", "implement").await;
@@ -167,7 +167,7 @@ async fn lw_capture_of_a_run_that_did_not_go_through_the_benchmarks_stage_exits_
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_without_criteria_is_a_command_line_error() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let run = implemented(&world).await;
 
     let output = lw_in(
@@ -183,7 +183,7 @@ async fn lw_capture_without_criteria_is_a_command_line_error() {
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_with_criteria_of_only_white_space_exits_1_before_asking_serve() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let run = implemented(&world).await;
     keep_benchmark(&work_dir.path().join(REPO), IMPLEMENTS, "implement").await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
@@ -202,7 +202,7 @@ async fn lw_capture_with_criteria_of_only_white_space_exits_1_before_asking_serv
 
 #[test_log::test(tokio::test)]
 async fn lw_capture_without_a_benchmark_is_a_command_line_error() {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let run = implemented(&world).await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "Gadgets.\n").unwrap();

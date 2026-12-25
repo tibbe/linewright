@@ -15,12 +15,12 @@ const GADGETS_CRITERIA: &str = "Gadgets exist.\n";
 
 #[test_log::test(tokio::test)]
 async fn a_task_directory_is_what_a_capture_leaves() {
-    let front = World::new().await;
+    let front = World::new(crate::WRAPPER).await;
     let front_run = captures::implemented(&front).await;
     let captured = captures::capture(&front, &front_run, "gadgets", GADGETS_CRITERIA)
         .await
         .unwrap_or_else(|e| panic!("capturing: {e:#}"));
-    let back = World::new().await;
+    let back = World::new(crate::WRAPPER).await;
     let (ticket, run, [main, branch]) = captures::gadgets_claimed(&back).await;
     let dir = back.dir.path().join("task");
 

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::records::runs_in;
-use super::world::World;
+use super::world::{World, Wrapper};
 use crate::task::{self, BenchmarkChoice, Criteria, Target, Task};
 use linewright_core::domain::Number;
 use linewright_core::name::Name;
@@ -46,9 +46,10 @@ pub async fn task(world: &World, run: &str) -> PathBuf {
 
 /// A triage task of a new world, kept in `under/case`, and the output of a
 /// trial of it whose run ended `outcome`, written in `under/out` as a
-/// trial leaves it: the ID of the task's run and the outcome.
-pub async fn triage_output(under: &Path, outcome: &str) -> (PathBuf, PathBuf) {
-    let mut world = World::new().await;
+/// trial leaves it: the ID of the task's run and the outcome. The world
+/// runs its bash commands inside `wrapper`.
+pub async fn triage_output(wrapper: Wrapper, under: &Path, outcome: &str) -> (PathBuf, PathBuf) {
+    let mut world = World::new(wrapper).await;
     let (_, captured) = triage_task(&mut world).await;
     let task = under.join("case");
     copy_dir(&captured, &task);

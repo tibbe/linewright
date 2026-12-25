@@ -65,7 +65,7 @@ async fn add_pipeline(world: &World, pipeline: &str) {
 /// A world whose pipeline's entries are [`OPTIONAL_ENTRIES`], which
 /// Linewright has not seen yet.
 async fn watching() -> World {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     add_pipeline(&world, &pipeline_of(OPTIONAL_ENTRIES)).await;
     world
 }
@@ -81,7 +81,7 @@ fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
 
 #[test_log::test(tokio::test)]
 async fn a_poll_keeps_what_changed_as_events_and_a_restart_goes_on_from_what_it_saw() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let there = world
         .store
         .open_issue("alice", "There already", "", &["ready-for-agent"]);
@@ -115,7 +115,7 @@ async fn a_poll_keeps_what_changed_as_events_and_a_restart_goes_on_from_what_it_
 
 #[test_log::test(tokio::test)]
 async fn a_poll_reads_the_items_that_changed_and_not_the_open_items_of_the_repository() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     for n in 0..20 {
         world
             .store
@@ -135,7 +135,7 @@ async fn a_poll_reads_the_items_that_changed_and_not_the_open_items_of_the_repos
 
 #[test_log::test(tokio::test)]
 async fn a_delivery_has_the_item_it_names_read_at_once_and_no_other() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(10));
     let other = world.store.open_issue("alice", "Other", "", &[]);
@@ -460,7 +460,7 @@ async fn a_push_polled_and_delivered_in_either_order_is_one_event() {
 
 #[test_log::test(tokio::test)]
 async fn a_push_delivered_with_no_entry_for_push_or_a_ci_event_sends_no_comparison() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     add_pipeline(
         &world,
         &pipeline_of(&[("pull_request_synchronized", "pr_numbers: [999999]")]),
@@ -791,7 +791,7 @@ async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_
 /// `on` has an entry for each of `entries`, where Linewright has seen the
 /// repository, a commit is pushed and a workflow run completes.
 async fn reads_with(entries: &[(&str, &str)]) -> ReadCounts {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     add_pipeline(&world, &pipeline_of(entries)).await;
     seen_twice(&mut world).await;
     let commit = world
@@ -855,7 +855,7 @@ async fn a_poll_sends_only_the_reads_that_the_events_its_entries_use_need() {
 
 #[test_log::test(tokio::test)]
 async fn a_commit_pushed_before_the_poll_that_first_sees_a_ci_entry_has_no_ci_read() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let before_entry = world
@@ -927,7 +927,7 @@ fn run_link(run: u64) -> String {
 #[test_log::test(tokio::test)]
 async fn an_entry_for_workflow_run_completed_starts_events_only_for_attempts_after_the_poll_that_saw_it()
  {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     complete_run(&world, 7);
@@ -956,7 +956,7 @@ async fn an_entry_for_workflow_run_completed_starts_events_only_for_attempts_aft
 
 #[test_log::test(tokio::test)]
 async fn an_attempt_completed_while_linewright_was_stopped_is_an_event_after_the_restart() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     add_pipeline(
         &world,
         &pipeline_of(&[("workflow_run_completed", "workflows: [never]")]),
@@ -977,7 +977,7 @@ async fn an_attempt_completed_while_linewright_was_stopped_is_an_event_after_the
 #[test_log::test(tokio::test)]
 async fn an_attempt_completed_while_linewright_was_stopped_is_an_event_though_the_files_broke_meanwhile()
  {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     add_pipeline(
         &world,
         &pipeline_of(&[("workflow_run_completed", "workflows: [never]")]),

@@ -101,6 +101,7 @@ async fn with_a_pull_request_opened(programs: &Path) -> (World, linewright_core:
     std::fs::create_dir_all(programs).unwrap();
     let program = fake_codex(programs);
     let mut world = World::on_harnesses(
+        crate::WRAPPER,
         |clock, _| {
             let codex: Arc<dyn Harness> = Arc::new(codex_on(&program, clock));
             Harnesses::new(|_| codex.clone())
@@ -223,7 +224,7 @@ async fn a_trial_of_a_task_captured_mid_run_on_codex_forks_its_session_at_start(
     let under = tempfile::tempdir().unwrap();
     let output =
         trial::Output::make(Arc::new(FakeClock::new()), &under.path().join("out")).unwrap();
-    let config = config(&under.path().join("work").join(REPO)).await;
+    let config = config(&under.path().join("work").join(REPO), crate::WRAPPER).await;
     let winding_up = config.winding_up.clone();
     let harness: Arc<dyn Harness> = Arc::new(codex_on(
         &programs.join("codex"),

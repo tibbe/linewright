@@ -15,7 +15,7 @@ use crate::scorer::scoring;
 /// its scratch directory, scored with the operator's maintenance `command`.
 async fn scored_maintaining_with(command: &str) -> Vec<(Option<String>, std::path::PathBuf)> {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "done").await;
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
     let harness = Arc::new(ScriptedHarness::default());
     let seen = Arc::new(Mutex::new(vec![]));
     harness.on_scorer({
@@ -61,6 +61,32 @@ async fn a_session_goes_on_to_its_prompt_after_a_maintenance_command_that_exits_
         panic!("one session: {seen:?}");
     };
     assert_eq!(made.as_deref(), Some("made\n"));
+}
+
+#[test_log::test(tokio::test)]
+async fn what_the_maintenance_command_left_runs_through_the_session_and_ends_with_its_clone() {
+    let marks = Marks::new();
+    let under = tempfile::tempdir().unwrap();
+    let (task, out) = triage_output(crate::WRAPPER, under.path(), "done").await;
+    let harness = Arc::new(ScriptedHarness::default());
+    let running_in_the_turn = Arc::new(Mutex::new(vec![]));
+    harness.on_scorer({
+        let (left, running) = (marks.path("left"), running_in_the_turn.clone());
+        move |_| {
+            running.lock().unwrap().push(is_running(&left));
+            Ok(linewright_shell::testing::scores::scored_as("pass", &[]))
+        }
+    });
+    let command = marks.leaving_a_process("left");
+
+    scoring(&task, &out, under.path(), harness, |config| {
+        maintaining_with(config, &command);
+    })
+    .await
+    .unwrap_or_else(|e| panic!("scoring: {e}"));
+
+    assert_eq!(*running_in_the_turn.lock().unwrap(), [true]);
+    assert!(!marks.is_running("left"));
 }
 
 #[rstest]

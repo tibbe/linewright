@@ -43,7 +43,7 @@ const SCHEMA: &str =
 /// A world whose repository holds the pipeline, seen once, whose stage
 /// answers with `outputs`, and an issue labeled `go`, not yet seen.
 async fn asked_for(outputs: Value) -> (World, Number) {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(

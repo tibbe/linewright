@@ -79,7 +79,7 @@ async fn world_with_a_pull() -> (World, Number) {
 
 /// As [`world_with_a_pull`], with `pipeline` the pipeline.
 async fn world_with_a_pull_and(pipeline: &str) -> (World, Number) {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
