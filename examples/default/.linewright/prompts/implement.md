@@ -1,28 +1,19 @@
-# Your task
+Implement the ticket below on the checked-out branch by calling the Skill tool with `implement`. Do not push or write to GitHub directly—request all GitHub mutations through `outputs` in your result.
 
-Implement the ticket below on its branch. You must not write to GitHub or push. Ask for each write in your result's `outputs`, from those your result schema offers: Linewright makes them once you end.
-
-- Spec: the tracked files under `docs/specs/`, and `GLOSSARY.md`
-- Branch: the one checked out. Where it holds earlier runs' work on the ticket, its comments say what they tried: build on that work, or, if it is not worth keeping, reset the branch to the default branch on `origin` and start again. The fixed point for review is the default branch on `origin`.
+- Spec: `docs/specs/` and `GLOSSARY.md` (read-only; never edit spec files).
+- Branch: the checked-out branch. If an earlier run left commits on it, check the ticket's comments for what was tried and either build on that work or reset to the default branch on `origin`. Review against the default branch on `origin`.
 {{facts}}
+
+## Ticket
 
 {{item}}
 
-Where the ticket has a `parent`, that issue's comments hold its design: read them with `gh issue view`.
+- If the ticket has a `parent`, read the parent issue's comments for the design.
+- If the ticket or its parent came from a spec change, its body links the spec PR—inspect that PR's merge commit on the default branch to see which spec files changed.
 
-Where the ticket, or its parent, is a spec change, its body links the pull request that changed the spec. Find that pull request's merge in `git log` on the default branch, and read the spec files it changed with `git show`: they are among the parts of the spec your work touches.
+## Outputs
 
-## Steps
-
-### 1. Implement the ticket
-
-Call the Skill tool with `implement` and work as it says.
-
-### 2. Output
-
-End with your result.
-
-- Every outcome: take off `ready-for-agent` with `remove_labels`.
-- `done`: open the pull request with `create_pull_request`, with its title and description per the `pr` skill. Give it an `output_id`, and name that in the `depends-on` of the `remove_labels`, so that the label stays where the pull request could not be opened.
-- `blocked` or `gave-up`: say why with `add_comment`, and add `ready-for-human` with `add_labels`.
-- File each spec gap with `create_issue`, labeled `ready-for-human`. Don't list a gap that an open issue labeled `ready-for-human` already asks: look with `gh issue list --label ready-for-human`.
+- **Every outcome:** remove `ready-for-agent`.
+- **`done`:** open the pull request (`create_pull_request`) formatted per the `pr` skill. Set an `output_id` on `create_pull_request` and list it in `depends-on` on `remove_labels` so `ready-for-agent` stays if opening the PR fails.
+- **`blocked` or `gave-up`:** comment explaining why and add `ready-for-human`.
+- **Non-blocking spec gaps:** file one `ready-for-human` issue per missing rule (check `gh issue list --label ready-for-human` first to avoid duplicates).
