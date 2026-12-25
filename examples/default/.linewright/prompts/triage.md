@@ -1,25 +1,15 @@
-# Your task
+Triage the issue below by calling the Skill tool with `triage`. Do not write to GitHub or push directly—request all GitHub mutations through `outputs` in your result.
 
-Triage the issue below. You must not write to GitHub or push. Ask for each write in your result's `outputs`, from those your result schema offers: Linewright makes them once you end.
-
-- Every outcome: post your comment with `add_comment`, set the issue's type with `set_issue_type`, and take off the label that started this run, `needs-triage` or `needs-info`, with `remove_labels`.
-- `needs-info`: assign the people you ask with `assign_to_user`, and add `needs-info` and `ready-for-human` with `add_labels`.
-- `ready-for-human`: add `ready-for-human` with `add_labels`.
-
-- Spec: the tracked files under `docs/specs/`, and `GLOSSARY.md`
-- Categories to choose from: the repository's issue types
+- Spec: `docs/specs/` and `GLOSSARY.md` (read-only).
+- Categories: the repository's issue types.
 {{facts}}
+
+## Issue
 
 {{item}}
 
-## Steps
+## Outputs
 
-### 1. Triage the issue
-
-Call the Skill tool with `triage` and work as it says.
-
-Where the question is for the reporter, the person to ask is the issue's author.
-
-### 2. Output
-
-End with your result.
+- **Every outcome:** post your triage comment, set the issue's type, and remove the trigger label currently on the issue (`needs-triage` or `needs-info`).
+- **`needs-info`:** assign the people you are asking (the issue's author when asking the reporter) and add `needs-info` and `ready-for-human`.
+- **`ready-for-human`:** add `ready-for-human`.

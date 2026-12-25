@@ -41,10 +41,10 @@ async fn with_the_starter_pipeline() -> World {
 }
 
 /// The event in `prompt`: the JSON object after its heading
-/// `### The event`.
+/// `## Event`.
 fn event_of(prompt: &str) -> Value {
     let event = prompt
-        .split_once("### The event")
+        .split_once("## Event")
         .unwrap_or_else(|| panic!("a prompt with the event: {prompt}"))
         .1;
     let start = event.find('{').unwrap();

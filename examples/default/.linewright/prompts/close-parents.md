@@ -1,11 +1,5 @@
-# Your task
-
-Close each open issue whose sub-issues are all closed. You must not write to GitHub. Ask for each write in your result's `outputs`, from those your result schema offers: Linewright makes them once you end.
+Close every open issue that has sub-issues when all of its sub-issues are closed. Do not write to GitHub directly—request closures through `outputs` in your result.
 
 {{facts}}
 
-## Steps
-
-1. List the open issues that have sub-issues, with `gh`.
-2. For each one whose sub-issues are all closed, close it with `close_issue`, giving its number in `issue_number` and, in `body`, that its sub-issues are all closed, naming them.
-3. Answer `done`.
+Use `gh` to find open issues with sub-issues. For each one whose sub-issues are all closed, emit `close_issue` with a `body` noting that all sub-issues are closed and listing them.
