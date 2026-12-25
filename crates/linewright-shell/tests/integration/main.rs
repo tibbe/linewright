@@ -49,3 +49,8 @@ mod winding_up;
 /// The wrapper the tests' setup and maintenance commands run in.
 const WRAPPER: linewright_shell::testing::Wrapper =
     linewright_shell::testing::Wrapper(env!("CARGO_BIN_EXE_contain-for-tests"));
+
+/// The helper the tests' commands leave a process in a session of its own
+/// with.
+const IN_OWN_SESSION: linewright_shell::testing::InOwnSession =
+    linewright_shell::testing::InOwnSession(env!("CARGO_BIN_EXE_in-own-session-for-tests"));

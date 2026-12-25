@@ -7,7 +7,13 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use linewright_core::child::{Located, UntilEnded, contained_until_ended};
+use linewright_shell::testing::InOwnSession;
 use rustix::process::Pid;
+
+/// The helper the tests' scripts leave a process in a session of its own
+/// with.
+const IN_OWN_SESSION: InOwnSession =
+    InOwnSession(env!("CARGO_BIN_EXE_in-own-session-for-lw-tests"));
 
 /// A wrapper with [`Lifetime::UntilEnded`] around `bash -c script`, run in
 /// `dir`, its output and error piped.
@@ -35,13 +41,13 @@ fn leaving_a_sleep(name: &str) -> String {
     format!("sleep 1000 & echo $! > {name}.pid\n")
 }
 
-/// A script that leaves a process in a session of its own, whose parent
-/// has exited, with `setsid` run as `setsid`, and waits until it has
-/// written its PID to `name.pid`.
-fn leaving_an_orphan(name: &str, setsid: &str) -> String {
+/// A script that leaves `sleep` in a session of its own, whose parent
+/// has exited, with its PID in `name.pid`, running the helper that leaves
+/// it under `under`.
+fn leaving_an_orphan(name: &str, under: &str) -> String {
     format!(
-        "( {setsid} sh -c 'echo $$ > {name}.pid.writing && mv {name}.pid.writing {name}.pid && exec sleep 1000' & )\n\
-         until [ -e {name}.pid ]; do sleep 0.01; done\n"
+        "{under} {} sleep 1000\n",
+        IN_OWN_SESSION.command(Path::new(&format!("{name}.pid")))
     )
 }
 
@@ -65,12 +71,19 @@ async fn polled_until(done: impl Fn() -> bool) {
 }
 
 /// A wrapper that left a `sleep` in the background and an orphan in a
-/// session of its own, and their PIDs, once its program has exited.
+/// session of its own, and their PIDs, once its program has exited and
+/// both are known to be running.
 async fn left_running(dir: &Path) -> (UntilEnded, [Pid; 2]) {
-    let script = leaving_a_sleep("sleep") + &leaving_an_orphan("orphan", "setsid");
+    let script = leaving_a_sleep("sleep") + &leaving_an_orphan("orphan", "");
     let mut wrapper = until_ended(dir, &script).await;
-    wrapper.exited().await.unwrap();
-    (wrapper, [left(dir, "sleep"), left(dir, "orphan")])
+    let status = wrapper.exited().await.unwrap();
+    assert!(status.success(), "{status}");
+    let pids = [left(dir, "sleep"), left(dir, "orphan")];
+    assert!(
+        pids.into_iter().all(is_running),
+        "both running once left: {pids:?}"
+    );
+    (wrapper, pids)
 }
 
 /// Bytes `fd` holds unread.
@@ -156,11 +169,12 @@ async fn ending_one_wrapper_leaves_another_wrappers_processes_running() {
 #[test_log::test(tokio::test)]
 async fn an_orphan_started_without_the_mark_has_ended_once_it_is_ended() {
     let dir = tempfile::tempdir().unwrap();
-    let setsid = format!("env -u {} setsid", linewright_core::contain::MARK_VARIABLE);
-    let mut wrapper = until_ended(dir.path(), &leaving_an_orphan("orphan", &setsid)).await;
-    wrapper.exited().await.unwrap();
+    let unmarked = format!("env -u {}", linewright_core::contain::MARK_VARIABLE);
+    let mut wrapper = until_ended(dir.path(), &leaving_an_orphan("orphan", &unmarked)).await;
+    let status = wrapper.exited().await.unwrap();
+    assert!(status.success(), "{status}");
     let orphan = left(dir.path(), "orphan");
-    assert!(is_running(orphan));
+    assert!(is_running(orphan), "running once left");
 
     wrapper.end().await;
 
@@ -177,6 +191,7 @@ async fn a_program_still_running_has_ended_once_it_is_ended() {
     .await;
     polled_until(|| dir.path().join("program.pid").exists()).await;
     let program = left(dir.path(), "program");
+    assert!(is_running(program), "running once it wrote its PID");
 
     wrapper.end().await;
 

@@ -148,10 +148,15 @@ async fn a_variable_changed_while_serve_was_down_rebuilds_the_environment() {
 async fn a_build_once_ended_leaves_no_process_its_setup_command_started_running() {
     let marks = Marks::new();
     let mut world = World::new(crate::WRAPPER).await;
-    set_up_with(&world, &marks.leaving_a_process("left")).await;
+    set_up_with(
+        &world,
+        &marks.leaving_a_process("left", crate::IN_OWN_SESSION),
+    )
+    .await;
 
     world.poll().await;
 
+    assert!(marks.was_running("left"), "running once it was left");
     assert!(!marks.is_running("left"));
 }
 

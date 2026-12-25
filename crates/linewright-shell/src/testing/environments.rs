@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::in_own_session::InOwnSession;
 use super::world::World;
 
 const CONFIG: &str = ".linewright/config.yaml";
@@ -49,13 +50,32 @@ impl Marks {
         )
     }
 
-    /// A shell command that leaves a process running in a session of its
-    /// own, whose parent has exited, and notes its ID as `name`.
-    pub fn leaving_a_process(&self, name: &str) -> String {
+    /// A shell command that leaves `sleep 1000` running in a session of
+    /// its own, through `in_own_session`, its streams on `/dev/null` and
+    /// its parent exited, and notes its ID as `name`. Once the process has
+    /// started, the command notes whether it is running, for
+    /// [`Marks::was_running`]. The command fails, the helper saying why on
+    /// its error stream, if the process could not be left or was not
+    /// running.
+    pub fn leaving_a_process(&self, name: &str, in_own_session: InOwnSession) -> String {
+        let pid = self.path(name);
         format!(
-            "(setsid sleep 1000 > /dev/null 2>&1 < /dev/null & echo $! > '{}')",
-            self.path(name).display()
+            "({} sh -c 'exec sleep 1000 > /dev/null 2>&1 < /dev/null' && \
+             if kill -0 \"$(cat '{pid}')\"; then echo yes > '{was}'; else echo no > '{was}'; false; fi)",
+            in_own_session.command(&pid),
+            pid = pid.display(),
+            was = self.was_running_path(name).display(),
         )
+    }
+
+    /// Whether the command [`Marks::leaving_a_process`] gave saw the
+    /// process it noted as `name` running once it had started.
+    pub fn was_running(&self, name: &str) -> bool {
+        std::fs::read_to_string(self.was_running_path(name)).is_ok_and(|was| was.trim() == "yes")
+    }
+
+    fn was_running_path(&self, name: &str) -> PathBuf {
+        self.path(&format!("{name}.was-running"))
     }
 
     /// Whether the process that [`Marks::leaving_a_process`] noted as
