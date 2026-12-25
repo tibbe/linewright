@@ -29,6 +29,11 @@ path = "src/bin/fake-codex.rs"
 required-features = ["fake-claude"]
 
 [[bin]]
+name = "in-own-session-for-lw-tests"
+path = "src/bin/in-own-session-for-lw-tests.rs"
+required-features = ["fake-claude"]
+
+[[bin]]
 name = "serve-fake"
 path = "src/bin/serve-fake/main.rs"
 required-features = ["fake-claude"]
