@@ -13,6 +13,11 @@ name = "contain-for-tests"
 path = "src/bin/contain-for-tests.rs"
 required-features = ["test-utils"]
 
+[[bin]]
+name = "in-own-session-for-tests"
+path = "src/bin/in-own-session-for-tests.rs"
+required-features = ["test-utils"]
+
 [[test]]
 name = "contract"
 path = "tests/contract/main.rs"
