@@ -27,7 +27,7 @@ use std::io::{PipeReader, PipeWriter, Read as _, Write};
 use std::os::fd::AsFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::ExitStatusExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -210,8 +210,9 @@ pub fn parse(args: &[OsString]) -> Result<Invocation<'_>, String> {
 }
 
 /// Runs `program` with `args`, which inherit the wrapper's standard input,
-/// working directory and the environment it was given, and reports on the
-/// control socket whether it started. Relays the program's standard output
+/// working directory and the environment it was given, in a process group
+/// of its own, so that what it signals as its group leaves the wrapper be,
+/// and reports on the control socket whether it started. Relays the program's standard output
 /// and error to the wrapper's own. With [`Lifetime::UntilEnded`], once the
 /// program exits, it relays the bytes the program's output and error hold
 /// then, tells its [`Exit`] on the control socket and stays until the
@@ -241,7 +242,8 @@ pub fn main(lifetime: Lifetime, program: &OsStr, args: &[OsString]) -> ExitCode 
             command
                 .args(args)
                 .env_remove(CONTROL_VARIABLE)
-                .env(MARK_VARIABLE, &wrapper.mark.value);
+                .env(MARK_VARIABLE, &wrapper.mark.value)
+                .process_group(0);
             let outlets = Outlets::set(&mut command)?;
             if cfg!(target_os = "macos") {
                 command.env_remove(CF_TEXT_ENCODING);
@@ -537,12 +539,13 @@ fn from_stat(pid: Pid, stat: &str) -> Option<Process> {
     })
 }
 
-/// The running processes, from `ps`, leaving out the `ps` itself, each
+/// The running processes, from macOS's own `/bin/ps`, whatever the `PATH`
+/// the wrapper was given, leaving out the `ps` itself, each
 /// marked if its environment as at exec holds `mark`'s entry. Ended ones
 /// not yet reaped are left out.
 #[cfg(not(target_os = "linux"))]
 fn running(mark: &Mark) -> Vec<Process> {
-    let Ok(ps) = Command::new("ps")
+    let Ok(ps) = Command::new("/bin/ps")
         .args(["-A", "-E", "-ww", "-o", "pid=,ppid=,stat=,command="])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
