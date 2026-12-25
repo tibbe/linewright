@@ -77,7 +77,7 @@ async fn what_the_maintenance_command_left_runs_through_the_session_and_ends_wit
             Ok(linewright_shell::testing::scores::scored_as("pass", &[]))
         }
     });
-    let command = marks.leaving_a_process("left");
+    let command = marks.leaving_a_process("left", crate::IN_OWN_SESSION);
 
     scoring(&task, &out, under.path(), harness, |config| {
         maintaining_with(config, &command);
@@ -85,6 +85,7 @@ async fn what_the_maintenance_command_left_runs_through_the_session_and_ends_wit
     .await
     .unwrap_or_else(|e| panic!("scoring: {e}"));
 
+    assert!(marks.was_running("left"), "running once it was left");
     assert_eq!(*running_in_the_turn.lock().unwrap(), [true]);
     assert!(!marks.is_running("left"));
 }

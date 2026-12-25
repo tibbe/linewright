@@ -92,8 +92,13 @@ async fn a_secret_in_the_output_is_redacted_where_it_is_kept() {
 #[test_log::test(tokio::test)]
 async fn what_a_command_left_in_a_session_of_its_own_runs_until_its_leftovers_are_ended() {
     let marks = Marks::new();
-    let (ran, leftovers) = run(&marks.leaving_a_process("left"), &marks).await;
+    let (ran, leftovers) = run(
+        &marks.leaving_a_process("left", crate::IN_OWN_SESSION),
+        &marks,
+    )
+    .await;
     assert_eq!(ran.status, Status::Exited(0));
+    assert!(marks.was_running("left"), "running once it was left");
     assert!(marks.is_running("left"), "running once the command exited");
 
     end(leftovers).await;
@@ -104,9 +109,17 @@ async fn what_a_command_left_in_a_session_of_its_own_runs_until_its_leftovers_ar
 #[test_log::test(tokio::test)]
 async fn a_command_that_signals_its_own_process_group_is_signalled_and_what_it_left_ends() {
     let marks = Marks::new();
-    let command = format!("{}; kill -TERM 0", marks.leaving_a_process("left"));
+    let command = format!(
+        "{}; kill -TERM 0",
+        marks.leaving_a_process("left", crate::IN_OWN_SESSION)
+    );
 
     let (ran, leftovers) = run(&command, &marks).await;
+    assert!(marks.was_running("left"), "running once it was left");
+    assert!(
+        marks.is_running("left"),
+        "running once the command was signalled"
+    );
     end(leftovers).await;
 
     assert_eq!(ran.status, Status::Signalled(15));
@@ -132,11 +145,13 @@ async fn the_output_kept_is_what_the_command_wrote_and_nothing_its_leftovers_wro
     let go = Turnstile::new(marks.path("go"));
     let mut wrote = Bell::new(marks.path("wrote"));
     let command = format!(
-        "(setsid sh -c \"{}; echo late; {}\" &); printf 'early\\n'; printf 'unended'",
+        "{} sh -c \"{}; echo late; {}\" && printf 'early\\n'; printf 'unended'",
+        crate::IN_OWN_SESSION.command(&marks.path("late.pid")),
         go.shell_wait(),
         wrote.shell_ring()
     );
     let (ran, leftovers) = run(&command, &marks).await;
+    assert_eq!(ran.status, Status::Exited(0), "{ran:?}");
 
     go.turn();
     wrote.rung().await;
@@ -160,7 +175,7 @@ async fn a_command_ended_before_it_exits_keeps_its_output_and_has_what_it_left_e
     let mut started = Bell::new(marks.path("started"));
     let command = format!(
         "{}; echo before; {}; sleep 1000",
-        marks.leaving_a_process("left"),
+        marks.leaving_a_process("left", crate::IN_OWN_SESSION),
         started.shell_ring()
     );
     let (time_out, timed_out) = tokio::sync::oneshot::channel::<()>();
@@ -182,6 +197,7 @@ async fn a_command_ended_before_it_exits_keeps_its_output_and_has_what_it_left_e
     );
     let ending = async {
         started.rung().await;
+        assert!(marks.is_running("left"), "running once the command started");
         if status == Status::TimedOut {
             time_out.send(()).unwrap();
         } else {
@@ -193,5 +209,6 @@ async fn a_command_ended_before_it_exits_keeps_its_output_and_has_what_it_left_e
 
     assert_eq!(ran.status, status);
     assert_eq!(ran.output, "before\n");
+    assert!(marks.was_running("left"), "running once it was left");
     assert!(!marks.is_running("left"));
 }
