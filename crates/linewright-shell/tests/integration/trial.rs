@@ -54,7 +54,7 @@ pub(crate) async fn ran_trial_with(
     let out = under.join("out");
     let output = trial::Output::make(Arc::new(FakeClock::new()), &out)
         .unwrap_or_else(|e| panic!("the output: {e}"));
-    let config = config(&under.join("work").join(REPO)).await;
+    let config = config(&under.join("work").join(REPO), crate::WRAPPER).await;
     let winding_up = config.winding_up.clone();
     let ended = trial::run(
         &task,
@@ -145,7 +145,7 @@ const IMPLEMENT_PROMPT: &str = "Build what you designed.\n\n{{item}}\n";
 
 /// A world whose repository holds [`PIPELINE`], seen once.
 async fn with_the_pipeline() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
@@ -503,7 +503,7 @@ async fn each_task_that_linewright_cannot_run_is_refused_with_its_reason() {
 
 #[test_log::test(tokio::test)]
 async fn a_refused_trial_keeps_the_version_the_task_the_time_and_a_copy_of_its_configuration() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let (_, task) = triage_task(&mut world).await;
     let under = tempfile::tempdir().unwrap();
     let dir = under.path().join("configuration");

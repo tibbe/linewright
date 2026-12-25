@@ -234,7 +234,10 @@ async fn send(
 
 /// A world whose work dir is `REPO`'s, holding the issue #1.
 async fn with_an_issue() -> World {
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
+    let world = World::with(crate::WRAPPER, |config| {
+        config.work_dir = config.work_dir.join(REPO);
+    })
+    .await;
     world.store.open_issue(
         "maintainer",
         "Do the thing",
@@ -353,7 +356,7 @@ async fn polls_failed(answering: &Answering, count: u64) {
 #[test_log::test(tokio::test)]
 async fn status_shows_the_polls_failed_since_the_last_that_succeeded_with_the_last_error_redacted()
 {
-    let world = World::with(|config| {
+    let world = World::with(crate::WRAPPER, |config| {
         config.work_dir = config.work_dir.join(REPO);
         config.secrets = secrets_of(&[("GITHUB_TOKEN", "ghp_sekrit")]);
     })
@@ -398,7 +401,7 @@ async fn status_json_prints_the_api_answer_as_it_is() {
 
 #[test_log::test(tokio::test)]
 async fn a_second_serve_for_the_repository_exits_saying_one_already_runs() {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
 
     let in_process = api::claim(&socket_dir_in(answering.runtime_dir.path()), REPO);
     let output = answering.lw(&["serve"]).await;
@@ -596,7 +599,7 @@ async fn explain_shows_serves_answer_for_the_item() {
 
 #[test_log::test(tokio::test)]
 async fn explain_of_a_number_with_no_item_exits_4_saying_so() {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
 
     let output = answering.lw(&["explain", "7"]).await;
 
@@ -1109,7 +1112,7 @@ async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
 /// exits until the sender returned sends or is dropped, and `serve`
 /// answering.
 async fn removal_held() -> (std::sync::mpsc::Sender<()>, Answering) {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
     let (release, held) = std::sync::mpsc::channel::<()>();
     answering.winding_up.spawn_blocking(
         Remaining::Clone {
@@ -1227,7 +1230,7 @@ impl std::io::Write for ClaimedAsLogged {
 #[test_log::test(tokio::test)]
 async fn serve_waits_for_a_removal_pending_at_exit_logging_it_and_lets_go_of_the_repository_once_it_ended()
  {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
     let runtime_dir = answering.runtime_dir.path().to_path_buf();
     let (logged, _guard) = ClaimedAsLogged::capture(&runtime_dir);
     let winding_up = answering.winding_up.clone();
@@ -1324,7 +1327,7 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
 #[test_log::test(tokio::test)]
 async fn drain_returns_once_serve_has_exited_though_another_has_started_since() {
     let (agent, answering) = removal_held().await;
-    let restarted = World::new().await;
+    let restarted = World::new(crate::WRAPPER).await;
     restarted.clock.advance(chrono::TimeDelta::hours(1));
     let drain = Watching::start(answering.runtime_dir.path(), &["drain"]);
     drain.shows("drain: begun\n").await;
@@ -1354,7 +1357,7 @@ async fn drain_returns_once_serve_has_exited_though_another_has_started_since() 
 #[test_log::test(tokio::test)]
 async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing() {
     use tokio::io::AsyncWriteExt;
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
     let dir = socket_dir_in(answering.runtime_dir.path());
     let socket = api::socket_path(&dir, REPO);
     let mut half_a_request = tokio::net::UnixStream::connect(&socket).await.unwrap();
@@ -1494,7 +1497,7 @@ async fn said_of_a_drain_across_a_restart(
 
 #[test_log::test(tokio::test)]
 async fn drain_says_its_serve_became_a_stop_though_another_started_before_it_asked_again() {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
     let dir = socket_dir_in(answering.runtime_dir.path());
     let asked = linewright_core::drain::Asked {
         timeout: Some(linewright_core::drain::Timeout::parse("1h").unwrap()),
@@ -1504,7 +1507,7 @@ async fn drain_says_its_serve_became_a_stop_though_another_started_before_it_ask
     let said = said_of_a_drain_across_a_restart(
         answering,
         drain,
-        World::new().await,
+        World::new(crate::WRAPPER).await,
         |ends| {
             ends.on(Event::Deadline(ends.deadline().unwrap()));
         },
@@ -1523,7 +1526,7 @@ async fn drain_says_its_serve_became_a_stop_though_another_started_before_it_ask
 
 #[test_log::test(tokio::test)]
 async fn drain_never_says_a_stop_that_another_serve_began() {
-    let answering = Answering::start(World::new().await).await;
+    let answering = Answering::start(World::new(crate::WRAPPER).await).await;
     let dir = socket_dir_in(answering.runtime_dir.path());
     let drain = api::take_drain(&dir, REPO, &linewright_core::drain::Asked::default())
         .await
@@ -1532,7 +1535,7 @@ async fn drain_never_says_a_stop_that_another_serve_began() {
     let said = said_of_a_drain_across_a_restart(
         answering,
         drain,
-        World::new().await,
+        World::new(crate::WRAPPER).await,
         |_| {},
         |ends| {
             ends.on(Event::Drain {
@@ -1562,7 +1565,10 @@ async fn next_ask(clock: &FakeClock) -> chrono::TimeDelta {
 
 /// A world whose work dir is `REPO`'s, with `command` as its setup command.
 async fn setting_up_with(command: &str) -> World {
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
+    let world = World::with(crate::WRAPPER, |config| {
+        config.work_dir = config.work_dir.join(REPO);
+    })
+    .await;
     let config = testing::setup_config(command);
     if let Err(e) = world
         .store
@@ -1743,7 +1749,10 @@ async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_ho
 
 #[test_log::test(tokio::test)]
 async fn with_no_setup_command_environment_and_its_rebuild_say_there_is_none() {
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
+    let world = World::with(crate::WRAPPER, |config| {
+        config.work_dir = config.work_dir.join(REPO);
+    })
+    .await;
     let answering = Answering::start(world).await;
 
     let shown = answering.lw(&["environment"]).await;
@@ -1797,6 +1806,7 @@ const DESIGNED: &str = r#"{
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn resume_and_discard_print_what_serve_did_or_why_it_refused() {
     let mut world = World::with_repository(
+        crate::WRAPPER,
         Repository {
             pipeline: Some(DESIGNING),
             ..Repository::default()

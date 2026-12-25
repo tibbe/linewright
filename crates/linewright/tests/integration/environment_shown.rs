@@ -33,7 +33,7 @@ fn short(commit: &str) -> &str {
 
 #[test_log::test(tokio::test)]
 async fn without_serve_environment_prints_the_latest_build_then_the_latest_that_failed() {
-    let (mut world, work_dir) = world_in_work_dir().await;
+    let (mut world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let in_work_dir = |config: &mut linewright_shell::factory::FactoryConfig| {
         config.work_dir = work_dir.path().join(REPO);
     };
@@ -88,7 +88,7 @@ async fn without_serve_environment_prints_the_latest_build_then_the_latest_that_
 
 #[test_log::test(tokio::test)]
 async fn without_serve_and_with_no_setup_command_environment_says_there_is_none() {
-    let (mut world, work_dir) = world_in_work_dir().await;
+    let (mut world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     world.poll().await;
 
     let shown = lw_in(work_dir.path(), &["environment"]).await;
@@ -102,7 +102,7 @@ async fn without_serve_and_with_no_setup_command_environment_says_there_is_none(
 #[test_log::test(tokio::test)]
 async fn once_the_environments_directory_is_removed_by_hand_the_next_build_takes_a_number_after_the_one_it_held()
  {
-    let (mut world, work_dir) = world_in_work_dir().await;
+    let (mut world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let in_work_dir = |config: &mut linewright_shell::factory::FactoryConfig| {
         config.work_dir = work_dir.path().join(REPO);
     };

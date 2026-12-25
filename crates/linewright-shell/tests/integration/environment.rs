@@ -26,7 +26,7 @@ async fn commit(world: &World, files: &[(&str, &str)]) {
 #[test_log::test(tokio::test)]
 async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let go = Turnstile::new(marks.path("go"));
     set_up_with(
         &world,
@@ -63,7 +63,7 @@ async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
 #[test_log::test(tokio::test)]
 async fn a_first_build_that_fails_leaves_none_until_the_next_trigger_builds_one() {
     let marks = Marks::new();
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let failing = format!("{}; exit 1", marks.installing("v1"));
     set_up_with(&world, &failing).await;
 
@@ -90,7 +90,7 @@ async fn installed_in(world: &World) -> Option<String> {
 #[test_log::test(tokio::test)]
 async fn a_rebuild_that_fails_leaves_the_last_good_environment() {
     let marks = Marks::new();
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     set_up_with(&world, &marks.installing("v1")).await;
     world.poll().await;
     let failing = format!("{}; exit 1", marks.installing("v2"));
@@ -122,7 +122,7 @@ fn greeting(config: &mut FactoryConfig, greeting: &str) {
 #[test_log::test(tokio::test)]
 async fn a_variable_changed_while_serve_was_down_rebuilds_the_environment() {
     let marks = Marks::new();
-    let mut world = World::with(|config| greeting(config, "hello")).await;
+    let mut world = World::with(crate::WRAPPER, |config| greeting(config, "hello")).await;
     let command = format!(
         "{}; echo \"$GREETING\" >> node_modules/x",
         marks.installing("v1")
@@ -145,9 +145,40 @@ async fn a_variable_changed_while_serve_was_down_rebuilds_the_environment() {
 }
 
 #[test_log::test(tokio::test)]
+async fn a_build_once_ended_leaves_no_process_its_setup_command_started_running() {
+    let marks = Marks::new();
+    let mut world = World::new(crate::WRAPPER).await;
+    set_up_with(&world, &marks.leaving_a_process("left")).await;
+
+    world.poll().await;
+
+    assert!(!marks.is_running("left"));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_build_is_given_a_mark_that_a_restart_does_not_take_for_a_change() {
+    let marks = Marks::new();
+    let mut world = World::new(crate::WRAPPER).await;
+    let command = format!(
+        "{}; printf '%s' \"${}\" > '{}'",
+        marks.installing("v1"),
+        linewright_core::contain::MARK_VARIABLE,
+        marks.path("mark").display()
+    );
+    set_up_with(&world, &command).await;
+    world.poll().await;
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_ne!(std::fs::read_to_string(marks.path("mark")).unwrap(), "");
+    assert_eq!(marks.builds(), 1);
+}
+
+#[test_log::test(tokio::test)]
 async fn a_build_is_given_the_session_token_and_none_of_a_harnesss_variables() {
     let marks = Marks::new();
-    let mut world = World::with(|config| {
+    let mut world = World::with(crate::WRAPPER, |config| {
         config.environments = config
             .work
             .layers()
@@ -196,7 +227,7 @@ fn kept_files(dir: &Path) -> Vec<PathBuf> {
 #[test_log::test(tokio::test)]
 async fn no_secret_is_kept_in_a_builds_record_its_output_or_the_environments_state() {
     let secret = "sk-registry-0123456789";
-    let mut world = World::with(|config| {
+    let mut world = World::with(crate::WRAPPER, |config| {
         config.secrets = secrets_of(&[("REGISTRY_TOKEN", secret)]);
         let operator_env = OperatorEnv::new(
             PassEnv::default(),
@@ -248,7 +279,7 @@ async fn no_secret_is_kept_in_a_builds_record_its_output_or_the_environments_sta
 #[test_log::test(tokio::test)]
 async fn a_build_in_progress_is_abandoned_when_serve_exits() {
     let marks = Marks::new();
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let mut started = Bell::new(marks.path("started"));
     let never = Turnstile::new(marks.path("never"));
     set_up_with(

@@ -19,7 +19,7 @@ async fn pull_read(world: &World, pr: Number) -> Pull {
 /// a person reopening it, which the trait can't do.
 #[test_log::test(tokio::test)]
 async fn an_issue_a_person_reopens_has_the_status_backlog() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let store = &world.store;
     let issue = store.open_issue("maintainer", "Do the thing", "Please.", &[]);
     store.set_issue_status(issue, "Todo", None).await.unwrap();
@@ -35,7 +35,7 @@ async fn an_issue_a_person_reopens_has_the_status_backlog() {
 /// push through the trait.
 #[test_log::test(tokio::test)]
 async fn branches_seeded_with_names_that_differ_only_in_case_are_kept_apart() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let branches = ["1-Gadgets", "1-gadgets"];
 
     for branch in branches {
@@ -62,7 +62,7 @@ async fn branches_seeded_with_names_that_differ_only_in_case_are_kept_apart() {
 /// push through the trait.
 #[test_log::test(tokio::test)]
 async fn a_seeded_commit_keeps_files_whose_paths_git_fast_import_quotes() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let paths = [
         "\"quoted\".txt",
         "new\nline.txt",
@@ -100,7 +100,7 @@ async fn updated_at(world: &World, number: Number) -> Timestamp {
 /// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/configuring-issues/managing-issue-types-in-an-organization>).
 #[test_log::test(tokio::test)]
 async fn a_persons_comment_an_issue_type_and_a_reopening_move_when_an_issue_was_last_updated() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let issue = world
         .store
         .open_issue("maintainer", "Do the thing", "Please.", &["needs-triage"]);
@@ -127,7 +127,7 @@ async fn a_persons_comment_an_issue_type_and_a_reopening_move_when_an_issue_was_
 /// the daily automation doesn't have.
 #[test_log::test(tokio::test)]
 async fn a_persons_push_and_review_move_when_a_pull_request_was_last_updated() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let issue = world.store.open_issue(
         "maintainer",
         "Do the thing",
@@ -168,7 +168,7 @@ async fn a_persons_push_and_review_move_when_a_pull_request_was_last_updated() {
 
 #[test_log::test(tokio::test)]
 async fn uploads_of_the_same_bytes_keep_one_file() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let session = tempfile::tempdir().unwrap();
     let shot = session.path().join("shot.png");
     let again = session.path().join("again.png");
@@ -205,7 +205,8 @@ async fn uploads_of_the_same_bytes_keep_one_file() {
 /// Linewright, ready for review, the default branch has moved past without a
 /// conflict.
 async fn moved_past() -> (World, Number) {
-    let world = World::with_repository(Repository::requiring_up_to_date(), |_| {}).await;
+    let world =
+        World::with_repository(crate::WRAPPER, Repository::requiring_up_to_date(), |_| {}).await;
     let ticket = world
         .store
         .open_issue("maintainer", "Gadgets", "Add gadgets.", &[]);
@@ -305,7 +306,7 @@ fn record(reporter: Reporter, state: CheckState, description: Option<&str>) -> C
 /// source.
 #[test_log::test(tokio::test)]
 async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let issue = world
         .store
         .open_issue("maintainer", "Do the thing", "Please.", &[]);
@@ -396,7 +397,7 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
 
 #[test_log::test(tokio::test)]
 async fn a_commit_without_checks_set_has_none() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let store: &dyn Store = &*world.store;
     let commit = CommitId::from("0000000000000000000000000000000000000001");
 

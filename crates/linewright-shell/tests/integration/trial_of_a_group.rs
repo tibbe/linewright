@@ -94,7 +94,7 @@ fn schema(outcomes: &[&str]) -> String {
 /// A world whose repository holds `pipeline` and the files it names, seen
 /// once.
 async fn with_pipeline(pipeline: &str) -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let (done, fix, review) = (
         schema(&["done"]),
         schema(&["fixed"]),

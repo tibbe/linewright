@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{Serving, World, runs_in};
+use super::{Serving, World, Wrapper, runs_in};
 use crate::factory::Factory;
 use crate::runs::RunId;
 use crate::task::{self, BenchmarkChoice, Criteria, Target};
@@ -29,11 +29,12 @@ pub fn passes() -> Answer {
 /// its work directory `REPO`'s in the directory given with it, holding the
 /// triage benchmark `triage`, 1, of the tasks `export`, 1, and `import`, 2,
 /// captured from the triage runs of two issues, recorded through the back
-/// door, then closed. Each scorer passes.
-pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
+/// door, then closed. Each scorer passes. Its bash commands run inside
+/// `wrapper`.
+pub async fn with_benchmark(wrapper: Wrapper, max_trials: usize) -> (World, tempfile::TempDir) {
     let work_dir = tempfile::tempdir().unwrap();
     let repo = work_dir.path().join(REPO);
-    let world = World::with(|config| {
+    let world = World::with(wrapper, |config| {
         config.work_dir.clone_from(&repo);
         config.max_trials = max_trials;
     })

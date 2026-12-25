@@ -675,6 +675,9 @@ async fn answer_with_cookie<W: Routed>(
     (status, answered, Html::parse_document(&body))
 }
 
+/// The wrapper the tests' setup and maintenance commands run in.
+const WRAPPER: Wrapper = Wrapper(env!("CARGO_BIN_EXE_contain-for-web-tests"));
+
 /// A web UI's own page's request.
 const SAME_ORIGIN: (&str, &str) = ("sec-fetch-site", "same-origin");
 
@@ -943,7 +946,7 @@ fn a_ticket() -> linewright_core::status::View {
 
 /// A world holding #1, "Do the thing".
 async fn with_ticket() -> World {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     world.store.open_issue(
         "maintainer",
         "Do the thing",

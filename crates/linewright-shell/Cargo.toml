@@ -8,6 +8,11 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[[bin]]
+name = "contain-for-tests"
+path = "src/bin/contain-for-tests.rs"
+required-features = ["test-utils"]
+
 [[test]]
 name = "contract"
 path = "tests/contract/main.rs"

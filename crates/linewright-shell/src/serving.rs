@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::api::{self, Api, Publish, Sources};
+use crate::bash_command::Bash;
 use crate::config::{Config, Ui};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
 use crate::listening::Listening;
@@ -244,14 +245,14 @@ fn end_on(mut signals: Signals, ends: Ends) {
     });
 }
 
-/// What a factory starts with besides its store and its clock: `bash`,
-/// the operator's settings for sessions, the token sessions are
-/// given and the secrets redacted from what they say, and their
-/// environments.
+/// What a factory starts with besides its store and its clock: `bash` and
+/// the wrapper of the programs it starts, the operator's settings for
+/// sessions, the token sessions are given and the secrets redacted from
+/// what they say, and their environments.
 pub struct Starting {
     programs: Programs,
     commit: &'static str,
-    bash: PathBuf,
+    bash: Bash,
     work: SessionWork,
     sessions: SessionCredentials,
     environments: Environments,
@@ -265,6 +266,9 @@ impl Starting {
     /// of the harnesses whose programs are `programs`, given what `token`
     /// reads, once the tools are found: `git`, `bash`, and the program of
     /// each harness that the operator's `model` or `scorer` model names.
+    /// Every program the factory starts, a harness's turns and the setup
+    /// and maintenance commands, runs inside `container`'s wrapper
+    /// ([`linewright_core::contain`]).
     ///
     /// # Errors
     ///
@@ -274,11 +278,12 @@ impl Starting {
         config: &Config,
         programs: Programs,
         commit: &'static str,
+        container: PathBuf,
         token: impl FnOnce() -> Result<SessionToken>,
     ) -> Result<Starting> {
         let work = config.session_work()?;
         Located::on_path("git")?;
-        let bash = Located::on_path("bash")?.path().to_path_buf();
+        let bash = Bash::new(Located::on_path("bash")?, container);
         for kind in config.harnesses_named() {
             Located::on_path(programs.get(kind).name)?;
         }
@@ -311,23 +316,18 @@ impl Starting {
     }
 
     /// What the harness `kind` runs its sessions with, each turn of its
-    /// program run inside `container`'s wrapper ([`linewright_core::child::contained`]) and
-    /// told when it started by `clock`.
-    pub fn harness(
-        &self,
-        kind: HarnessKind,
-        container: PathBuf,
-        clock: Arc<dyn Clock>,
-    ) -> HarnessSettings {
+    /// program run inside the wrapper ([`linewright_core::child::contained`])
+    /// and told when it started by `clock`.
+    pub fn harness(&self, kind: HarnessKind, clock: Arc<dyn Clock>) -> HarnessSettings {
         HarnessSettings {
             program: HarnessProgram {
                 harness: kind,
                 name: self.programs.get(kind).name.into(),
             },
-            bash: self.bash.clone(),
+            bash: self.bash.bash().to_path_buf(),
             github_token: self.sessions.token.given().to_string(),
             redaction: self.sessions.secrets.redaction().clone(),
-            container,
+            container: self.bash.container().to_path_buf(),
             clock,
         }
     }

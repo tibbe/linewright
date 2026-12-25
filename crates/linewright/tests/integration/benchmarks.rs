@@ -59,7 +59,7 @@ async fn lw_benchmarks_with_no_database_lists_none() {
 async fn lw_benchmark_add_of_a_stage_takes_an_agent_stage_of_the_pipeline_serve_could_use() {
     let before = tempfile::tempdir().unwrap();
     let not_polled = FakeServe::over(before.path()).await;
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     world
         .store
         .commit("maintainer", "main", &TRIAGE_PIPELINE, "Add the pipeline")

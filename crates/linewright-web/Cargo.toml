@@ -8,6 +8,14 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[[bin]]
+name = "contain-for-web-tests"
+path = "src/bin/contain-for-web-tests.rs"
+required-features = ["test-utils"]
+
+[features]
+test-utils = ["linewright-shell/test-utils"]
+
 [lints]
 workspace = true
 
@@ -44,6 +52,7 @@ url = { workspace = true }
 linewright-core = { workspace = true, features = ["test-utils"] }
 linewright-db = { workspace = true, features = ["test-utils"] }
 linewright-shell = { workspace = true, features = ["test-utils"] }
+linewright-web = { path = ".", features = ["test-utils"] }
 boa_engine = { workspace = true }
 hyper = { workspace = true }
 scraper = { workspace = true }

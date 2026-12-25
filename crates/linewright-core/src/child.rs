@@ -380,8 +380,27 @@ impl UntilEnded {
     /// returns once they have ended. Its `stdin`, `stdout` and `stderr`, if
     /// not taken, close first.
     pub async fn end(self) {
+        let _ = self.let_go().wait().await;
+    }
+
+    /// As [`UntilEnded::end`], blocking the thread meanwhile, which needs
+    /// no runtime.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits for the wrapper, another process, to exit, which only real time measures"
+    )]
+    pub fn end_blocking(self) {
+        let mut wrapper = self.let_go();
+        while let Ok(None) = wrapper.try_wait() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Closes the control socket and the streams not taken, which tells
+    /// the wrapper to end everything, and gives the wrapper to await.
+    fn let_go(self) -> Child {
         let UntilEnded {
-            mut wrapper,
+            wrapper,
             control,
             stdin,
             stdout,
@@ -389,6 +408,6 @@ impl UntilEnded {
             ..
         } = self;
         drop((control, stdin, stdout, stderr));
-        let _ = wrapper.wait().await;
+        wrapper
     }
 }

@@ -6,10 +6,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::cli::REPO;
 use crate::api::{Publish, Served};
+use crate::bash_command::Bash;
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
 use crate::store::local::{CheckRecord, LocalStore, Seed};
 use crate::webhook::{Delivered, Pending};
 use linewright_core::clock::Clock as _;
+use linewright_core::contain;
 use linewright_core::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
 use linewright_core::secrets::Secrets;
 use linewright_core::status::{FailedPolls, Polling, View};
@@ -34,6 +36,32 @@ pub use linewright_core::testing::{
 /// The label a factory requires when set to require one.
 pub const REQUIRED: &str = "linewright";
 
+/// Runs Linewright's wrapper as `lw` does, when the command line after
+/// the program's name is [`contain::SUBCOMMAND`] and the wrapper's own;
+/// else says its usage and exits with status 2.
+pub fn contain_for_tests() -> std::process::ExitCode {
+    let mut args = std::env::args_os();
+    let program = args.next().unwrap_or_default();
+    let args: Vec<_> = args.collect();
+    match args.split_first() {
+        Some((first, rest)) if first == contain::SUBCOMMAND => contain::run(rest),
+        _ => {
+            eprintln!(
+                "usage: {} {} …",
+                program.to_string_lossy(),
+                contain::SUBCOMMAND
+            );
+            std::process::ExitCode::from(2)
+        }
+    }
+}
+
+/// A program that runs Linewright's wrapper as `lw contain` does, which
+/// the test crate builds: a binary of its own, at the path
+/// `env!("CARGO_BIN_EXE_…")` gives.
+#[derive(Clone, Copy, Debug)]
+pub struct Wrapper(pub &'static str);
+
 pub struct World {
     pub store: Arc<LocalStore>,
     pub harness: Arc<ScriptedHarness>,
@@ -45,6 +73,8 @@ pub struct World {
     /// The work directory its factory was started with: `work` under `dir`
     /// unless the start set another.
     pub work_dir: std::path::PathBuf,
+    /// The wrapper its setup and maintenance commands run in.
+    pub wrapper: Wrapper,
 }
 
 pub struct Repository {
@@ -117,15 +147,15 @@ pub async fn local_store(
 }
 
 /// The config a world's factory starts with, over the database of
-/// `work_dir`, which it makes.
-pub async fn config(work_dir: &Path) -> FactoryConfig {
+/// `work_dir`, which it makes, its bash commands run inside `wrapper`.
+pub async fn config(work_dir: &Path, wrapper: Wrapper) -> FactoryConfig {
     let database = Database::upgrade(work_dir, &UpgradeSettings::for_tests())
         .await
         .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
-    config_over(work_dir, database)
+    config_over(work_dir, database, wrapper)
 }
 
-fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
+fn config_over(work_dir: &Path, database: Database, wrapper: Wrapper) -> FactoryConfig {
     FactoryConfig {
         max_runs: 4,
         max_daily_cost: None,
@@ -135,7 +165,7 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         linewright_env: crate::run::LinewrightEnv::default(),
         max_trials: 1,
         result_retries: 1,
-        bash: bash(),
+        bash: bash(wrapper),
         work: WorkSettings {
             file: Partial {
                 model: Some(model(MODEL)),
@@ -161,37 +191,42 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
     }
 }
 
-/// The `bash` on the path.
-pub fn bash() -> std::path::PathBuf {
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("bash"))
-        .find(|candidate| candidate.is_file())
-        .expect("`bash` is on the path")
+/// The `bash` on the path, its commands run inside `wrapper`.
+pub fn bash(wrapper: Wrapper) -> Bash {
+    let bash = linewright_core::child::Located::on_path("bash").expect("`bash` is on the path");
+    Bash::new(bash, wrapper.0.into())
 }
 
 impl World {
-    pub async fn new() -> World {
-        World::with(|_| {}).await
+    /// A world whose setup and maintenance commands run inside `wrapper`.
+    pub async fn new(wrapper: Wrapper) -> World {
+        World::with(wrapper, |_| {}).await
     }
 
-    pub async fn with(adjust: impl FnOnce(&mut FactoryConfig)) -> World {
-        World::with_repository(Repository::default(), adjust).await
+    pub async fn with(wrapper: Wrapper, adjust: impl FnOnce(&mut FactoryConfig)) -> World {
+        World::with_repository(wrapper, Repository::default(), adjust).await
     }
 
     pub async fn with_repository(
+        wrapper: Wrapper,
         repository: Repository,
         adjust: impl FnOnce(&mut FactoryConfig),
     ) -> World {
-        World::start(repository, adjust).await.unwrap()
+        World::start(wrapper, repository, adjust).await.unwrap()
     }
 
     pub async fn start(
+        wrapper: Wrapper,
         repository: Repository,
         adjust: impl FnOnce(&mut FactoryConfig),
     ) -> anyhow::Result<World> {
-        World::start_on(repository, |_, scripted| every_harness(scripted), adjust).await
+        World::start_on(
+            wrapper,
+            repository,
+            |_, scripted| every_harness(scripted),
+            adjust,
+        )
+        .await
     }
 
     /// A world whose factory runs its sessions on the harnesses that
@@ -201,18 +236,20 @@ impl World {
     ///
     /// When the world cannot start.
     pub async fn on_harnesses(
+        wrapper: Wrapper,
         harnesses: impl FnOnce(
             Arc<FakeClock>,
             &Arc<ScriptedHarness>,
         ) -> linewright_core::harness::Harnesses,
         adjust: impl FnOnce(&mut FactoryConfig),
     ) -> World {
-        World::start_on(Repository::default(), harnesses, adjust)
+        World::start_on(wrapper, Repository::default(), harnesses, adjust)
             .await
             .unwrap()
     }
 
     async fn start_on(
+        wrapper: Wrapper,
         repository: Repository,
         harnesses: impl FnOnce(
             Arc<FakeClock>,
@@ -245,7 +282,7 @@ impl World {
             Store::create_label(&*store, label).await.unwrap();
         }
         let harness = Arc::new(ScriptedHarness::default());
-        let mut config = config(&dir.path().join("work")).await;
+        let mut config = config(&dir.path().join("work"), wrapper).await;
         config.winding_up = linewright_core::winding_up::WindingUp::new(clock.clone());
         adjust(&mut config);
         let winding_up = config.winding_up.clone();
@@ -267,11 +304,12 @@ impl World {
             winding_up,
             dir,
             work_dir,
+            wrapper,
         })
     }
 
     pub async fn restart(&mut self, adjust: impl FnOnce(&mut FactoryConfig)) {
-        let mut config = config(&self.dir.path().join("work")).await;
+        let mut config = config(&self.dir.path().join("work"), self.wrapper).await;
         config.winding_up = linewright_core::winding_up::WindingUp::new(self.clock.clone());
         adjust(&mut config);
         self.winding_up = config.winding_up.clone();
@@ -308,11 +346,12 @@ impl World {
             factory: stopped,
             dir,
             work_dir,
+            wrapper,
             ..
         } = self;
         drop(stopped);
         change(&work_dir).await;
-        let mut config = config(&work_dir).await;
+        let mut config = config(&work_dir, wrapper).await;
         config.winding_up = linewright_core::winding_up::WindingUp::new(clock.clone());
         let winding_up = config.winding_up.clone();
         let factory = Factory::start(
@@ -331,6 +370,7 @@ impl World {
             winding_up,
             dir,
             work_dir,
+            wrapper,
         }
     }
 

@@ -10,7 +10,10 @@ async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_att
     let marks = Marks::new();
     let (go, fail) = (Turnstile::new(marks.path("go")), marks.path("fail"));
     std::fs::write(&fail, "").unwrap();
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
+    let world = World::with(crate::WRAPPER, |config| {
+        config.work_dir = config.work_dir.join(REPO);
+    })
+    .await;
     set_up_with(
         &world,
         &format!(

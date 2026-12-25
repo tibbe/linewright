@@ -189,12 +189,12 @@ async fn serve() -> Result<()> {
                     ..linewright_codex::PROGRAM
                 },
             });
-            let starting = Starting::new(config, programs, COMMIT, || {
+            let starting = Starting::new(config, programs, COMMIT, beside.join("lw"), || {
                 Ok(SessionToken::Separate("serve-fake".into()))
             })?;
             seed::people(&database).await?;
             let harnesses = Harnesses::new(|kind| {
-                let settings = starting.harness(kind, beside.join("lw"), clock.clone());
+                let settings = starting.harness(kind, clock.clone());
                 match kind {
                     HarnessKind::Antigravity => Arc::new(Antigravity(settings)) as Arc<dyn Harness>,
                     HarnessKind::Claude => Arc::new(ClaudeCode(settings)) as Arc<dyn Harness>,

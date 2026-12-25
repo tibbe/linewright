@@ -32,7 +32,7 @@ struct Rested {
 
 impl Rested {
     async fn start() -> Rested {
-        let (world, work_dir) = with_benchmark(2).await;
+        let (world, work_dir) = with_benchmark(crate::WRAPPER, 2).await;
         let repo = work_dir.path().join(REPO);
         let short = tempfile::tempdir().unwrap();
         std::fs::write(short.path().join("config.yaml"), "model: claude/haiku\n").unwrap();

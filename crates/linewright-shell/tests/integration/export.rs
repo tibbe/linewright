@@ -17,7 +17,7 @@ fn read_json(path: &Path) -> Value {
 
 #[test_log::test(tokio::test)]
 async fn an_exported_run_is_read_by_the_scorers_copy_as_a_trials_output() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let (issue, task_dir) = triage_task(&mut world).await;
     let work = world.dir.path().join("work");
     let under = tempfile::tempdir().unwrap();

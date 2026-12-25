@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 /// A world whose repository holds the starter pipeline, with Linewright's
 /// login in place of `linewright-bot` as the quick start says, seen once.
 async fn with_the_starter_pipeline() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let example = repository().join("examples/default/.linewright");
     let files: Vec<(String, String)> = exports::files_under(&example)
         .into_iter()

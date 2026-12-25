@@ -44,8 +44,8 @@ pub struct Builder {
     pub store: Arc<dyn Store>,
     /// The GitHub token a build is given.
     pub github_token: String,
-    /// The `bash` that runs the setup command.
-    pub bash: PathBuf,
+    /// The `bash` that runs the setup command, and its wrapper.
+    pub bash: bash_command::Bash,
     pub clock: Arc<dyn Clock>,
     /// Linewright's secrets, redacted from what a build keeps.
     pub redaction: Redaction,

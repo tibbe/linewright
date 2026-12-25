@@ -199,10 +199,16 @@ plain clone of its branch. Workers cannot set `setup` or `maintenance`.
   (redacted) to `setup.log` in the session directory under `sessions/` in
   `work-dir`.
 - **Background processes.** Processes left running by the maintenance command
-  (such as a dev server) are terminated when the run finishes with the clone:
-  Linewright sends SIGTERM and then SIGKILL to its process group. Processes
-  that leave the process group—or containers started by the command—continue
-  running after the run ends.
+  (such as a dev server) keep running while the run uses the clone, and are
+  terminated when the run finishes with the clone. Processes left running by
+  the setup command are terminated when the build ends. Linewright sends them
+  SIGTERM and then SIGKILL, including processes that left the command's process
+  group or session, and terminates them too if `lw serve` itself is killed.
+  - Each command runs with `LINEWRIGHT_CONTAIN_MARK` set to a value of its own.
+    On macOS, Linewright cannot terminate an orphaned process whose environment
+    lacks that variable, or whose environment macOS hides.
+  - Containers started by the command are not Linewright's processes, and
+    continue running after the run ends.
 
 ## Secrets
 

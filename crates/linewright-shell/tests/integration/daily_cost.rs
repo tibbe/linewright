@@ -67,7 +67,10 @@ fn costing(amount: f64) -> TurnSpend {
 /// pipeline, seen once, each turn of its sessions costing `turn` dollars
 /// and ending done.
 async fn limited_to(limit: f64, turn: f64) -> World {
-    let mut world = World::with(|config| config.max_daily_cost = Some(daily_limit(limit))).await;
+    let mut world = World::with(crate::WRAPPER, |config| {
+        config.max_daily_cost = Some(daily_limit(limit));
+    })
+    .await;
     world
         .store
         .commit(

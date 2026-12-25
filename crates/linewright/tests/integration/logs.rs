@@ -13,7 +13,7 @@ const SESSION: &str = "sessions/issue-1/20261013T100906Z-implement";
 /// #1 implemented in a run recorded through the back door, its one session's
 /// transcript the recorded one: its clone made, then its two turns.
 async fn implemented_as_recorded() -> (World, tempfile::TempDir) {
-    let (world, work_dir) = world_in_work_dir().await;
+    let (world, work_dir) = world_in_work_dir(crate::WRAPPER).await;
     let started = at("2026-10-13T10:09:06Z");
     let transcript = [
         clone_started(started) + "\n",

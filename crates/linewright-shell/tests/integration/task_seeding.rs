@@ -26,7 +26,7 @@ struct DesignTask {
 }
 
 async fn design_task() -> DesignTask {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let store = &world.store;
     let spec_change = store
         .open_pull_as(
@@ -610,7 +610,7 @@ async fn a_task_that_cannot_be_opened_is_refused_in_the_words_of_its_trials_reas
 
 #[test_log::test(tokio::test)]
 async fn a_pull_request_closed_in_a_task_reads_with_its_close_from_the_seeded_store() {
-    let world = World::new().await;
+    let world = World::new(crate::WRAPPER).await;
     let pr = world
         .store
         .open_pull_as(

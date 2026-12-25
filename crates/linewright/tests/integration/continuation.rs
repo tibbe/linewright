@@ -213,6 +213,7 @@ async fn a_review_of_a_pull_request_continues_the_session_that_opened_it_leaving
     let (programs, config) = (dir.path().join("programs"), dir.path().join("config"));
     std::fs::create_dir_all(&programs).unwrap();
     let mut world = World::on_harnesses(
+        crate::WRAPPER,
         |clock, _| claude_code(&programs, &config, clock),
         |factory| {
             factory.operator_env = OperatorEnv::new(

@@ -138,7 +138,7 @@ fn output_types(schema: &serde_json::Value) -> Vec<String> {
 
 /// A world whose repository holds the pipeline, seen once.
 async fn with_the_pipeline() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     commit_pipeline(&world, PIPELINE).await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
@@ -462,7 +462,7 @@ async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_w
 /// A world whose repository holds the pipeline, seen once, with a comment
 /// on an issue starting a run at `design` too.
 async fn with_comments_starting_runs() -> World {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let on_comments = "  - event: issue_commented\n    then: design\nstages:\n";
     commit_pipeline(&world, &PIPELINE.replacen("stages:\n", on_comments, 1)).await;
     world.poll().await;
@@ -553,7 +553,7 @@ async fn two_comments_on_an_item_that_a_working_run_holds_start_one_run_once_it_
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn a_conflict_on_a_pull_request_that_a_working_run_holds_starts_its_run_once_that_one_ends() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     let pipeline = PIPELINE
         .replacen(
             "stages:\n",
@@ -827,6 +827,7 @@ async fn files_with_a_problem_leave_runs_on_the_last_good_files_and_status_names
 #[test_log::test(tokio::test)]
 async fn a_repository_that_never_had_files_that_linewright_can_use_starts_no_run() {
     let mut world = World::with_repository(
+        crate::WRAPPER,
         Repository {
             pipeline: None,
             ..Repository::default()
@@ -1699,7 +1700,7 @@ fn on_a_closed_issue() -> String {
 
 #[test_log::test(tokio::test)]
 async fn a_failed_run_that_started_on_a_closed_item_is_kept() {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     commit_pipeline(&world, &on_a_closed_issue()).await;
     world.poll().await;
     world.harness.on_stage("design", |_| {
@@ -1970,7 +1971,10 @@ fn operator_settings(
 /// passes `CARGO_HOME`, seen once, where the operator's settings pass
 /// `CARGO_*` and set `MODE` to `old`.
 async fn with_the_pipeline_passing_cargo_home() -> World {
-    let mut world = World::with(|config| operator_settings(config, &["CARGO_*"], "old")).await;
+    let mut world = World::with(crate::WRAPPER, |config| {
+        operator_settings(config, &["CARGO_*"], "old");
+    })
+    .await;
     commit_pipeline(&world, PIPELINE).await;
     world
         .store
@@ -2131,8 +2135,10 @@ async fn a_run_that_starts_after_the_operators_settings_change_gets_the_new_ones
 
 #[test_log::test(tokio::test)]
 async fn an_exported_run_holds_none_of_the_operators_settings_that_it_started_with() {
-    let mut world =
-        World::with(|config| operator_settings(config, &["CARGO_*"], "kept-not-exported")).await;
+    let mut world = World::with(crate::WRAPPER, |config| {
+        operator_settings(config, &["CARGO_*"], "kept-not-exported");
+    })
+    .await;
     commit_pipeline(&world, PIPELINE).await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));

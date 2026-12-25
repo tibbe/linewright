@@ -209,6 +209,19 @@ pub fn parse(args: &[OsString]) -> Result<Invocation<'_>, String> {
     }
 }
 
+/// Runs the wrapper as its command line `args`, those after
+/// [`SUBCOMMAND`], say, as [`main`] does. When `args` are not its command
+/// line, it says its usage and exits with status 2.
+pub fn run(args: &[OsString]) -> ExitCode {
+    match parse(args) {
+        Ok(invocation) => main(invocation.lifetime, invocation.program, invocation.args),
+        Err(usage) => {
+            eprintln!("{usage}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Runs `program` with `args`, which inherit the wrapper's standard input,
 /// working directory and the environment it was given, in a process group
 /// of its own, so that what it signals as its group leaves the wrapper be,

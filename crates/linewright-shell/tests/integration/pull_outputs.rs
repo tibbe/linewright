@@ -50,7 +50,7 @@ async fn reviewed() -> (World, Number) {
 
 /// [`reviewed`], with `pipeline` as the repository's pipeline.
 async fn reviewed_in(pipeline: &str, outputs: Value) -> (World, Number) {
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
@@ -159,7 +159,7 @@ async fn with_target_any_a_thread_of_another_pull_request_than_the_runs_is_resol
         "resolve_pull_request_review_thread: {}",
         "resolve_pull_request_review_thread: { target: '*' }",
     );
-    let mut world = World::new().await;
+    let mut world = World::new(crate::WRAPPER).await;
     world
         .store
         .commit(
