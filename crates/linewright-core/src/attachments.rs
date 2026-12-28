@@ -721,13 +721,9 @@ fn alone(text: &str, range: &Range<usize>, parent: Option<&Open>) -> bool {
     };
     let before = text[parent.range.start..range.start].trim();
     let after = text[range.end..parent.range.end].trim();
-    let only_marker_before = if matches!(parent.tag, Tag::Paragraph | Tag::HtmlBlock) {
-        before.is_empty()
-    } else if matches!(parent.tag, Tag::Item) {
-        is_list_marker(before)
-    } else {
-        false
-    };
+    let only_marker_before = (matches!(parent.tag, Tag::Paragraph | Tag::HtmlBlock)
+        && before.is_empty())
+        || (matches!(parent.tag, Tag::Item) && is_list_marker(before));
     only_marker_before && after.is_empty()
 }
 
