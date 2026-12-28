@@ -118,6 +118,14 @@ fn a_result_schema_that_is_not_json_or_no_json_schema_has_that_problem() {
 }
 
 #[test_log::test]
+fn a_result_schema_whose_pattern_is_an_empty_class_has_no_problem() {
+    let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "note": {"type": "string", "pattern": "[]"}}, "required": ["outcome"]}"#;
+
+    assert_problems(&with(&[("r.json", schema)]), &[]);
+}
+
+#[test_log::test]
 fn a_result_schema_of_no_object_or_with_a_oneof_of_no_shapes_has_that_problem() {
     for (schema, problem) in [
         (r#"{"type": "string"}"#, "is not a JSON Schema of an object"),
