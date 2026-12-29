@@ -34,13 +34,13 @@ variable, see [Settings](settings.md).
    ```
 
 4. Add a pipeline to your repository. Copy the starter files from
-   [`examples/default/`](../examples/default/) (which adds `.linewright/` and
-   `.claude/skills/`), replace `linewright-bot` in `.linewright/pipeline.yaml`
-   with Linewright's GitHub login, validate the files, and merge them into the
-   default branch:
+   [`examples/default/`](../examples/default/) (which adds `.linewright/`,
+   `.agents/skills/`, and symlinks in `.claude/skills/`), replace
+   `linewright-bot` in `.linewright/pipeline.yaml` with Linewright's GitHub
+   login, validate the files, and merge them into the default branch:
 
    ```sh
-   cp -r path/to/linewright/examples/default/. .
+   cp -a path/to/linewright/examples/default/. .
    lw validate
    ```
 
