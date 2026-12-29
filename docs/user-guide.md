@@ -1,183 +1,106 @@
 # Working with Linewright
 
-Practical guides for starting, reviewing, tracking, and stopping Linewright's
-work on GitHub and in the web UI. For background on pipelines, runs, and
-sessions, see [How Linewright works](how-it-works.md). For setup and server
-administration, see [Running Linewright](running.md).
+How-to guides for starting, reviewing, tracking, and stopping Linewright's work
+on GitHub and in the web UI. For concepts, see
+[How Linewright works](how-it-works.md). For server setup, see
+[Running Linewright](running.md).
 
 ## Start work on GitHub
 
-Each repository's pipeline defines which GitHub events start a run. Check
-`.linewright/pipeline.yaml` (or ask a maintainer) to see which labels your
-repository uses.
+Each repository's `.linewright/pipeline.yaml` defines which GitHub events start
+a run. With the starter pipeline in [`examples/default/`](../examples/default/):
 
-If your repository uses the starter pipeline in
-[`examples/default/`](../examples/default/), start work as follows:
+- **Triage an issue:** Add `needs-triage`. The agent either moves straight to
+  design and implementation, posts questions with `needs-info` (reply to re-run
+  triage), or hands off with `ready-for-human`.
+- **Build an issue:** Add `ready-for-agent` (or assign Linewright to an issue
+  that already has it). Add `linewright:designed` first to skip design.
+- **Implement a spec change:** Merge a pull request into `main` that edits
+  `docs/specs/` or `GLOSSARY.md`. Linewright designs the change and files issues
+  to build it.
 
-### Triage an issue
-
-1. Add the `needs-triage` label to an open issue.
-2. Wait for the triage agent to inspect the issue:
-   - **Ready to build:** Triage hands the issue directly to design and
-     implementation.
-   - **Missing details:** The agent posts a comment with questions, assigns the
-     people it asked, and adds `needs-info`. Reply in a comment to run triage
-     again.
-   - **Needs a decision:** The agent posts its findings and adds
-     `ready-for-human`.
-
-### Build an issue
-
-- Add the `ready-for-agent` label to an open issue, or assign Linewright's
-  GitHub account to an open issue that already has `ready-for-agent`.
-- To skip the design stage and go straight to implementation, add
-  `linewright:designed` before adding `ready-for-agent`.
-
-During design, Linewright either moves straight to implementation or splits the
-work into sub-issues and builds each one.
-
-### Implement a spec change
-
-Merge a pull request into `main` that modifies `docs/specs/` or `GLOSSARY.md`.
-Linewright designs the spec change and files one or more issues to build it.
-
-While Linewright works on an item, it assigns itself on GitHub. If an
-agent gets blocked or gives up, it explains why in a comment and adds the
-`ready-for-human` label.
+Linewright assigns itself while a run is active. When an agent is blocked or
+gives up, it comments and adds `ready-for-human`.
 
 ## Review a pull request
 
-Review Linewright's pull requests on GitHub just as you would review a
-teammate's:
+Review Linewright's pull requests like any teammate's:
 
-- **Request changes or leave comments.** In the starter pipeline, a comment or
-  review on Linewright's pull request starts a run of the `shepherd` stage. Its
-  agent updates the branch, replies in your review threads, resolves addressed
-  threads, and requests another review.
-- **Push your own commits.** You can push commits directly to the pull request
-  branch. Linewright refuses any push from an agent that would overwrite commits
-  pushed by someone else.
-- **Leave failed checks and conflicts to Linewright.** In the starter
-  pipeline, when checks on the head commit finish or the branch conflicts with
-  its base, a `shepherd` run fixes the failure or resolves the conflict and
-  pushes. After 5 check-triggered runs without human activity on the pull
-  request, Linewright stops, posts a comment, and adds `ready-for-human`.
-  Comment on the pull request to let Linewright continue.
-- **Merge or close.** Merge the pull request with your preferred merge method,
-  or close it to stop Linewright's work on it. In the starter pipeline,
-  `shepherd` merges the pull request once its checks pass and nothing blocks
-  the merge, such as a review requesting changes, an unresolved thread, or
-  draft status. When the merge waits on you, your next review or comment starts
-  `shepherd` again to merge it.
+- **Request changes or comment:** Starts a `shepherd` run that updates the
+  branch, replies to and resolves review threads, and re-requests review.
+- **Push commits directly:** Allowed. Linewright refuses any agent push that
+  would overwrite commits pushed by someone else.
+- **Failed checks and conflicts:** `shepherd` fixes them automatically. After 5
+  check-triggered runs without human activity, Linewright stops and adds
+  `ready-for-human`; comment on the pull request to continue.
+- **Merge or close:** `shepherd` merges once checks pass and nothing blocks
+  merge (draft status, requested changes, unresolved threads). Close the pull
+  request to stop work on it.
 
-## Check where work stands
+## Track work and costs
 
-Open the web UI at the `https://` address provided by your operator.
+Open the web UI at your operator's `https://` address:
 
-- **Find items waiting on a person:** Open **Board** and check the **Needs a
-  person** column. Use the **Person** filter to narrow the board to work you
-  opened, are assigned to, or review. On GitHub, filter by the
-  `ready-for-human` label.
-- **See why an item is not moving:** Click the item's title on the board to open
-  its **Item** page (or run `lw explain <number>` on the server). The page shows
-  the item's current status (such as running CI checks or missing reviews) and a
-  **Waiting for** table whenever an open blocking issue, the usage limit for the
-  next session's harness, the daily cost limit, or the `max-runs` limit delays
-  the next run.
-- **Watch an agent or inspect a run:** Open **Runs** and select a run to view
-  each stage's outcome, the issues and pull requests it created, and live agent
-  transcripts.
-
-## See where agent costs go
-
-1. Open **Dashboard** in the web UI. The **Cost by stage** chart stacks the
-   cost of all pipeline runs and benchmark sessions, with one band per stage
-   plus **Benchmarks** and **Other**.
-2. Choose **7d**, **30d**, or **90d** to view the last 7, 30, or 90 days. The
-   URL stores your selection so you can share or bookmark it.
-3. Hover over the chart—or focus it with Tab and move with the arrow keys—to
-   see each day's or week's total and its per-stage breakdown, sorted highest
-   first.
-4. Hover over or focus a stage in the legend to highlight its band.
-5. Check the note below the total (for example, **3 without a cost**). It
-   counts completed stage visits and benchmark sessions that recorded no cost
-   and are excluded from the total.
-
-To read the same figures from an agent, call `get_dashboard` over MCP.
+- **Items waiting on you:** Open **Board**, check **Needs a person**, and filter
+  by **Person** (or filter by `ready-for-human` on GitHub).
+- **Why an item is paused:** Open its **Item** page (or run
+  `lw explain <number>`) to see active blockers, harness usage limits, daily
+  cost limits, or `max-runs` waits.
+- **Live transcripts and runs:** Open **Runs** and select a run.
+- **Costs by stage:** Open **Dashboard** and select **7d**, **30d**, or **90d**
+  to view stacked costs across stages and benchmarks (or call `get_dashboard`
+  over MCP).
 
 ## Stop a run
 
-Do any of the following on GitHub to cancel an active run:
-
-- Unassign Linewright from the issue or pull request.
-- Close the issue.
-- Close or merge the pull request.
-
-If Linewright is partway through applying a stage's outputs (such as opening a
-pull request), it finishes applying those outputs and makes no further changes.
+Cancel an active run on GitHub by unassigning Linewright, closing the issue, or
+closing or merging the pull request. If Linewright is partway through applying a
+stage's outputs, it finishes those outputs and stops.
 
 ## Recover from a failed run
 
-When a run fails, Linewright posts a `"The run failed: ..."` comment on the item
-and adds the `ready-for-human` label.
+When a run fails, Linewright comments with the reason and adds
+`ready-for-human`. After fixing the underlying cause, choose one option
+(requires the `contributor` or `manager` role in the web UI):
 
-1. Read the failure reason in the GitHub comment or on the **Run** page in the
-   web UI.
-2. Fix the underlying problem, such as a missing token permission or a hanging
-   CI check.
-3. Choose how to continue (resuming or discarding in the web UI requires the
-   `contributor` or `manager` role):
-   - **Resume from the failed stage:** Click **Resume** on the **Run** page, or
-     run `lw resume <run-id>`. Linewright restarts the failed stage with a fresh
-     timeout while preserving completed stages and unpushed commits.
-     If the run failed while applying outputs, Linewright retries only the
-     failed outputs and any outputs that depend on them.
-   - **Start a new run:** Cause a starting event on GitHub again, such as
-     removing and re-adding `ready-for-agent`. The new run works in a fresh
-     clone from the pushed branch. While the new run works on the item, you
-     cannot resume the failed run.
-   - **Discard the failed run:** Click **Discard** on the **Run** page, run
-     `lw discard <run-id>`, or close the item on GitHub. Linewright deletes the
-     run's clone and unpushed commits, so you can no longer resume the run.
+- **Resume:** Click **Resume** on the **Run** page or run `lw resume <run-id>`.
+  Restarts the failed stage (or retries failed outputs) while keeping completed
+  stages and unpushed commits.
+- **Start fresh:** Re-trigger the starting event on GitHub (for example, remove
+  and re-add `ready-for-agent`). Starts in a clean clone from the pushed branch.
+- **Discard:** Click **Discard** on the **Run** page, run `lw discard <run-id>`,
+  or close the item. Deletes the run's clone and unpushed commits.
 
-Linewright removes `ready-for-human` automatically when a run starts or resumes
-on the item.
+Linewright removes `ready-for-human` automatically when a run starts or resumes.
 
 ## Connect an agent over MCP
 
-When the web UI is enabled, Linewright serves a Model Context Protocol (MCP)
-endpoint at `<public-url>/mcp` over Streamable HTTP. An authorized agent can
-read and act with the same permissions you have in the web UI.
+When the web UI is enabled, Linewright serves an MCP endpoint at
+`<public-url>/mcp` over Streamable HTTP with your web UI permissions.
 
-1. Add the `/mcp` endpoint to your MCP client. For example, in Claude Code:
+1. Register the endpoint in your MCP client, for example:
 
    ```sh
    claude mcp add --transport http linewright https://linewright.example.com/mcp
    ```
 
-2. Open the authorization prompt in your browser, click **Allow**, and sign in.
+2. Approve the browser authorization prompt and sign in.
 
-To revoke access later, open your account menu in the web UI, select
-**Authorizations**, and click **End** next to the client.
+To revoke access, open your account menu in the web UI, select
+**Authorizations**, and click **End**.
 
 ## Update the pipeline
 
-1. Edit `.linewright/pipeline.yaml`, or any prompt or result schema it
-   references, on a branch. See [Pipeline syntax](pipeline-syntax.md) for all
-   keys, events, and outputs.
-2. Run `lw validate` locally (or in CI) to check `.linewright/` for errors.
-3. Open a pull request and merge it into the default branch.
-
-New runs use the updated files as soon as the pull request merges. Runs already
-in flight finish with the files they started with.
+1. Edit `.linewright/pipeline.yaml` (or its prompts/schemas) on a branch. See
+   [Pipeline syntax](pipeline-syntax.md).
+2. Run `lw validate` locally or in CI.
+3. Merge the pull request into the default branch. New runs pick up the change
+   immediately; active runs finish with the files they started with.
 
 ## Schedule recurring work
 
-To run a stage on a recurring schedule, add a `cron_fired` entry under `on` in
-`.linewright/pipeline.yaml` with a five-field cron expression in UTC.
-
-For example, this entry starts a stage every Monday at 06:00 UTC to look for
-bug fixes that landed without a regression test:
+Add a `cron_fired` entry under `on` in `.linewright/pipeline.yaml` (five-field
+cron in UTC):
 
 ```yaml
 on:
@@ -187,6 +110,5 @@ on:
     then: missing-regression-tests
 ```
 
-Because a scheduled run starts without an issue or pull request, configure its
-stage to file new issues with `create_issue` rather than commenting on an item.
-Check the file with `lw validate`, then merge it into the default branch.
+Because scheduled runs have no item, have the stage file issues with
+`create_issue` instead of commenting. Validate with `lw validate` and merge.
