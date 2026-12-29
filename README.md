@@ -46,11 +46,11 @@ until the pull request merges.
 1. Download `lw` from the
    [latest release](https://github.com/tibbe/linewright/releases/latest), or
    build it from source with `cargo install --path crates/linewright`.
-2. Copy the starter pipeline into your repository. This adds `.linewright/` and
-   the skills in `.claude/skills/`:
+2. Copy the starter pipeline into your repository. This adds `.linewright/`,
+   the skills in `.agents/skills/`, and symlinks to them in `.claude/skills/`:
 
    ```sh
-   cp -r path/to/linewright/examples/default/. .
+   cp -a path/to/linewright/examples/default/. .
    ```
 
 3. In `.linewright/pipeline.yaml`, replace `linewright-bot` with the login of
