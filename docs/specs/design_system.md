@@ -100,7 +100,7 @@ and the spec references each one by its ID:
 
 ## Screens
 
-- **Pages.** Every screen other than a [dialog](components.md#dialog) is a page
+- **Pages.** Every screen other than a [dialog](components/dialog.md) is a page
   at the address specified in its section, and links to that page point to its
   address.
 - **Titles.** A page's `<title>` (shown on the browser tab) is the name in the
@@ -163,17 +163,17 @@ and the spec references each one by its ID:
 
 - **Confirmation before destructive actions.** Any action that stops work or
   removes data Linewright cannot restore asks first in a
-  [confirmation](components.md#confirmation).
+  [confirmation](components/confirmation.md).
 - **Editing.** Every editable record has an "Edit" button that opens an
-  [edit dialog](components.md#edit-dialog). If the record has its own screen,
-  "Edit" is a [button](components.md#button) placed with the screen's buttons
+  [edit dialog](components/edit-dialog.md). If the record has its own screen,
+  "Edit" is a [button](components/button.md) placed with the screen's buttons
   ([Shell](shell.md)). Otherwise, "Edit" is a
-  [row button](components.md#row-button) at the end of the record's row.
+  [row button](components/row-button.md) at the end of the record's row.
 - **Creation feedback.** When a dialog creates a record that is not shown on the
   current screen, the screen displays a
-  [success message](components.md#success-message) in the shell's feedback slot
+  [success message](components/success-message.md) in the shell's feedback slot
   ([Shell](shell.md)) naming and linking to the created record.
 - **Removal feedback.** When the reader removes the record shown on the current
   screen, the parent container's screen opens and displays a
-  [success message](components.md#success-message) in the shell's feedback slot
+  [success message](components/success-message.md) in the shell's feedback slot
   ([Shell](shell.md)) naming the removed record.

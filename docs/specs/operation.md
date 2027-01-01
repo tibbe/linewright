@@ -474,19 +474,19 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
 ### Server
 
 - **Address.** `/server`.
-- **Layout.** A [card](components.md#card) (`w-fit max-w-full p-4`) containing
-  [facts](components.md#facts) for every applicable
+- **Layout.** A [card](components/card.md) (`w-fit max-w-full p-4`) containing
+  [facts](components/facts.md) for every applicable
   [server fact](#server-facts), in table order. `COMMIT` is the first 12
-  characters of the commit ID in [inline code](components.md#inline-code).
+  characters of the commit ID in [inline code](components/inline-code.md).
 
-| Label | Value | Status ([Status text](components.md#status-text)) |
+| Label | Value | Status ([Status text](components/status-text.md)) |
 | --- | --- | --- |
 | "Started" | when `serve` started | |
 | "Polls" | "last TIME, next TIME", using "none yet" before the first poll and "due now" instead of "next TIME" while the first poll has not ended | |
 | "Failed polls" | "1, TIME: ERROR" for one failed poll, or "N, the first TIME, the last TIME: ERROR" for more | failed |
 | "Usage limit" | "HARNESS: in force until TIME", or "HARNESS: in force" when no reset time is known; one row per held harness | paused |
 | "Cost today" | "$SPENT of $LIMIT", followed by ", no run starts until TIME" while the daily cost limit holds runs | paused while the daily cost limit holds runs |
-| "Repository file" | "FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) ([Pipeline errors](pipeline.md#pipeline-errors)); one row per unusable file | failed |
+| "Repository file" | "FILE: PROBLEM", with FILE in [inline code](components/inline-code.md) ([Pipeline errors](pipeline.md#pipeline-errors)); one row per unusable file | failed |
 | "Drain" | "started TIME", followed by ", deadline TIME" when a deadline is set | paused |
 | "Environment" | summary lines and kept builds, as detailed below | active state line only |
 | "Working runs" | "N of M" | |
@@ -500,7 +500,7 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
   3. "the latest build failed TIME", when the latest ended build failed.
 
   The single line matching the first row below renders as a
-  [status text](components.md#status-text) in that
+  [status text](components/status-text.md) in that
   [status](design_system.md#status):
 
   | Condition | Line | Shows as |
@@ -516,7 +516,7 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
   `font-mono` and `text-sm`:
   - **Build heading.** A line in `secondary-text` reading "build N: started
     TIME", followed by ", from COMMIT" when the build has a commit.
-  - **Command line.** A [command entry](components.md#command-entry) with label
+  - **Command line.** A [command entry](components/command-entry.md) with label
     `"setup"`. While a build is in progress, its output so far streams live in a
     `ml-6` expanded output block below the command line.
 

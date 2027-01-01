@@ -53,7 +53,7 @@
     sidebar until the reader chooses.
 - **Account.** A daisyUI `dropdown` (`dropdown-top`) whose button is a daisyUI
   `btn` (`btn-ghost`) containing:
-  - Avatar: the reader's [avatar](components.md#avatar).
+  - Avatar: the reader's [avatar](components/avatar.md).
   - Name: the reader's name in `font-semibold`.
   - Role: the reader's role below the name, in `text-xs` and `secondary-text`.
 
@@ -76,9 +76,9 @@
      the right (`ml-auto`, `gap-2` apart and wrapping on overflow).
   5. Heading card, when the screen has one. On a screen without breadcrumbs, the
      screen's buttons appear on the right side of its
-     [heading](components.md#heading).
+     [heading](components/heading.md).
   6. Feedback slot, for a screen's
-     [success message](components.md#success-message) or action refusal alert
+     [success message](components/success-message.md) or action refusal alert
      when present.
   7. Screen content (`flex flex-col gap-6`), filling the rest of the panel.
 - **Navigation button.** The button that opens the navigation is a daisyUI `btn`
@@ -112,7 +112,7 @@
   minutes ago; reconnecting." with the timestamp formatted as a past time
   ([Times](design_system.md#times)). The message renders as a daisyUI `alert`
   (`alert-warning`) with a leading `signal-slash` icon.
-- **Notices.** Every screen shows an active [notice](components.md#notice)
+- **Notices.** Every screen shows an active [notice](components/notice.md)
   across the top of the page for each hold on Linewright's work (such as a usage
   limit) and each server-level error not shown on an item, for as long as it
   lasts. Each notice uses the status and text listed below and ends with a link
@@ -127,7 +127,7 @@
 | the daily cost limit in force | "cost today: $SPENT of $LIMIT; no run starts until TIME", as in [`lw status`](operation.md#lw-status) | paused |
 | a setup command with no environment yet, while it builds | "environment: none yet, building since TIME" | in flight |
 | a setup command with no environment yet, otherwise | "environment: none yet" | paused |
-| a repository file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) | failed |
+| a repository file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM", with FILE in [inline code](components/inline-code.md) | failed |
 | a webhook delivery refused since the last one accepted | "webhook delivery refused: TIME, none accepted since" | failed |
 | a poll that failed since the last one that succeeded | "polls failed: 1 at TIME" for one, or "polls failed: N since TIME" for more | failed |
 | a setup command with a failed latest build | "environment: the latest build failed TIME" | failed |
