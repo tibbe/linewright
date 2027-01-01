@@ -902,7 +902,7 @@ contains the run's outcome and each session's record
 
 - **Address.** `/runs`.
 - **Layout.** A single runs table filling the screen.
-- **Runs table.** A [table](components.md#table):
+- **Runs table.** A [table](components/table.md):
   - Name: "Runs", hidden visually (used as the card's accessible name).
   - Filters: `Item` (`w-16` numeric text `input`), `Stage` (`select`) and
     `Since` (`w-72` text `input` with placeholder `"2h, 2026-10-14 or
@@ -920,9 +920,9 @@ contains the run's outcome and each session's record
 
 | Column   | Content                                                                                     |
 | -------- | ------------------------------------------------------------------------------------------- |
-| Outcome  | the run's outcome as a [status badge](components.md#status-badge)                           |
+| Outcome  | the run's outcome as a [status badge](components/status-badge.md)                           |
 | Run      | the run ID                                                                                  |
-| Item     | the run's item as an [item name](components.md#item-name), or empty when the run has no item |
+| Item     | the run's item as an [item name](components/item-name.md), or empty when the run has no item |
 | Stage    | the run's stage ([Run lifecycle](#run-lifecycle))                                           |
 | Started  | when the run started                                                                        |
 | Duration | the run's duration                                                                          |
@@ -933,21 +933,21 @@ contains the run's outcome and each session's record
 - **Layout.** Stacked from top to bottom: the heading, the failure notice (when
   failed), the stages card, the verbose switch, and the transcripts
   ([Transcripts](#transcripts)).
-- **Heading.** A [heading](components.md#heading):
+- **Heading.** A [heading](components/heading.md):
   - Icon: `command-line`.
   - Title: "Run" and the run ID (such as "Run 1234"), followed by
     "(it started no session)" when the run ended without starting a session.
-  - State: the [status badge](components.md#status-badge) for the run's outcome
+  - State: the [status badge](components/status-badge.md) for the run's outcome
     ([Ending](#ending)).
   - Line: the run's item as an
-    [item name in text](components.md#item-name-in-text), or for a run without
+    [item name in text](components/item-name-in-text.md), or for a run without
     an item, its starting event kind: "schedule" (for `cron_fired`), "workflow
     run", "check suite", "commit status" or "push".
-- **Failure notice.** Shown on a failed run as a [notice](components.md#notice)
+- **Failure notice.** Shown on a failed run as a [notice](components/notice.md)
   with the `failed` status:
   - Text: "Run failed: REASON", where `REASON` is the failure reason
     ([Ending](#ending)).
-- **Stages.** A [card](components.md#card) with `pt-4` and accessible name
+- **Stages.** A [card](components/card.md) with `pt-4` and accessible name
   "Stages":
   - When the run has reached no stage, the card contains a paragraph with
     `px-4 pb-4` reading "No stages".
@@ -965,7 +965,7 @@ contains the run's outcome and each session's record
   | -------- | ------- |
   | Stage    | an inline row (`flex items-center`) with one `w-6` `shrink-0` spacer per enclosing group, followed by the chevron slot and the stage's name `gap-1` apart (`flex items-center gap-1`) |
   | Outcome  | the stage's outcome, by its pipeline outcome name |
-  | Outputs  | every issue and pull request created by the stage result's outputs, each an [item name](components.md#item-name) stacked vertically `gap-1` apart in creation order, or empty if none were created. For a group, lists those created by stages inside the group during that visit, at any depth |
+  | Outputs  | every issue and pull request created by the stage result's outputs, each an [item name](components/item-name.md) stacked vertically `gap-1` apart in creation order, or empty if none were created. For a group, lists those created by stages inside the group during that visit, at any depth |
   | Started  | when the run reached the stage, or entered the group |
   | Duration | how long the run spent at the stage, or has spent so far |
 
@@ -980,24 +980,24 @@ contains the run's outcome and each session's record
     the run progresses, each group row follows this rule until the reader opens
     or closes it.
   - **Current stage.** For the stage the run is currently at, Outcome is a
-    [status text](components.md#status-text) reading "working" with the
+    [status text](components/status-text.md) reading "working" with the
     `in flight` status. Every enclosing group row for that active visit displays
     the same Outcome.
   - **Failed stage.** For the last stage of a failed run, Outcome is a
-    [status text](components.md#status-text) reading "failed" with the
+    [status text](components/status-text.md) reading "failed" with the
     `failed` status. Every enclosing group row in which the run failed displays
     the same Outcome.
   - **Cancelled stage.** For the last stage of a cancelled run, Outcome is a
-    [status text](components.md#status-text) reading "cancelled" with the
+    [status text](components/status-text.md) reading "cancelled" with the
     `cancelled` status. Every enclosing group row in which the run was cancelled
     displays the same Outcome.
 - **Resume.** Shown on a resumable failed run ([Failed runs](#failed-runs)) as
   the first of the screen's buttons ([Shell](shell.md)). Clicking it resumes the
-  run. A [button](components.md#button):
+  run. A [button](components/button.md):
   - Icon: `play`.
   - Label: "Resume".
 - **Action confirmation.** After resuming or discarding, the screen stays open
-  and displays a [success message](components.md#success-message) in the shell's
+  and displays a [success message](components/success-message.md) in the shell's
   feedback slot ([Shell](shell.md)): "Resumed run ID." or "Discarded run ID."
 - **Action refusal.** When Linewright rejects a resume or discard request, a
   daisyUI `alert` (`alert-error`) appears in the shell's feedback slot reading
@@ -1005,28 +1005,28 @@ contains the run's outcome and each session's record
   matching refusal message from [Failed runs](#failed-runs).
 - **Discard.** Shown on an undiscarded failed run among the screen's buttons,
   after "Resume". Clicking it opens [Discard run](#discard-run). A
-  [button](components.md#button):
+  [button](components/button.md):
   - Icon: `trash`.
   - Label: "Discard".
 - **Verbose switch.** A `role="switch"` link (`inline-flex items-center gap-2`)
   containing a small daisyUI `toggle` (`toggle-sm`) followed by "verbose",
   reopening the screen with verbose mode toggled.
-- **Transcripts.** A [transcript](components.md#transcript), shown in verbose
+- **Transcripts.** A [transcript](components/transcript.md), shown in verbose
   mode while the verbose switch is on.
 - **Following.** The screen follows an in-flight run and stays scrolled to the
   bottom until the reader scrolls up. While scrolled up, a fixed
-  [button](components.md#button) with `shadow-md` appears at the bottom right of
+  [button](components/button.md) with `shadow-md` appears at the bottom right of
   the screen (`bottom-6` and `right-6`):
   - Icon: `arrow-down`.
   - Label: "Jump to the latest entry".
 - **Add task.** Shown on a capturable run ([Capturing](benchmarks.md#capturing))
   as the last of the screen's buttons ([Shell](shell.md)). A
-  [button](components.md#button) labeled "Add task" that opens
+  [button](components/button.md) labeled "Add task" that opens
   [Add task](#add-task).
 
 ### Add task
 
-- **Layout.** A [form dialog](components.md#form-dialog):
+- **Layout.** A [form dialog](components/form-dialog.md):
   - Title: "Add task to a benchmark".
   - Fields: as listed below.
   - Submit button: "Add task".
@@ -1042,7 +1042,7 @@ contains the run's outcome and each session's record
 - **New benchmark refusals.** Linewright validates and rejects a new benchmark
   using the refusal messages in [Benchmarks](benchmarks.md#benchmarks-1).
 - **Capture confirmation.** Submitting displays a
-  [success message](components.md#success-message) in the shell's feedback slot
+  [success message](components/success-message.md) in the shell's feedback slot
   ([Shell](shell.md)): "Captured run ID as the task NAME in the benchmark
   BENCHMARK.", or "Captured run ID as the task NAME in the new benchmark
   BENCHMARK." when creating a benchmark, where `BENCHMARK` is a daisyUI `link`
@@ -1050,7 +1050,7 @@ contains the run's outcome and each session's record
 
 ### Discard run
 
-- **Layout.** A [confirmation](components.md#confirmation):
+- **Layout.** A [confirmation](components/confirmation.md):
   - Question: "Discard run ID? This removes its unpushed work."
   - Dismiss button: "Cancel".
   - Confirm button: "Discard".

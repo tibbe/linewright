@@ -83,7 +83,7 @@ total recorded cost without omitting or double-counting any session.
 - **Address.** `/dashboard`.
 - **Layout.** A single full-width Cost by stage card filling the screen in both
   the `compact` and `expanded` window size classes.
-- **Cost by stage card.** A [card](components.md#card) stacking three sections
+- **Cost by stage card.** A [card](components/card.md) stacking three sections
   vertically, `gap-4` apart:
   - **Header.** A `card-body pb-0` row (`flex flex-col gap-2 lg:flex-row
     lg:items-center`) placing the title block on the left (`grow`) and the

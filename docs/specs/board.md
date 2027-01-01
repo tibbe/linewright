@@ -177,7 +177,7 @@ Merge blockers for a pull request in In review, checked in order:
   Each card sits in its lane under the column for its item's status
   ([Statuses](#statuses)). As the page scrolls, the column headers stick to the
   top with the current lane's header pinned beneath them.
-- **Filters.** A [filters](components.md#filters) bar containing one filter,
+- **Filters.** A [filters](components/filters.md) bar containing one filter,
   Person ([Filtering by person](#filtering-by-person)).
 - **Columns.** One column per status ([Statuses](#statuses)), titled with the
   status name in this order: Needs a person, Ready, Working, In review, Done.
@@ -208,7 +208,7 @@ Merge blockers for a pull request in In review, checked in order:
   and the lane header shows that item's title and number.
 - **Appearance.** Each lane stands apart from the surrounding screen, and its
   cards stand apart from the lane. A lane uses the background color and shadow
-  of a [card](components.md#card), with `px-2` horizontal padding and `pb-2`
+  of a [card](components/card.md), with `px-2` horizontal padding and `pb-2`
   bottom padding. Columns inside a lane are `gap-2` apart, as are cards within a
   column.
 - **Lane header.** The lane's top row, in `bg-base-200`, at least `h-10` tall
@@ -285,7 +285,7 @@ the title and number.
 
 #### Filtering by person
 
-The board provides a single filter ([Filters](components.md#filters)), Person,
+The board provides a single filter ([Filters](components/filters.md)), Person,
 which narrows the board to cards matching the chosen person. A card matches
 anyone who is party to the card's item, to a pull request on that item, or (for
 a sub-issue) to its parent issue. A person is party to an item if they opened
@@ -310,15 +310,15 @@ it, are assigned to it or review it.
 - **Address.** `/items/N`.
 - **Layout.** #N's heading at the top, followed by Facts, Waiting for, Related
   items and Runs.
-- **Heading.** A [heading](components.md#heading):
+- **Heading.** A [heading](components/heading.md):
   - Icon: #N's icon ([Icons](design_system.md#icons)).
-  - Title: #N as an [item name in text](components.md#item-name-in-text), whose
+  - Title: #N as an [item name in text](components/item-name-in-text.md), whose
     title links to this screen.
   - Line: when `serve` last read #N, such as "as of 2 minutes ago".
-- **Facts.** A [stats](components.md#stats) card containing one stat for each
+- **Facts.** A [stats](components/stats.md) card containing one stat for each
   entry in the facts table below whose Shown condition is met, in table order.
   When multiple rows for a fact match #N, the first matching row applies.
-- **Waiting for.** A [table](components.md#table) of the conditions Linewright
+- **Waiting for.** A [table](components/table.md) of the conditions Linewright
   is waiting on before acting on #N next ([Holds](runs.md#holds)), shown only
   while at least one condition applies:
   - Icon: `pause-circle`.
@@ -327,16 +327,16 @@ it, are assigned to it or review it.
     first matching row in the waits table below.
   - Rows: one row per active condition in the order of the waits table below,
     with open blocking issues ordered by ascending number.
-- **Related items.** One [table](components.md#table) for each entry in the
+- **Related items.** One [table](components/table.md) for each entry in the
   related-items table below, shown only when it has at least one row:
   - Icon, name and rows: from the related-items table below.
   - Columns: three left-aligned columns:
     - First column (with the header specified in the related-items table): the
-      item as an [item name](components.md#item-name).
+      item as an [item name](components/item-name.md).
     - "Status": the value of the "Status" stat on that item's Item screen.
     - "Detail": the description of the "Status" stat on that item's Item screen.
   - Row screen: that item's Item screen.
-- **Runs.** A [table](components.md#table) of the ten most recent runs that have
+- **Runs.** A [table](components/table.md) of the ten most recent runs that have
   held #N:
   - Icon: `command-line`.
   - Name: "Runs".
@@ -354,7 +354,7 @@ Facts:
 
 | Label | Value | Description | Shown |
 | --- | --- | --- | --- |
-| "Status" | #N's status ([Statuses](#statuses)) as a [status text](components.md#status-text) using the card status from #N's card ([Cards](#cards)), or the status alone when the card has no card status | the card's line | for an item with a status that does not head a lane |
+| "Status" | #N's status ([Statuses](#statuses)) as a [status text](components/status-text.md) using the card status from #N's card ([Cards](#cards)), or the status alone when the card has no card status | the card's line | for an item with a status that does not head a lane |
 | | #N's status, or "Left alone" for an issue without a status | "no required label" when #N lacks the required label ([Labels](repository.md#labels)); "finished" followed by when the lane finished (such as "finished 2 days ago") when #N's lane is finished; joined by " · " when both apply | for an issue that heads a lane |
 | | "Left alone" | "no required label" | for an item without a status that lacks the required label |
 | | "Left alone" | | for an item without a status |
@@ -368,7 +368,7 @@ comes from the "Ends when" column of [Holds](runs.md#holds):
 | Condition | Waiting for | Until |
 | --- | --- | --- |
 | a run holding #N | "Run" followed by the run's ID (such as "Run 1234") as a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) screen | "the run ends" |
-| an open issue blocking #N | the blocking issue as an [item name](components.md#item-name) | "the issue is closed" |
+| an open issue blocking #N | the blocking issue as an [item name](components/item-name.md) | "the issue is closed" |
 | the drain | "The drain" | the end of the drain |
 | a harness's usage limit, with a reset time | "The HARNESS usage limit" | TIME |
 | a harness's usage limit, with no reset time | "The HARNESS usage limit" | the end of the usage limit |

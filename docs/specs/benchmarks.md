@@ -76,7 +76,7 @@ name, and Linewright assigns the ID
 - **Empty names.** A name that is empty after normalization is invalid.
   Linewright rejects creating or renaming a task, benchmark or configuration
   with an empty name. On a screen, an empty name field displays the empty
-  required-field message ([Form dialog](components.md#form-dialog)).
+  required-field message ([Form dialog](components/form-dialog.md)).
 - **Uniqueness.** No two benchmarks share a name, no two tasks in a benchmark
   share a name, and no two configurations in a benchmark run share a name. Two
   names match when they contain the same characters in the same order, with case
@@ -90,7 +90,7 @@ name, and Linewright assigns the ID
   ([Benchmark runs](#benchmark-runs)).
 - **ID display.** IDs appear in URLs, in paths under the work directory, on the
   command line, and in "No such" messages for missing records
-  ([Edit dialog](components.md#edit-dialog)). Everywhere else, screens display
+  ([Edit dialog](components/edit-dialog.md)). Everywhere else, screens display
   names.
 
 ## Tasks
@@ -170,7 +170,7 @@ single stage.
   after `serve` starts.
 - **Screen refusals.** [New task](#new-task) and [Add task](runs.md#add-task)
   display the refusal messages below, aside from empty required fields
-  ([Form dialog](components.md#form-dialog)). Refusals concerning the run itself
+  ([Form dialog](components/form-dialog.md)). Refusals concerning the run itself
   and refusals before Linewright's first poll appear above the dialog buttons.
 
   | Condition | Message |
@@ -665,10 +665,10 @@ treated as nonexistent.
 
 - **Address.** `/benchmarks`.
 - **Layout.** A single table of benchmarks.
-- **New.** A `btn-primary` [button](components.md#button) labeled "New" in the
+- **New.** A `btn-primary` [button](components/button.md) labeled "New" in the
   screen's buttons ([Shell](shell.md)) that opens
   [New benchmark](#new-benchmark).
-- **Benchmarks table.** A [table](components.md#table):
+- **Benchmarks table.** A [table](components/table.md):
   - Name: "Benchmarks", hidden from the screen.
   - Filters: Name and Target, defined below.
   - Columns: the columns below, all left-aligned.
@@ -693,7 +693,7 @@ treated as nonexistent.
 
 ### New benchmark
 
-- **Layout.** A [form dialog](components.md#form-dialog):
+- **Layout.** A [form dialog](components/form-dialog.md):
   - Title: "New benchmark".
   - Fields: "Name" (`input`) and "Target" (`select`, choosing from "Whole
     pipeline" followed by the agent stages and groups of the last valid pipeline
@@ -707,11 +707,11 @@ treated as nonexistent.
 - **Address.** `/benchmarks/ID`.
 - **Layout.** The heading at the top, followed by tabs for the benchmark's
   benchmark runs and tasks.
-- **Heading.** A [heading](components.md#heading):
+- **Heading.** A [heading](components/heading.md):
   - Icon: `beaker`.
   - Title: the benchmark's name.
   - Line: the benchmark's target.
-- **Edit.** A [button](components.md#button) labeled "Edit" in the screen's
+- **Edit.** A [button](components/button.md) labeled "Edit" in the screen's
   buttons ([Shell](shell.md)) that opens [Edit benchmark](#edit-benchmark).
 - **Tabs.** DaisyUI `tabs` in the `tabs-border` style showing "Runs", then
   "Tasks". The screen opens on Runs, or on Tasks while the benchmark has no
@@ -719,12 +719,12 @@ treated as nonexistent.
   - **Addresses.** Each tab's address appends `/` and the lowercase tab name to
     the screen's address, such as `/benchmarks/ID/tasks`.
   - **Links.** Screen links carry the active tab just as table links carry
-    filters ([Filters](components.md#filters)). A link without a tab opens on
+    filters ([Filters](components/filters.md)). A link without a tab opens on
     the default tab above.
-- **Runs.** A [table](components.md#table) filling the Runs tab:
+- **Runs.** A [table](components/table.md) filling the Runs tab:
   - Name: "Runs", shown by the tab instead of the table header.
   - Buttons: when the benchmark has tasks, a `btn-primary`
-    [button](components.md#button) labeled "New" that opens
+    [button](components/button.md) labeled "New" that opens
     [New benchmark run](#new-benchmark-run).
   - Columns: the columns below, with Tasks, Configurations, Duration and Cost
     right-aligned and the remaining columns left-aligned.
@@ -734,15 +734,15 @@ treated as nonexistent.
   | Column | Contents |
   | --- | --- |
   | Launched | Launch time of the benchmark run |
-  | State | [Status badge](components.md#status-badge) for the benchmark run's state ([Benchmark run](#benchmark-run)) |
+  | State | [Status badge](components/status-badge.md) for the benchmark run's state ([Benchmark run](#benchmark-run)) |
   | Tasks | Number of tasks in the benchmark run |
   | Configurations | Number of configurations in the benchmark run |
   | Duration | The benchmark run's duration ([Benchmark run](#benchmark-run)) |
   | Cost | The benchmark run's cost ([Benchmark run](#benchmark-run)) |
 
-- **Tasks.** A [table](components.md#table) filling the Tasks tab:
+- **Tasks.** A [table](components/table.md) filling the Tasks tab:
   - Name: "Tasks", shown by the tab instead of the table header.
-  - Buttons: a `btn-primary` [button](components.md#button) labeled "New" that
+  - Buttons: a `btn-primary` [button](components/button.md) labeled "New" that
     opens [New task](#new-task).
   - Columns: the columns below, all left-aligned.
   - Rows: one row per task, in benchmark order ([Benchmarks](#benchmarks-1)).
@@ -755,7 +755,7 @@ treated as nonexistent.
 
 ### Edit benchmark
 
-- **Layout.** An [edit dialog](components.md#edit-dialog):
+- **Layout.** An [edit dialog](components/edit-dialog.md):
   - Title: "Edit benchmark".
   - Fields: "Name" (`input`).
 - **Refusals.** Displays the matching refusal message from
@@ -766,33 +766,33 @@ treated as nonexistent.
 - **Address.** `/tasks/ID`.
 - **Layout.** The heading at the top, followed by the task's facts and its
   criteria.
-- **Heading.** A [heading](components.md#heading):
+- **Heading.** A [heading](components/heading.md):
   - Icon: `beaker`.
   - Title: the task's name.
   - Line: the task's target.
-- **Buttons.** Two [buttons](components.md#button) in the screen's buttons
+- **Buttons.** Two [buttons](components/button.md) in the screen's buttons
   ([Shell](shell.md)): "Edit" (which opens [Edit task](#edit-task)), followed by
   "Remove" (which opens [Remove task](#remove-task)).
-- **Facts.** A [stats](components.md#stats) component showing these facts:
+- **Facts.** A [stats](components/stats.md) component showing these facts:
 
   | Fact | Contents |
   | --- | --- |
   | Captured from | The captured run's ID as a daisyUI `link` (`link-hover`) to its [Run](runs.md#run) screen |
-  | Item | The task's item as an [item name](components.md#item-name), using the title it had at `start` |
+  | Item | The task's item as an [item name](components/item-name.md), using the title it had at `start` |
   | Started | When the run or task stage started ([Tasks](#tasks)) |
 
-- **Criteria.** A [card with icon](components.md#card-with-icon) (`max-w-3xl`):
+- **Criteria.** A [card with icon](components/card-with-icon.md) (`max-w-3xl`):
   - Icon: `clipboard-document-check`.
   - Title: "Criteria".
   - Body: the full text of the task's criteria in `font-sans`, preserving line
     breaks and wrapping long lines (`whitespace-pre-wrap`).
 - **After removal.** Confirming "Remove" opens the parent benchmark's Tasks tab
-  with the [success message](components.md#success-message)
+  with the [success message](components/success-message.md)
   "Removed the task NAME.".
 
 ### Edit task
 
-- **Layout.** An [edit dialog](components.md#edit-dialog):
+- **Layout.** An [edit dialog](components/edit-dialog.md):
   - Title: "Edit task".
   - Fields: "Name" (`input`), followed by "Criteria" (`textarea`, 6 rows).
 - **Refusals.** Duplicate task names in the benchmark display the same refusal
@@ -800,7 +800,7 @@ treated as nonexistent.
 
 ### New task
 
-- **Layout.** A [form dialog](components.md#form-dialog):
+- **Layout.** A [form dialog](components/form-dialog.md):
   - Title: "New task in NAME".
   - Fields: the fields below.
   - Submit button: "Add task".
@@ -813,7 +813,7 @@ treated as nonexistent.
 
 ### New benchmark run
 
-- **Layout.** A wide [form dialog](components.md#form-dialog) (`max-w-3xl`):
+- **Layout.** A wide [form dialog](components/form-dialog.md) (`max-w-3xl`):
   - Title: "New benchmark run on NAME".
   - Fields: "Configurations" (a `label` above the configuration stack and "Add a
     configuration" button), followed by "Repetitions" (a `w-24` numeric `input`
@@ -830,10 +830,10 @@ treated as nonexistent.
   2. When the repository has usable pipeline files, "Files" (a `label` above a
      full-width `select-sm` starting with "–" followed by each file path) above
      a vertical stack (`flex flex-col gap-2`) of opened file boxes.
-  3. A "Remove" [button](components.md#button) (`btn-ghost`) that removes the
+  3. A "Remove" [button](components/button.md) (`btn-ghost`) that removes the
      configuration box.
 
-  An "Add a configuration" [button](components.md#button) below the stack
+  An "Add a configuration" [button](components/button.md) below the stack
   appends an editable configuration box at the end.
 - **Settings.** "effort" chooses from the valid `effort` values
   ([Configuration](operation.md#configuration)). When the dialog opens, each
@@ -849,7 +849,7 @@ treated as nonexistent.
   unchanged. Any file whose text remains unchanged is omitted from the
   configuration.
 - **Refusals.** Aside from empty required fields
-  ([Form dialog](components.md#form-dialog)), Linewright displays the messages
+  ([Form dialog](components/form-dialog.md)), Linewright displays the messages
   below. Refusals for an empty benchmark or a launch before Linewright's first
   poll appear above the dialog buttons:
 
@@ -869,19 +869,19 @@ treated as nonexistent.
 - **Layout.** The heading at the top, followed by the benchmark run's facts, and
   then its results ([Results](#results)): the chart, the configurations table,
   the cost-by-stage table and the passes-by-task grid.
-- **Heading.** A [heading](components.md#heading):
+- **Heading.** A [heading](components/heading.md):
   - Icon: `beaker`.
   - Title: "Benchmark run ID".
-  - State: [status badge](components.md#status-badge) for the benchmark run's
+  - State: [status badge](components/status-badge.md) for the benchmark run's
     state.
 - **Cancel.** While the benchmark run is `running` or `waiting`, a
-  [button](components.md#button) labeled "Cancel" appears in the screen's
+  [button](components/button.md) labeled "Cancel" appears in the screen's
   buttons ([Shell](shell.md)) and opens
   [Cancel benchmark run](#cancel-benchmark-run).
 - **State display.** Benchmark run states map to design-system statuses
   ([Status](design_system.md#status)): `running` shows as in flight, `waiting`
   as paused, `ended` as done and `cancelled` as cancelled.
-- **Facts.** A [stats](components.md#stats) component showing these facts:
+- **Facts.** A [stats](components/stats.md) component showing these facts:
 
   | Fact | Contents | Shown |
   | --- | --- | --- |
@@ -893,7 +893,7 @@ treated as nonexistent.
   | Scorers | Total token cost of the benchmark run's scorers ([Results](#results)) | always |
   | Waiting for | What the benchmark run is waiting for, such as "the claude usage limit, until 14:30" | while the benchmark run is `waiting` |
 
-- **Chart.** A [card](components.md#card) plotting one point per configuration
+- **Chart.** A [card](components/card.md) plotting one point per configuration
   labeled with its name, with pass rate on the vertical axis and either mean
   trial cost or mean trial time on the horizontal axis. The card stacks two
   parts vertically, `gap-4` apart:
@@ -923,7 +923,7 @@ treated as nonexistent.
     - **Empty state.** When the chart has no points, the plot omits axes, grid
       lines and ticks and displays "No results" in `secondary-text` at the
       center of the plot.
-- **Configurations table.** A [table](components.md#table) modified so rows
+- **Configurations table.** A [table](components/table.md) modified so rows
   expand in place:
   - Icon: `adjustments-horizontal`.
   - Name: "Configurations".
@@ -959,7 +959,7 @@ treated as nonexistent.
   | Unscored | Unscored trial count for the configuration | Unscored trial count across the configuration's trials of the task | |
 
 - **Cost by stage.** Shown when the target is the whole pipeline, or is a group
-  in at least one configuration's pipeline, as a [table](components.md#table):
+  in at least one configuration's pipeline, as a [table](components/table.md):
   - Icon: `banknotes`.
   - Name: "Cost by stage".
   - Columns: Stage (left-aligned), followed by one right-aligned column per
@@ -971,7 +971,7 @@ treated as nonexistent.
   - Cells: mean cost of the row's stage under the column's configuration
     ([Results](#results)), formatted like Mean cost in the configurations table.
 - **Trial status.** A trial row's Pass rate cell is a
-  [status badge](components.md#status-badge) showing the trial's state name
+  [status badge](components/status-badge.md) showing the trial's state name
   ([Trial states](#trial-states)) in the design-system status
   ([Status](design_system.md#status)) below:
 
@@ -998,7 +998,7 @@ treated as nonexistent.
     and the scorer's reasoning when present.
   - "Leak": `"yes"` or `"no"` in `font-semibold`, followed by `". "` and the
     scorer's reasoning when present, with any leaked tool calls listed below in
-    a `space-y-1` list of [inline code](components.md#inline-code) items.
+    a `space-y-1` list of [inline code](components/inline-code.md) items.
 - **Unscored trial reason.** If the trial has a reason for lacking a score
   ([Trial states](#trial-states)), the expanded row displays `"No score. "`
   followed by that reason as a `whitespace-pre-wrap` paragraph.
@@ -1008,7 +1008,7 @@ treated as nonexistent.
   has started, it shows a second section with heading "Scorer" in
   `font-semibold` and a daisyUI `link` reading "Scorer's transcript" opening
   [Trial](#trial).
-- **Passes-by-task grid.** A [table](components.md#table):
+- **Passes-by-task grid.** A [table](components/table.md):
   - Icon: `table-cells`.
   - Name: "Passes by task".
   - Columns: "Task", followed by one column per configuration in the order of
@@ -1024,7 +1024,7 @@ treated as nonexistent.
   trial's run transcript, or `.../scorer` for its scorer transcript.
 - **Layout.** Stacked from top to bottom: the heading, the verbose switch, and
   the transcript.
-- **Heading.** A [heading](components.md#heading) with no icon:
+- **Heading.** A [heading](components/heading.md) with no icon:
   - Title: `"Trial N of TASK under CONFIGURATION's run"` (or `"...'s scorer"`).
   - Line: `"Trial N of TASK under CONFIGURATION of benchmark run ID: its run's
     transcript, or its scorer's"` (swapping `"run's"` and `"scorer's"` on the
@@ -1034,7 +1034,7 @@ treated as nonexistent.
 - **Verbose switch.** A `role="switch"` link (`inline-flex items-center gap-2`)
   containing a small daisyUI `toggle` (`toggle-sm`) followed by "verbose",
   reopening the screen with verbose mode toggled.
-- **Transcript.** A [transcript](components.md#transcript), shown in verbose
+- **Transcript.** A [transcript](components/transcript.md), shown in verbose
   mode while the verbose switch is on.
 - **Following.** Follows an in-flight transcript and shows the "Jump to the
   latest entry" button while scrolled up, as on [Run](runs.md#run).
@@ -1044,14 +1044,14 @@ treated as nonexistent.
 
 ### Remove task
 
-- **Layout.** A [confirmation](components.md#confirmation):
+- **Layout.** A [confirmation](components/confirmation.md):
   - Question: "Remove the task NAME and its directory?"
   - Dismiss button: "Cancel".
   - Confirm button: "Remove".
 
 ### Edit configuration
 
-- **Layout.** An [edit dialog](components.md#edit-dialog):
+- **Layout.** An [edit dialog](components/edit-dialog.md):
   - Title: "Edit configuration".
   - Fields: "Name".
 - **Refusals.** Duplicate configuration names display the same refusal message
@@ -1059,7 +1059,7 @@ treated as nonexistent.
 
 ### Cancel benchmark run
 
-- **Layout.** A [confirmation](components.md#confirmation):
+- **Layout.** A [confirmation](components/confirmation.md):
   - Question: "Cancel benchmark run ID? This stops its running trials and
     scorers."
   - Dismiss button: "Keep running".

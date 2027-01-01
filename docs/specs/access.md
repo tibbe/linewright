@@ -315,7 +315,7 @@ Each authorization request follows two steps:
 ### Sign in
 
 - **Address.** `/sign-in`.
-- **Layout.** A [card page](components.md#card-page):
+- **Layout.** A [card page](components/card-page.md):
   - Heading: "Sign in to Linewright".
   - Body: the reason message when present, followed by the identity provider
     buttons.
@@ -350,12 +350,12 @@ Each authorization request follows two steps:
 ### Consent
 
 - **Address.** `/oauth/authorize`.
-- **Layout.** A [card page](components.md#card-page):
+- **Layout.** A [card page](components/card-page.md):
   - Heading: "Allow NAME to act as you?", where NAME is the client-supplied
     name, or "an unnamed client" when omitted.
   - Body: the client facts, followed by the loopback warning when applicable,
     followed by "Allow" and "Deny".
-- **Facts.** A [facts](components.md#facts) list with `mb-6` below it:
+- **Facts.** A [facts](components/facts.md) list with `mb-6` below it:
 
   | Fact              | Value                                 | Shown                                           |
   | ----------------- | ------------------------------------- | ----------------------------------------------- |
@@ -366,14 +366,14 @@ Each authorization request follows two steps:
   with `alert-warning` and `mb-6` below it: "This client is an app on this
   computer. Linewright cannot check which app."
 - **Action buttons.** Placed side by side in `grid grid-cols-2 gap-2`:
-  - "Allow": a [button](components.md#button), `btn-primary`, with the icon
+  - "Allow": a [button](components/button.md), `btn-primary`, with the icon
     `check`.
-  - "Deny": a [button](components.md#button) with the icon `x-mark`.
+  - "Deny": a [button](components/button.md) with the icon `x-mark`.
 
 ### Authorization error
 
 - **Address.** `/oauth/authorize`.
-- **Layout.** A [card page](components.md#card-page):
+- **Layout.** A [card page](components/card-page.md):
   - Heading: "Linewright cannot authorize this client".
   - Body: the error message.
 - **Message.** A daisyUI `alert` with `alert-error`:
@@ -389,7 +389,7 @@ Each authorization request follows two steps:
 
 - **Address.** `/people`.
 - **Layout.** The people table.
-- **Table.** A [table](components.md#table):
+- **Table.** A [table](components/table.md):
   - Name: "People", hidden on screen.
   - Columns: the left-aligned columns below.
   - Rows: one row per person ([People](#people)), sorted by name using the
@@ -405,7 +405,7 @@ Each authorization request follows two steps:
   | State     | "enabled" or "disabled"                |
   | Signed in | when the person last signed in         |
 
-- **Person column.** Shows the person's [avatar](components.md#avatar), followed
+- **Person column.** Shows the person's [avatar](components/avatar.md), followed
   `gap-3` later by their name above a second line in `text-sm` and
   `secondary-text`. The second line places their identity provider's logo and
   their identity `gap-1` apart.
@@ -415,12 +415,12 @@ Each authorization request follows two steps:
 - **Protected managers.** On rows for the designated `manager` or the last
   enabled manager, "Edit" and "Disable" are disabled and display the
   corresponding refusal message from [Edit person](#edit-person) on hover.
-- **State badge.** A [status badge](components.md#status-badge) where "enabled"
+- **State badge.** A [status badge](components/status-badge.md) where "enabled"
   uses done and "disabled" uses cancelled ([Status](design_system.md#status)).
 
 ### Edit person
 
-- **Layout.** An [edit dialog](components.md#edit-dialog):
+- **Layout.** An [edit dialog](components/edit-dialog.md):
   - Title: "Edit person".
   - Fields: "Role", a `select` listing the roles ([Roles](#roles)).
 - **Refusals.** Displays the refusal message above the dialog buttons as below.
@@ -434,7 +434,7 @@ Each authorization request follows two steps:
 
 ### Disable person
 
-- **Layout.** A [confirmation](components.md#confirmation):
+- **Layout.** A [confirmation](components/confirmation.md):
   - Question: "Disable NAME? This signs them out and ends their authorizations."
   - Dismiss button: "Cancel".
   - Confirm button: "Disable".
@@ -443,7 +443,7 @@ Each authorization request follows two steps:
 
 - **Address.** `/authorizations`.
 - **Layout.** The authorizations table, with no breadcrumbs.
-- **Table.** A [table](components.md#table):
+- **Table.** A [table](components/table.md):
   - Icon: `key`.
   - Name: "Authorizations".
   - Columns: the left-aligned columns below.
@@ -461,7 +461,7 @@ Each authorization request follows two steps:
 
 ### End authorization
 
-- **Layout.** A [confirmation](components.md#confirmation):
+- **Layout.** A [confirmation](components/confirmation.md):
   - Question: "End the authorization of NAME? NAME can no longer act as you."
   - Dismiss button: "Cancel".
   - Confirm button: "End".
